@@ -31,6 +31,13 @@ fn login_rejection(response: &str) -> String {
     if status.eq_ignore_ascii_case("BAD") { "IMAP 登录命令被服务器拒绝（协议语法不兼容）".into() }
     else { "IMAP 认证失败：账号或密码/授权码被服务器拒绝".into() }
 }
+fn supports_id(lines: &[String]) -> bool {
+    lines.iter().any(|line| {
+        let mut tokens = line.split_whitespace();
+        tokens.next() == Some("*") && tokens.next().map(|s| s.eq_ignore_ascii_case("CAPABILITY")).unwrap_or(false)
+            && tokens.any(|s| s.eq_ignore_ascii_case("ID"))
+    })
+}
 struct Session<S> { io: BufReader<S>, tag: u32 }
 impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
     fn new(io: S, tag: u32) -> Self { Self { io: BufReader::new(io), tag } }
@@ -60,6 +67,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
     }
     async fn command(&mut self, cmd: &str) -> Result<Vec<String>, String> {
         let tag = self.next_tag(); self.write(&format!("{tag} {cmd}\r\n")).await?; self.response(&tag).await
+    }
+    async fn identify(&mut self) -> Result<(), String> {
+        let lines = match self.command("CAPABILITY").await {
+            Ok(lines) => lines,
+            Err(e) if e.starts_with("IMAP 命令失败: ") => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if supports_id(&lines) {
+            match self.command(&format!("ID (\"name\" \"DMail\" \"version\" \"{}\" \"vendor\" \"DMail\" \"contact\" \"support@dmail.app\")", env!("CARGO_PKG_VERSION"))).await {
+                Ok(_) => (),
+                Err(e) if e.starts_with("IMAP 命令失败: ") => (),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
     async fn login(&mut self, user: &str, pass: &str) -> Result<(), String> {
         if user.bytes().chain(pass.bytes()).any(|b| b == 0 || b == b'\r' || b == b'\n') {
@@ -126,6 +148,7 @@ fn list_mailboxes(lines: &[String]) -> Vec<(String, bool)> {
 async fn lookup<S: AsyncRead + AsyncWrite + Unpin>(mut s: Session<S>, username: &str, password: &str, message_id: &str) -> ImapLookupOutcome {
     let result: Result<Option<(i64, String)>, String> = async {
         s.login(username, password).await?;
+        s.identify().await?;
         let boxes = list_mailboxes(&s.command("LIST \"\" \"*\"").await?);
         let mut folders = vec!["INBOX".to_string()];
         for special in [true, false] { for (name, junk) in &boxes {
@@ -179,7 +202,7 @@ pub async fn lookup_message_once(creds: &ImapCredentials, message_id: &str) -> I
 pub async fn test_imap_connection(creds: &ImapCredentials) -> ImapTestResult {
     let start = Instant::now(); let mut mailboxes = Vec::new();
     let result: Result<(), String> = async { let mut s = connect(creds).await?;
-        let r = async { s.login(&creds.username, &creds.password).await?; mailboxes = list_mailboxes(&s.command("LIST \"\" \"*\"").await?).into_iter().map(|(name, _)| name).take(20).collect(); s.command("EXAMINE \"INBOX\"").await?; Ok(()) }.await;
+        let r = async { s.login(&creds.username, &creds.password).await?; s.identify().await?; mailboxes = list_mailboxes(&s.command("LIST \"\" \"*\"").await?).into_iter().map(|(name, _)| name).take(20).collect(); s.command("EXAMINE \"INBOX\"").await?; Ok(()) }.await;
         s.logout().await; r
     }.await;
     ImapTestResult { ok: result.is_ok(), message: result.err().unwrap_or_else(|| "IMAP 连接成功".into()), duration_ms: start.elapsed().as_millis().min(i64::MAX as u128) as i64, mailboxes }

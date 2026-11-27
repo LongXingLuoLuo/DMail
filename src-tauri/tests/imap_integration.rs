@@ -19,7 +19,7 @@ async fn run_mock_with_credentials(scenario: u8, username: &str, password: &str)
     let server = tokio::spawn(async move {
         let (socket, _) = listener.accept().await.unwrap(); let mut io = BufReader::new(socket); let mut commands = Vec::new();
         io.get_mut().write_all(b"* OK mock ready\r\n").await.unwrap();
-        let mut folder = String::new();
+        let mut folder = String::new(); let mut identified = false;
         loop {
             let mut line = String::new(); if io.read_line(&mut line).await.unwrap() == 0 { break; }
             let trimmed = line.trim_end().to_string(); commands.push(trimmed.clone());
@@ -35,9 +35,22 @@ async fn run_mock_with_credentials(scenario: u8, username: &str, password: &str)
                     let mut pass = String::new(); io.read_line(&mut pass).await.unwrap(); commands.push(pass.trim_end().to_string());
                     format!("{tag} OK LOGIN completed\r\n")
                 } else { format!("{tag} OK LOGIN completed\r\n") }
-            } else if cmd.starts_with("LIST ") { format!("* LIST (\\Junk) \"/\" \"Spam\"\r\n{tag} OK LIST completed\r\n") }
-            else if cmd.starts_with("EXAMINE ") { folder = cmd.to_string(); format!("{tag} OK EXAMINE completed\r\n") }
-            else if cmd.starts_with("UID SEARCH ") { let hit = ((scenario == 1 || scenario == 5) && folder.contains("INBOX")) || (scenario == 2 && folder.contains("Spam")); format!("* SEARCH{}\r\n{tag} OK SEARCH completed\r\n", if hit { " 2 42" } else { "" }) }
+            } else if cmd == "CAPABILITY" {
+                if scenario == 13 { break; }
+                if scenario == 15 { format!("{tag} BAD unsupported\r\n") }
+                else if [9, 11, 12, 14].contains(&scenario) { format!("* capability IMAP4rev1 iD\r\n{tag} OK CAPABILITY completed\r\n") }
+                else { format!("* CAPABILITY IMAP4rev1 IDLE X-ID\r\n{tag} OK CAPABILITY completed\r\n") }
+            }
+            else if cmd.starts_with("ID ") {
+                if scenario == 14 { break; }
+                identified = true;
+                if scenario == 11 { format!("{tag} NO unsupported\r\n") }
+                else if scenario == 12 { format!("{tag} BAD unsupported\r\n") }
+                else { format!("* ID NIL\r\n{tag} OK ID completed\r\n") }
+            }
+            else if cmd.starts_with("LIST ") { format!("* LIST (\\Junk) \"/\" \"Spam\"\r\n{tag} OK LIST completed\r\n") }
+            else if cmd.starts_with("EXAMINE ") { folder = cmd.to_string(); if scenario == 9 && !identified { format!("{tag} NO EXAMINE Unsafe Login\r\n") } else { format!("{tag} OK EXAMINE completed\r\n") } }
+            else if cmd.starts_with("UID SEARCH ") { let hit = ((scenario == 1 || scenario == 5 || scenario == 9) && folder.contains("INBOX")) || (scenario == 2 && folder.contains("Spam")); format!("* SEARCH{}\r\n{tag} OK SEARCH completed\r\n", if hit { " 2 42" } else { "" }) }
             else if cmd.starts_with("UID FETCH ") {
                 let uid = if cmd.starts_with("UID FETCH 42 ") { 42 } else { 2 };
                 let id = if scenario == 5 && uid == 42 { "<other-id@example.org>" } else { "<id@example.org>" };
@@ -98,4 +111,43 @@ async fn bad_login_is_sanitized() {
 async fn login_disconnect_is_a_transport_error() {
     let (result, _) = run_mock(7).await;
     assert_eq!(result, ImapLookupOutcome::Error { reason: "IMAP 连接意外关闭".into() });
+}
+
+#[tokio::test]
+async fn coremail_identifies_before_mailbox_commands() {
+    let (result, commands) = run_mock(9).await;
+    assert!(matches!(result, ImapLookupOutcome::Found { folder, .. } if folder == "INBOX"));
+    let expected = format!("ID (\"name\" \"DMail\" \"version\" \"{}\" \"vendor\" \"DMail\" \"contact\" \"support@dmail.app\")", env!("CARGO_PKG_VERSION"));
+    let cmds: Vec<&str> = commands.iter().map(|s| s.split_once(' ').unwrap().1).collect();
+    assert_eq!(&cmds[..4], &["LOGIN \"user\" \"pass\"", "CAPABILITY", expected.as_str(), "LIST \"\" \"*\""]);
+    assert!(cmds.iter().position(|c| c.starts_with("EXAMINE ")).unwrap() > 2);
+}
+
+#[tokio::test]
+async fn unsupported_id_is_not_sent() {
+    for scenario in [10, 15] {
+        let (result, commands) = run_mock(scenario).await;
+        assert!(matches!(result, ImapLookupOutcome::NotFound { .. }));
+        assert!(!commands.iter().any(|s| s.contains(" ID ")));
+        assert!(commands.iter().any(|s| s.contains(" EXAMINE ")));
+    }
+}
+
+#[tokio::test]
+async fn rejected_id_is_ignored() {
+    for scenario in [11, 12] {
+        let (result, commands) = run_mock(scenario).await;
+        assert!(matches!(result, ImapLookupOutcome::NotFound { .. }));
+        assert!(commands.iter().any(|s| s.contains(" ID ")));
+        assert!(commands.iter().any(|s| s.contains(" EXAMINE ")));
+    }
+}
+
+#[tokio::test]
+async fn identification_disconnect_is_a_transport_error() {
+    for scenario in [13, 14] {
+        let (result, commands) = run_mock(scenario).await;
+        assert_eq!(result, ImapLookupOutcome::Error { reason: "IMAP 连接意外关闭".into() });
+        assert!(!commands.iter().any(|s| s.contains(" LIST ")));
+    }
 }
