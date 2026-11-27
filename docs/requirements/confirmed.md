@@ -33,4 +33,4 @@
 
 新版界面方案见[原型设计文档](../design/prototype-design.md)。首版采用三封邮件的[最小验收](../../.scratch/dmail/issues/03-acceptance.md)：有 IMAP 和无 IMAP 各测一封正常发信，任选一种配置再测一封到期前重启。
 
-当前决策见[主地图](../../.scratch/dmail/map.md)。上一版验收基线已[归档](archive/local-5s.md)。
+当前决策见[主地图](../../.scratch/dmail/map.md)。
