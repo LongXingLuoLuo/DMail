@@ -35,6 +35,7 @@ import {
   setDefaultSender,
   subscribeDMailEvents,
   testImapConnection,
+  testSenderSmtp,
   updateMailTask,
   updateSettings,
   upsertRecipient,
@@ -63,6 +64,8 @@ import type {
   RecipientSheetIntent,
   SenderInput,
   SenderRecord,
+  SenderSmtpTestInput,
+  SenderSmtpTestResult,
   SettingsTab,
   SmtpProbeInput,
   SmtpProbeRecord,
@@ -462,9 +465,14 @@ export function App() {
         email: email.trim(),
         displayName: displayName.trim() || undefined,
         isDefault: senders.length === 0,
+        deliveryMode: 'directMx',
+        smtpSecurity: 'ssl',
+        smtpAllowInvalidTls: false,
       })
       mergeSavedSender(created)
-      toast.success('已添加发件人并选中', { description: created.email })
+      toast.success('已添加发件人并选中（本机直投）', {
+        description: `${created.email} · 如需认证 SMTP 请前往「设置 → 发件人」配置`,
+      })
       return created
     } catch (err) {
       toast.error('添加发件人失败', {
@@ -546,7 +554,12 @@ export function App() {
       if (payload.mode === 'immediate') {
         setActiveView('records')
         setStatusFilter('all')
-        toast.info('已提交立即直投发送', { description: created.subject })
+        toast.info(
+          created.deliveryMode === 'smtpRelay'
+            ? '已提交立即发送（认证 SMTP）'
+            : '已提交立即直投发送',
+          { description: created.subject }
+        )
       } else {
         setActiveView('queue')
         toast.success('定时预约已创建', {
@@ -637,13 +650,38 @@ export function App() {
     try {
       const saved = await upsertSender(input)
       mergeSavedSender(saved)
+      const modeDesc =
+        saved.deliveryMode === 'smtpRelay'
+          ? `认证 SMTP${saved.smtpHost ? ` (${saved.smtpHost}:${saved.smtpPort ?? 465})` : ''}`
+          : '本机直投'
       toast.success(input.id ? '发件人已更新' : '已新增发件人', {
-        description: saved.email,
+        description: `${saved.email} · ${modeDesc}`,
       })
       return true
     } catch (err) {
       toast.error('保存发件人失败', { description: extractErrorMessage(err) })
       return false
+    }
+  }
+
+  const handleTestSenderSmtp = async (
+    input: SenderSmtpTestInput
+  ): Promise<SenderSmtpTestResult> => {
+    if (!isTauriRuntime()) {
+      return {
+        ok: false,
+        message: '当前为非 Tauri 预览环境，无法执行真实 SMTP 认证连接测试',
+        durationMs: 0,
+      }
+    }
+    try {
+      return await testSenderSmtp(input)
+    } catch (err) {
+      return {
+        ok: false,
+        message: extractErrorMessage(err, 'SMTP 连接测试失败'),
+        durationMs: 0,
+      }
     }
   }
 
@@ -664,7 +702,9 @@ export function App() {
     }
   }
 
-  const handleDeleteSender = async (id: string) => {
+  const handleDeleteSender = async (
+    id: string
+  ): Promise<{ ok: boolean; error?: string }> => {
     try {
       await deleteSender(id)
       setSenders((prev) => {
@@ -675,8 +715,11 @@ export function App() {
         return filtered
       })
       toast.success('已删除发件人')
+      return { ok: true }
     } catch (err) {
-      toast.error('删除发件人失败', { description: extractErrorMessage(err) })
+      const msg = extractErrorMessage(err, '删除发件人失败')
+      toast.error('删除发件人失败', { description: msg })
+      return { ok: false, error: msg }
     }
   }
 
@@ -778,16 +821,16 @@ export function App() {
       const status = await checkEngineStatus()
       setEngineStatus(status)
       if (status.ready) {
-        toast.success('直投引擎运行正常', {
-          description: `Direct MX · 待发 ${status.scheduledCount} 条`,
+        toast.success('本地发信调度引擎已就绪', {
+          description: `支持认证 SMTP 与本机直投 · 待发 ${status.scheduledCount} 条`,
         })
       } else {
-        toast.error('直投引擎处于异常状态', {
+        toast.error('本地发信调度引擎处于异常状态', {
           description: status.errorReason || '请检查本地运行环境与网络设置',
         })
       }
     } catch (err) {
-      toast.error('检查直投引擎状态失败', {
+      toast.error('检查本地发信调度引擎状态失败', {
         description: extractErrorMessage(err),
       })
     } finally {
@@ -1004,6 +1047,10 @@ export function App() {
               recipients={recipients}
               probeHistory={probeHistory}
               onRunProbe={handleRunProbe}
+              onGoSenderSettings={() => {
+                setSettingsTab('senders')
+                setActiveView('settings')
+              }}
             />
           )}
 
@@ -1017,6 +1064,7 @@ export function App() {
               onSaveSender={handleSaveSender}
               onSetDefaultSender={handleSetDefaultSender}
               onDeleteSender={handleDeleteSender}
+              onTestSenderSmtp={handleTestSenderSmtp}
               onSaveRecipient={handleSaveRecipient}
               onDeleteRecipient={handleDeleteRecipient}
               onTestImap={handleTestImap}

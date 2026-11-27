@@ -1,6 +1,7 @@
 import * as React from 'react'
 import {
   Activity,
+  ArrowRight,
   Clock,
   RefreshCw,
   RotateCcw,
@@ -51,6 +52,7 @@ interface DiagnosticsPanelProps {
   recipients: RecipientRecord[]
   probeHistory: SmtpProbeRecord[]
   onRunProbe: (input: SmtpProbeInput) => Promise<SmtpProbeRecord | null>
+  onGoSenderSettings?: () => void
 }
 
 export function DiagnosticsPanel({
@@ -65,6 +67,7 @@ export function DiagnosticsPanel({
   recipients,
   probeHistory,
   onRunProbe,
+  onGoSenderSettings,
 }: DiagnosticsPanelProps) {
   const [targetEmail, setTargetEmail] = React.useState(recipients[0]?.email ?? '')
   const [running, setRunning] = React.useState(false)
@@ -160,7 +163,7 @@ export function DiagnosticsPanel({
             连接诊断
           </h1>
           <span className="truncate text-xs text-muted-foreground">
-            本机运行环境体检与目标邮箱直投 SMTP 握手测试
+            本机运行环境体检与本机直投（Direct MX）模式连通性测试
           </span>
         </div>
       </header>
@@ -169,12 +172,12 @@ export function DiagnosticsPanel({
         <div className="mx-auto max-w-5xl space-y-6 px-6 py-6">
           {/* Top 3 Environment Health Cards */}
           <section className="grid grid-cols-1 gap-3.5 lg:grid-cols-3">
-            {/* Card 1: Direct MX Engine Status */}
+            {/* Card 1: Local Mail Dispatch Engine Status */}
             <div className="flex flex-col rounded-md border border-border bg-surface p-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-medium text-foreground">
                   <Server className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span>内置直投引擎</span>
+                  <span>本地发信调度引擎</span>
                 </div>
                 <Badge variant={engineStatus.ready ? 'success' : 'destructive'}>
                   <span
@@ -183,16 +186,16 @@ export function DiagnosticsPanel({
                       engineStatus.ready ? 'bg-emerald-500' : 'bg-red-500'
                     )}
                   />
-                  {engineStatus.ready ? '直投引擎就绪' : '直投引擎异常'}
+                  {engineStatus.ready ? '本地引擎就绪' : '本地引擎异常'}
                 </Badge>
               </div>
 
               <div className="mt-3 flex flex-wrap items-baseline gap-2">
                 <span className="text-lg font-semibold text-foreground">
-                  {engineStatus.ready ? '直投引擎就绪' : '直投引擎异常'}
+                  {engineStatus.ready ? '本地发信引擎就绪' : '本地发信引擎异常'}
                 </span>
                 <span className="tabular-mono text-[11px] text-muted-foreground">
-                  Direct MX · 待发 {engineStatus.scheduledCount}
+                  支持认证 SMTP 与本机直投 · 待发 {engineStatus.scheduledCount}
                   {engineStatus.sendingCount > 0
                     ? ` · 发送中 ${engineStatus.sendingCount}`
                     : ''}
@@ -208,8 +211,8 @@ export function DiagnosticsPanel({
                 )}
               >
                 {engineStatus.ready
-                  ? '内置直投引擎由 DMail 原生托管，按目标域 MX 或收件人直投覆盖建立 SMTP 连接，无需外部中继。'
-                  : engineStatus.errorReason || '直投引擎当前不可用，请点击重新检查或排查网络与运行环境。'}
+                  ? '支持认证 SMTP 提交与本机直投（Direct MX）。就绪仅代表本地调度引擎正常，各认证 SMTP 账号连通性请在「设置 → 发件人」单独测试。'
+                  : engineStatus.errorReason || '本地发信调度引擎当前不可用，请点击重新检查或排查网络与运行环境。'}
               </p>
 
               <div className="mt-auto flex items-center justify-between gap-2 pt-3.5">
@@ -342,27 +345,45 @@ export function DiagnosticsPanel({
           <section className="rounded-md border border-border bg-surface">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3.5">
               <div>
-                <h2 className="flex items-center gap-2 text-[13px] font-semibold text-foreground">
-                  <Activity className="h-4 w-4 text-cobalt" />
-                  目标邮箱直投 SMTP 握手诊断台
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="flex items-center gap-2 text-[13px] font-semibold text-foreground">
+                    <Activity className="h-4 w-4 text-cobalt" />
+                    目标直投探针
+                  </h2>
+                  <Badge variant="secondary" className="text-[10px]">
+                    仅用于本机直投（Direct MX）模式
+                  </Badge>
+                </div>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  依次检验 MX 记录解析、TCP 建连与 SMTP 协议握手，全程不发送实际邮件
+                  用于检测「本机直投（Direct MX）」模式下的 MX 解析、TCP 建连与 SMTP 协议握手，全程不发送实际邮件。若发件人使用「认证 SMTP」模式，请前往「设置 → 发件人」测试认证连接。
                 </p>
               </div>
-              {lastSummary && (
-                <Badge variant={lastSummary.ok ? 'success' : 'destructive'}>
-                  {lastSummary.ok ? '握手通过' : '握手失败'} ·{' '}
-                  <span className="tabular-mono">{lastSummary.totalMs} ms</span>
-                </Badge>
-              )}
+              <div className="flex items-center gap-2">
+                {lastSummary && (
+                  <Badge variant={lastSummary.ok ? 'success' : 'destructive'}>
+                    {lastSummary.ok ? '握手通过' : '握手失败'} ·{' '}
+                    <span className="tabular-mono">{lastSummary.totalMs} ms</span>
+                  </Badge>
+                )}
+                {onGoSenderSettings && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={onGoSenderSettings}
+                  >
+                    测试认证 SMTP
+                    <ArrowRight className="h-3 w-3" />
+                  </Button>
+                )}
+              </div>
             </div>
 
             <div className="space-y-4 p-5">
               {!engineStatus.ready && (
                 <Alert variant="warning">
                   <AlertDescription>
-                    当前直投引擎处于异常状态（{engineStatus.errorReason || '未就绪'}），请先排查引擎状态。
+                    当前本地发信调度引擎处于异常状态（{engineStatus.errorReason || '未就绪'}），请先排查引擎状态。
                   </AlertDescription>
                 </Alert>
               )}

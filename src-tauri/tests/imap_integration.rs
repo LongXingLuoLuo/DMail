@@ -151,3 +151,82 @@ async fn identification_disconnect_is_a_transport_error() {
         assert!(!commands.iter().any(|s| s.contains(" LIST ")));
     }
 }
+
+async fn recent_mock(headers: &str, date: &str, bad_search: bool, message_id: &str) -> ImapLookupOutcome {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let headers = headers.to_owned(); let date = date.to_owned();
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap(); let mut io = BufReader::new(socket);
+        io.get_mut().write_all(b"* OK ready\r\n").await.unwrap();
+        loop {
+            let mut line = String::new(); if io.read_line(&mut line).await.unwrap() == 0 { break; }
+            let (tag, cmd) = line.trim_end().split_once(' ').unwrap();
+            let response = if cmd.starts_with("LOGIN ") || cmd == "CAPABILITY" || cmd.starts_with("LIST ") {
+                format!("{tag} OK done\r\n")
+            } else if cmd.starts_with("EXAMINE ") {
+                format!("* 3 EXISTS\r\n{tag} OK done\r\n")
+            } else if cmd.starts_with("UID SEARCH ") {
+                if bad_search { format!("{tag} BAD unsupported\r\n") } else { format!("* SEARCH\r\n{tag} OK done\r\n") }
+            } else if cmd.starts_with("FETCH ") {
+                assert_eq!(cmd, "FETCH 1:3 (UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID X-DMAIL-ID X-OQ-MSGID)])");
+                format!("* 3 FETCH (UID 42 INTERNALDATE \"{date}\" BODY[HEADER.FIELDS (MESSAGE-ID)] {{{}}}\r\n{headers}\r\n)\r\n{tag} OK done\r\n", headers.len())
+            } else if cmd == "LOGOUT" {
+                io.get_mut().write_all(format!("* BYE\r\n{tag} OK done\r\n").as_bytes()).await.unwrap(); break;
+            } else { panic!("unexpected {cmd}") };
+            io.get_mut().write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    let result = lookup_message_on_stream(TcpStream::connect(addr).await.unwrap(), "user", "pass", message_id).await;
+    server.await.unwrap(); result
+}
+const RECENT_DATE: &str = "26-Nov-2026 15:00:01 +0800";
+
+#[tokio::test]
+async fn rewritten_message_id_matched_by_x_dmail_id() {
+    let result = recent_mock("Message-ID: <tencent_xxx@qq.com>\r\nX-DMail-ID: id@example.org\r\n", RECENT_DATE, false, "id@example.org").await;
+    assert!(matches!(result, ImapLookupOutcome::Found { folder, .. } if folder == "INBOX"));
+}
+#[tokio::test]
+async fn rewritten_message_id_matched_by_x_oq_msgid() {
+    let result = recent_mock("Message-ID: <tencent_xxx@qq.com>\r\nX-OQ-MSGID: <id@example.org>\r\n", RECENT_DATE, false, "id@example.org").await;
+    assert!(matches!(result, ImapLookupOutcome::Found { .. }));
+}
+#[tokio::test]
+async fn same_sender_subject_without_matching_id_is_not_matched() {
+    for extra in ["", "X-DMail-ID: dmail-old@example.org\r\n"] {
+        let headers = format!("Message-ID: <rewritten@example.org>\r\n{extra}From: sender@example.org\r\nSubject: 测试邮件\r\nDate: Thu, 26 Nov 2026 15:00:00 +0800\r\n");
+        assert!(matches!(recent_mock(&headers, RECENT_DATE, false, "dmail-new@example.org").await, ImapLookupOutcome::NotFound { .. }));
+    }
+}
+#[tokio::test]
+async fn search_header_unsupported_falls_back_to_recent_fetch() {
+    let result = recent_mock("Message-ID: <id@example.org>\r\n", RECENT_DATE, true, "id@example.org").await;
+    assert!(matches!(result, ImapLookupOutcome::Found { .. }));
+}
+
+#[tokio::test]
+async fn copied_task_does_not_match_previous_mail_with_different_x_dmail_id() {
+    let headers = "Message-ID: <rewritten@example.org>\r\nX-DMail-ID: dmail-old@example.org\r\nFrom: sender@example.org\r\nSubject: 测试邮件\r\n";
+    assert!(matches!(recent_mock(headers, "26-Nov-2026 14:59:40 +0800", false, "dmail-new@example.org").await, ImapLookupOutcome::NotFound { .. }));
+}
+
+#[tokio::test]
+async fn copied_task_without_x_dmail_id_rejected_by_date_header_mismatch() {
+    let headers = "Message-ID: <rewritten@example.org>\r\nFrom: sender@example.org\r\nSubject: 测试邮件\r\nDate: Thu, 26 Nov 2026 14:59:35 +0800\r\n";
+    assert!(matches!(recent_mock(headers, "26-Nov-2026 14:59:35 +0800", false, "id@example.org").await, ImapLookupOutcome::NotFound { .. }));
+}
+
+#[tokio::test]
+async fn matching_sender_subject_date_does_not_imply_matching_id() {
+    let headers = "Message-ID: <rewritten@example.org>\r\nFrom: sender@example.org\r\nSubject: 测试邮件\r\nDate: Thu, 26 Nov 2026 15:00:00 +0800\r\n";
+    assert!(matches!(recent_mock(headers, RECENT_DATE, false, "id@example.org").await, ImapLookupOutcome::NotFound { .. }));
+}
+
+#[tokio::test]
+async fn different_dmail_message_id_or_oq_id_vetoes_weak_match() {
+    for name in ["Message-ID", "X-OQ-MSGID"] {
+        let headers = format!("{name}: <DMAIL-old@example.org>\r\nFrom: sender@example.org\r\nSubject: 测试邮件\r\n");
+        assert!(matches!(recent_mock(&headers, RECENT_DATE, false, "dmail-new@example.org").await, ImapLookupOutcome::NotFound { .. }));
+    }
+}

@@ -14,6 +14,8 @@ import type {
   RecipientRecord,
   SenderInput,
   SenderRecord,
+  SenderSmtpTestInput,
+  SenderSmtpTestResult,
   SmtpProbeInput,
   SmtpProbeRecord,
   UpdateTaskInput,
@@ -84,6 +86,12 @@ export function deleteSender(id: string): Promise<void> {
 
 export function setDefaultSender(id: string): Promise<SenderRecord[] | SenderRecord | void> {
   return invoke<SenderRecord[] | SenderRecord | void>('set_default_sender', { id })
+}
+
+export function testSenderSmtp(
+  input: SenderSmtpTestInput
+): Promise<SenderSmtpTestResult> {
+  return invoke<SenderSmtpTestResult>('test_sender_smtp', { input })
 }
 
 export function upsertRecipient(input: RecipientInput): Promise<RecipientRecord> {

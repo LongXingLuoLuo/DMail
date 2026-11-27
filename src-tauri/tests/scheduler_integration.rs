@@ -42,6 +42,7 @@ async fn server() -> (u16, Arc<AtomicUsize>, Arc<AtomicI64>, tokio::task::JoinHa
 }
 fn make_task(at: i64, port: u16) -> MailTask {
     MailTask { id: "task".into(), mode: TaskMode::Scheduled, status: TaskStatus::Scheduled,
+        sender_id: None, delivery_mode: SenderDeliveryMode::DirectMx, smtp_host: None, smtp_port: None, smtp_security: SmtpSecurity::Ssl, smtp_username: None, smtp_allow_invalid_tls: false,
         sender_email: "sender@example.com".into(), sender_display_name: None, recipient_email: "recipient@example.com".into(),
         recipient_label: None, direct_host: Some("127.0.0.1".into()), direct_port: Some(port), allow_invalid_tls: false,
         subject: "test".into(), body: "test".into(), message_id: "<test@example.com>".into(), timezone: "UTC".into(),

@@ -62,6 +62,28 @@ pub fn save_imap_outcome(state: &AppState, id: &str, outcome: ImapLookupOutcome)
 pub fn spawn_delivery(state: AppState, task: MailTask) {
     tokio::spawn(async move {
         let req = DirectMailRequest { sender_email: task.sender_email.clone(), sender_display_name: task.sender_display_name.clone(), recipient_email: task.recipient_email.clone(), direct_host: task.direct_host.clone(), direct_port: task.direct_port, allow_invalid_tls: task.allow_invalid_tls, subject: task.subject.clone(), body: task.body.clone(), message_id: task.message_id.clone(), ehlo_domain: None };
+        let relay = if task.delivery_mode == SenderDeliveryMode::SmtpRelay {
+            let relay_task = task.clone();
+            let relay_db = state.db.clone();
+            Some(tokio::task::spawn_blocking(move || -> Result<smtp::RelayMailRequest, String> {
+                let task = relay_task;
+                let sender_id = match &task.sender_id {
+                    Some(id) => id.clone(),
+                    None => relay_db.find_sender_by_email(&task.sender_email)?.map(|s| s.id).ok_or("找不到 SMTP 发件人")?,
+                };
+                let host = task.smtp_host.clone().filter(|s| !s.trim().is_empty()).ok_or("缺少 SMTP 服务器")?;
+                let port = task.smtp_port.filter(|p| *p > 0).ok_or("缺少有效的 SMTP 端口")?;
+                let username = task.smtp_username.clone().filter(|s| !s.trim().is_empty()).ok_or("缺少 SMTP 用户名")?;
+                let password = credentials::get_smtp_password(&sender_id)?.filter(|s| !s.is_empty()).ok_or("缺少 SMTP 密码或授权码")?;
+                Ok(smtp::RelayMailRequest {
+                    sender_email: task.sender_email.clone(), sender_display_name: task.sender_display_name.clone(),
+                    recipient_email: task.recipient_email.clone(), smtp_host: host, smtp_port: port,
+                    smtp_security: task.smtp_security, smtp_username: username, smtp_password: password,
+                    allow_invalid_tls: task.smtp_allow_invalid_tls, subject: task.subject.clone(),
+                    body: task.body.clone(), message_id: task.message_id.clone(), ehlo_domain: None,
+                })
+            }).await.unwrap_or_else(|e| Err(format!("准备 SMTP 凭据失败: {e}"))))
+        } else { None };
         let started_at = now_ms();
         let update_state = state.clone();
         let update_id = task.id.clone();
@@ -70,7 +92,12 @@ pub fn spawn_delivery(state: AppState, task: MailTask) {
             update_state.emit_task(&update_id);
             let _ = update_state.refresh_engine();
         });
-        let outcome = smtp::send_direct_mail(&req).await;
+        let outcome = if let Some(relay) = relay {
+            match relay {
+                Ok(req) => smtp::send_relay_mail(&req).await,
+                Err(err) => DeliveryOutcome::Failed { failure_stage: "auth".into(), failure_reason: err, transcript: vec![] },
+            }
+        } else { smtp::send_direct_mail(&req).await };
         if let Err(e) = update.await { eprintln!("发送状态更新失败: {e}"); }
         let (status, accepted, stage, reason, transcript) = match outcome {
             DeliveryOutcome::Accepted { smtp_accepted_at, transcript } => (TaskStatus::Accepted, Some(smtp_accepted_at), None, None, transcript),

@@ -52,6 +52,12 @@ impl Database {
         data.map(parse).transpose()
     }
     pub fn find_sender_by_email(&self, email: &str) -> Result<Option<SenderRecord>> { self.get("SELECT data FROM senders WHERE email=?1 COLLATE NOCASE", email) }
+    pub fn get_sender_by_id(&self, id: &str) -> Result<Option<SenderRecord>> { self.get("SELECT data FROM senders WHERE id=?1", id) }
+    pub fn has_active_relay_tasks_for_sender(&self, sender_id: &str, sender_email: &str) -> Result<bool> {
+        let tasks: Vec<MailTask> = self.list("SELECT data FROM mail_tasks WHERE status IN ('scheduled', 'sending')")?;
+        Ok(tasks.iter().any(|task| task.delivery_mode == SenderDeliveryMode::SmtpRelay &&
+            (task.sender_id.as_deref() == Some(sender_id) || (task.sender_id.is_none() && task.sender_email.eq_ignore_ascii_case(sender_email)))))
+    }
     pub fn find_recipient_by_email(&self, email: &str) -> Result<Option<RecipientRecord>> { self.get("SELECT data FROM recipients WHERE email=?1 COLLATE NOCASE", email) }
     pub fn get_recipient_by_id(&self, id: &str) -> Result<Option<RecipientRecord>> { self.get("SELECT data FROM recipients WHERE id=?1", id) }
     pub fn get_task(&self, id: &str) -> Result<Option<MailTask>> { self.get("SELECT data FROM mail_tasks WHERE id=?1", id) }
@@ -73,23 +79,70 @@ impl Database {
         sql(tx.commit())
     }
     pub fn delete_sender(&self, id: &str) -> Result<()> { sql(self.conn()?.execute("DELETE FROM senders WHERE id=?1", [id]))?; Ok(()) }
+    pub fn delete_sender_if_no_active_relay(&self, id: &str) -> Result<Option<SenderRecord>> {
+        let mut c = self.conn()?;
+        let tx = sql(c.transaction())?;
+        let data: Option<String> = sql(tx.query_row("SELECT data FROM senders WHERE id=?1", [id], |r| r.get(0)).optional())?;
+        let Some(data) = data else { return Ok(None); };
+        let sender: SenderRecord = parse(data)?;
+        {
+            let mut stmt = sql(tx.prepare("SELECT data FROM mail_tasks WHERE status IN ('scheduled', 'sending')"))?;
+            let rows = sql(stmt.query_map([], |r| r.get::<_, String>(0)))?;
+            for row in rows {
+                let task: MailTask = parse(sql(row)?)?;
+                if task.delivery_mode == SenderDeliveryMode::SmtpRelay &&
+                    (task.sender_id.as_deref() == Some(id) || (task.sender_id.is_none() && task.sender_email.eq_ignore_ascii_case(&sender.email))) {
+                    return Err("存在使用该发件人认证 SMTP 的待发送或发送中任务，请先取消或修改预约后再删除".into());
+                }
+            }
+        }
+        sql(tx.execute("DELETE FROM senders WHERE id=?1", [id]))?;
+        sql(tx.commit())?;
+        Ok(Some(sender))
+    }
     pub fn upsert_recipient(&self, recipient: &RecipientRecord) -> Result<()> {
         sql(self.conn()?.execute("INSERT INTO recipients(id,email,data) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET email=excluded.email,data=excluded.data", params![recipient.id, recipient.email, json(recipient)?]))?;
         Ok(())
     }
     pub fn delete_recipient(&self, id: &str) -> Result<()> { sql(self.conn()?.execute("DELETE FROM recipients WHERE id=?1", [id]))?; Ok(()) }
     pub fn insert_task(&self, task: &MailTask) -> Result<()> {
-        sql(self.conn()?.execute("INSERT INTO mail_tasks(id,status,scheduled_at,smtp_accepted_at,failure_stage,failure_reason,smtp_transcript_json,imap_status,imap_reason,data) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)", params![task.id, status(task.status)?, task.scheduled_at, task.smtp_accepted_at, task.failure_stage, task.failure_reason, json(&task.smtp_transcript)?, imap(task.imap_status)?, task.imap_reason, json(task)?]))?;
-        Ok(())
+        let mut c = self.conn()?;
+        let tx = sql(c.transaction())?;
+        if task.delivery_mode == SenderDeliveryMode::SmtpRelay {
+            if let Some(id) = &task.sender_id {
+                let exists: bool = sql(tx.query_row("SELECT EXISTS(SELECT 1 FROM senders WHERE id=?1)", [id], |r| r.get(0)))?;
+                if !exists { return Err("发件人不存在，无法创建 SMTP 任务".into()); }
+            }
+        }
+        sql(tx.execute("INSERT INTO mail_tasks(id,status,scheduled_at,smtp_accepted_at,failure_stage,failure_reason,smtp_transcript_json,imap_status,imap_reason,data) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)", params![task.id, status(task.status)?, task.scheduled_at, task.smtp_accepted_at, task.failure_stage, task.failure_reason, json(&task.smtp_transcript)?, imap(task.imap_status)?, task.imap_reason, json(task)?]))?;
+        sql(tx.commit())
     }
     pub fn update_scheduled_task(&self, id: &str, input: &UpdateTaskInput) -> Result<()> {
         let mut c = self.conn()?;
         let tx = sql(c.transaction())?;
         let data: Option<String> = sql(tx.query_row("SELECT data FROM mail_tasks WHERE id=?1 AND status='scheduled'", [id], |r| r.get(0)).optional())?;
         let mut task: MailTask = parse(data.ok_or(EDIT_ERROR)?)?;
-        if task.sender_email != input.sender_email {
-            let value: Option<String> = sql(tx.query_row("SELECT data FROM senders WHERE email=?1 COLLATE NOCASE", [&input.sender_email], |r| r.get(0)).optional())?;
-            task.sender_display_name = value.map(parse::<SenderRecord>).transpose()?.and_then(|s| s.display_name);
+        if !task.sender_email.eq_ignore_ascii_case(&input.sender_email) {
+        let value: Option<String> = sql(tx.query_row("SELECT data FROM senders WHERE email=?1 COLLATE NOCASE", [&input.sender_email], |r| r.get(0)).optional())?;
+        if let Some(sender) = value.map(parse::<SenderRecord>).transpose()? {
+            task.sender_id = Some(sender.id);
+            task.sender_display_name = sender.display_name;
+            task.delivery_mode = sender.delivery_mode;
+            task.smtp_host = sender.smtp_host;
+            task.smtp_port = sender.smtp_port;
+            task.smtp_security = sender.smtp_security;
+            task.smtp_username = sender.smtp_username;
+            task.smtp_allow_invalid_tls = sender.smtp_allow_invalid_tls;
+        } else {
+            task.sender_id = None;
+            task.sender_display_name = None;
+            task.delivery_mode = SenderDeliveryMode::DirectMx;
+            task.smtp_host = None;
+            task.smtp_port = None;
+            task.smtp_security = SmtpSecurity::Ssl;
+            task.smtp_username = None;
+            task.smtp_allow_invalid_tls = false;
+        }
         }
         if task.recipient_email != input.recipient_email {
             let value: Option<String> = sql(tx.query_row("SELECT data FROM recipients WHERE email=?1 COLLATE NOCASE", [&input.recipient_email], |r| r.get(0)).optional())?;
@@ -249,9 +302,15 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
+    fn sender(id: &str, email: &str) -> SenderRecord {
+        SenderRecord { id: id.into(), email: email.into(), display_name: None, is_default: false, created_at: 1, updated_at: 1,
+            delivery_mode: SenderDeliveryMode::DirectMx, smtp_host: None, smtp_port: None, smtp_security: SmtpSecurity::Ssl,
+            smtp_username: None, smtp_allow_invalid_tls: false, has_smtp_password: false }
+    }
     fn task(id: &str, status: TaskStatus, at: Option<i64>) -> MailTask {
         MailTask {
             id: id.into(), mode: TaskMode::Scheduled, status, sender_email: "sender@example.com".into(),
+            sender_id: None, delivery_mode: SenderDeliveryMode::DirectMx, smtp_host: None, smtp_port: None, smtp_security: SmtpSecurity::Ssl, smtp_username: None, smtp_allow_invalid_tls: false,
             sender_display_name: Some("Original".into()), recipient_email: "recipient@example.com".into(),
             recipient_label: None, direct_host: Some("mx.example.com".into()), direct_port: Some(25),
             allow_invalid_tls: false, subject: "subject".into(), body: "body".into(), message_id: "<id@example.com>".into(),
@@ -268,7 +327,7 @@ mod tests {
         let settings = AppSettings { close_to_tray: false, ..AppSettings::default() };
         db.save_settings(&settings).unwrap();
         assert_eq!(db.get_settings().unwrap(), settings);
-        let mut sender = SenderRecord { id: "s".into(), email: "sender@example.com".into(), display_name: Some("Original".into()), is_default: true, created_at: 1, updated_at: 1 };
+        let mut sender = SenderRecord { id: "s".into(), email: "sender@example.com".into(), display_name: Some("Original".into()), is_default: true, created_at: 1, updated_at: 1, delivery_mode: SenderDeliveryMode::DirectMx, smtp_host: None, smtp_port: None, smtp_security: SmtpSecurity::Ssl, smtp_username: None, smtp_allow_invalid_tls: false, has_smtp_password: false };
         db.upsert_sender(&sender).unwrap();
         let recipient = RecipientRecord { id: "r".into(), email: "recipient@example.com".into(), label: None, direct_host: Some("mx.example.com".into()), direct_port: Some(25), allow_invalid_tls: false, imap_enabled: false, imap_host: None, imap_port: None, imap_security: ImapSecurity::Ssl, imap_username: None, has_imap_password: false, created_at: 1, updated_at: 1 };
         db.upsert_recipient(&recipient).unwrap();
@@ -287,7 +346,7 @@ mod tests {
     fn edit_refreshes_only_changed_addresses() {
         let db = Database::open_in_memory().unwrap();
         db.insert_task(&task("t", TaskStatus::Scheduled, Some(100))).unwrap();
-        db.upsert_sender(&SenderRecord { id: "s".into(), email: "new@example.com".into(), display_name: Some("New".into()), is_default: false, created_at: 1, updated_at: 1 }).unwrap();
+        db.upsert_sender(&SenderRecord { id: "s".into(), email: "new@example.com".into(), display_name: Some("New".into()), is_default: false, created_at: 1, updated_at: 1, delivery_mode: SenderDeliveryMode::DirectMx, smtp_host: None, smtp_port: None, smtp_security: SmtpSecurity::Ssl, smtp_username: None, smtp_allow_invalid_tls: false, has_smtp_password: false }).unwrap();
         db.upsert_recipient(&RecipientRecord { id: "r".into(), email: "new-recipient@example.com".into(), label: Some("New recipient".into()), direct_host: Some("new.mx".into()), direct_port: Some(2525), allow_invalid_tls: true, imap_enabled: false, imap_host: None, imap_port: None, imap_security: ImapSecurity::Ssl, imap_username: None, has_imap_password: false, created_at: 1, updated_at: 1 }).unwrap();
         let mut input = UpdateTaskInput { sender_email: "sender@example.com".into(), recipient_email: "recipient@example.com".into(), subject: "x".into(), body: "x".into(), timezone: "UTC".into(), scheduled_at: 200 };
         db.update_scheduled_task("t", &input).unwrap();
@@ -326,6 +385,73 @@ mod tests {
         assert!(value.get("startedAt").is_none());
         assert!(value.get("failureReason").is_none());
         assert_eq!(serde_json::from_value::<MailTask>(value).unwrap(), task);
+    }
+    #[test]
+    fn legacy_sender_and_task_default_relay_fields() {
+        let sender: SenderRecord = serde_json::from_value(serde_json::json!({
+            "id": "s", "email": "sender@example.com", "isDefault": false,
+            "createdAt": 1, "updatedAt": 1
+        })).unwrap();
+        assert_eq!(sender.delivery_mode, SenderDeliveryMode::DirectMx);
+        assert_eq!(sender.smtp_security, SmtpSecurity::Ssl);
+        assert!(!sender.has_smtp_password);
+        let mut value = serde_json::to_value(task("legacy", TaskStatus::Scheduled, Some(100))).unwrap();
+        let object = value.as_object_mut().unwrap();
+        for field in ["senderId", "deliveryMode", "smtpHost", "smtpPort", "smtpSecurity", "smtpUsername", "smtpAllowInvalidTls"] {
+            object.remove(field);
+        }
+        let legacy: MailTask = serde_json::from_value(value).unwrap();
+        assert_eq!(legacy.delivery_mode, SenderDeliveryMode::DirectMx);
+        assert_eq!(legacy.smtp_security, SmtpSecurity::Ssl);
+    }
+    #[test]
+    fn delete_sender_atomically_checks_active_relay_tasks() {
+        let db = Database::open_in_memory().unwrap();
+        let record = sender("s", "sender@example.com");
+        db.upsert_sender(&record).unwrap();
+        let mut entry = task("t", TaskStatus::Scheduled, Some(100));
+        entry.delivery_mode = SenderDeliveryMode::SmtpRelay;
+        entry.sender_id = Some("s".into());
+        db.insert_task(&entry).unwrap();
+        assert!(db.delete_sender_if_no_active_relay("s").is_err());
+        assert_eq!(db.get_sender_by_id("s").unwrap(), Some(record.clone()));
+        db.cancel_scheduled_task("t").unwrap();
+        assert_eq!(db.delete_sender_if_no_active_relay("s").unwrap(), Some(record));
+        assert_eq!(db.delete_sender_if_no_active_relay("s").unwrap(), None);
+    }
+    #[test]
+    fn edit_preserves_sender_snapshot_when_email_unchanged() {
+        let db = Database::open_in_memory().unwrap();
+        db.upsert_sender(&sender("s", "sender@example.com")).unwrap();
+        let mut entry = task("t", TaskStatus::Scheduled, Some(100));
+        entry.sender_id = Some("s".into());
+        entry.delivery_mode = SenderDeliveryMode::SmtpRelay;
+        entry.smtp_host = Some("old.example".into());
+        db.insert_task(&entry).unwrap();
+        let edit = UpdateTaskInput { sender_email: "SENDER@example.com".into(), recipient_email: entry.recipient_email.clone(), subject: "x".into(), body: "x".into(), timezone: "UTC".into(), scheduled_at: 200 };
+        db.update_scheduled_task("t", &edit).unwrap();
+        let updated = db.get_task("t").unwrap().unwrap();
+        assert_eq!(updated.delivery_mode, SenderDeliveryMode::SmtpRelay);
+        assert_eq!(updated.smtp_host.as_deref(), Some("old.example"));
+        assert_eq!(updated.sender_id.as_deref(), Some("s"));
+    }
+    #[test]
+    fn active_relay_sender_tasks_match_id_or_legacy_email() {
+        for status in [TaskStatus::Scheduled, TaskStatus::Sending, TaskStatus::Accepted, TaskStatus::Cancelled] {
+            for mode in [SenderDeliveryMode::SmtpRelay, SenderDeliveryMode::DirectMx] {
+                for sender_id in [Some("s"), None, Some("other")] {
+                    let db = Database::open_in_memory().unwrap();
+                    if let Some(id) = sender_id { db.upsert_sender(&sender(id, "sender@example.com")).unwrap(); }
+                    let mut entry = task("t", status, Some(100));
+                    entry.delivery_mode = mode;
+                    entry.sender_id = sender_id.map(str::to_owned);
+                    db.insert_task(&entry).unwrap();
+                    let expected = matches!(status, TaskStatus::Scheduled | TaskStatus::Sending)
+                        && mode == SenderDeliveryMode::SmtpRelay && sender_id != Some("other");
+                    assert_eq!(db.has_active_relay_tasks_for_sender("s", "SENDER@example.com").unwrap(), expected);
+                }
+            }
+        }
     }
     #[test]
     fn concurrent_claim_is_unique_and_edit_rejected() {

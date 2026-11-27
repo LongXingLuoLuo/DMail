@@ -2,6 +2,8 @@ import type {
   ImapSecurity,
   MailTask,
   SmtpProbeStep,
+  SmtpSecurity,
+  SmtpTranscriptEntry,
   TaskStatus,
 } from '@/types/dmail'
 
@@ -177,6 +179,255 @@ export function formatDirectOverride(host?: string, port?: number): string | nul
 
 export function formatImapSecurityLabel(security: ImapSecurity): string {
   return security === 'ssl' ? 'SSL/TLS' : 'STARTTLS'
+}
+
+const SMTP_STAGE_LABELS: Record<string, string> = {
+  mx: 'MX 域名解析',
+  tcp: 'TCP 建连',
+  tls: 'TLS 加密握手',
+  greeting: '服务器欢迎语',
+  ehlo: 'EHLO 握手',
+  starttls: 'STARTTLS 升级',
+  auth: 'SMTP 身份认证',
+  mail_from: '发件人声明 (MAIL FROM)',
+  rcpt_to: '收件人校验 (RCPT TO)',
+  data: '邮件内容传输 (DATA)',
+  data_ack: '投递受理确认',
+  quit: '结束会话 (QUIT)',
+}
+
+export function formatSmtpStageLabel(stage?: string): string {
+  if (!stage) return ''
+  const key = stage.trim().toLowerCase()
+  return SMTP_STAGE_LABELS[key] ?? stage
+}
+
+function firstTrimmedLine(text?: string): string | undefined {
+  if (!text) return undefined
+  const line = text.split(/\r?\n/)[0]?.trim()
+  return line || undefined
+}
+
+export function getSmtpAckResponse(
+  transcript: SmtpTranscriptEntry[]
+): string | undefined {
+  for (let i = transcript.length - 1; i >= 0; i -= 1) {
+    const entry = transcript[i]
+    if (entry.stage.trim().toLowerCase() === 'data_ack' && entry.ok) {
+      const line = firstTrimmedLine(entry.response)
+      if (line) return line
+    }
+  }
+  for (let i = transcript.length - 1; i >= 0; i -= 1) {
+    const entry = transcript[i]
+    if (entry.stage.trim().toLowerCase() !== 'quit') {
+      const line = firstTrimmedLine(entry.response)
+      if (line) return line
+    }
+  }
+  return undefined
+}
+
+export function summarizeSmtpTiming(
+  transcript: SmtpTranscriptEntry[]
+): { connectMs: number; authMs: number; deliverMs: number } | null {
+  if (transcript.length === 0) return null
+  let connectMs = 0
+  let authMs = 0
+  let deliverMs = 0
+  for (const entry of transcript) {
+    const stage = entry.stage.trim().toLowerCase()
+    const ms = Number.isFinite(entry.durationMs) ? Math.max(0, entry.durationMs) : 0
+    if (
+      stage === 'mx' ||
+      stage === 'tcp' ||
+      stage === 'tls' ||
+      stage === 'greeting' ||
+      stage === 'ehlo' ||
+      stage === 'starttls'
+    ) {
+      connectMs += ms
+    } else if (stage === 'auth') {
+      authMs += ms
+    } else if (
+      stage === 'mail_from' ||
+      stage === 'rcpt_to' ||
+      stage === 'data' ||
+      stage === 'data_ack'
+    ) {
+      deliverMs += ms
+    }
+  }
+  return { connectMs, authMs, deliverMs }
+}
+
+export function formatImapFolderLabel(folder?: string): string {
+  const raw = folder?.trim()
+  if (!raw) return ''
+  const lower = raw.toLowerCase()
+  if (lower === 'inbox') return '收件箱 (INBOX)'
+  if (raw === '&V4NXPpCuTvY-') return '垃圾邮件'
+  if (
+    lower === 'junk' ||
+    lower === 'spam' ||
+    lower === 'junk e-mail' ||
+    lower === '[gmail]/spam'
+  ) {
+    return `垃圾邮件 (${raw})`
+  }
+  return raw
+}
+
+export function formatSmtpSecurityLabel(security: SmtpSecurity): string {
+  if (security === 'ssl') return 'SSL/TLS'
+  if (security === 'starttls') return 'STARTTLS'
+  return '无加密'
+}
+
+export function getDefaultSmtpPort(security: SmtpSecurity): number {
+  if (security === 'ssl') return 465
+  if (security === 'starttls') return 587
+  return 25
+}
+
+export function formatSmtpEndpoint(
+  host?: string,
+  port?: number,
+  security?: SmtpSecurity
+): string | null {
+  const trimmed = host?.trim()
+  if (!trimmed) return null
+  const resolvedPort = port ?? (security ? getDefaultSmtpPort(security) : 465)
+  if (!security) return `${trimmed}:${resolvedPort}`
+  return `${trimmed}:${resolvedPort} · ${formatSmtpSecurityLabel(security)}`
+}
+
+export interface SmtpProviderPreset {
+  id: string
+  label: string
+  host: string
+  port: number
+  security: SmtpSecurity
+  fixedUsername?: string
+}
+
+export const SMTP_PROVIDER_PRESETS: SmtpProviderPreset[] = [
+  {
+    id: 'qq',
+    label: 'QQ 邮箱',
+    host: 'smtp.qq.com',
+    port: 465,
+    security: 'ssl',
+  },
+  {
+    id: '163',
+    label: '163 邮箱',
+    host: 'smtp.163.com',
+    port: 465,
+    security: 'ssl',
+  },
+  {
+    id: '126',
+    label: '126 邮箱',
+    host: 'smtp.126.com',
+    port: 465,
+    security: 'ssl',
+  },
+  {
+    id: 'exmail',
+    label: '腾讯企业邮',
+    host: 'smtp.exmail.qq.com',
+    port: 465,
+    security: 'ssl',
+  },
+  {
+    id: 'qiye-aliyun',
+    label: '阿里企业邮',
+    host: 'smtp.qiye.aliyun.com',
+    port: 465,
+    security: 'ssl',
+  },
+  {
+    id: 'gmail',
+    label: 'Gmail',
+    host: 'smtp.gmail.com',
+    port: 465,
+    security: 'ssl',
+  },
+  {
+    id: 'resend',
+    label: 'Resend',
+    host: 'smtp.resend.com',
+    port: 465,
+    security: 'ssl',
+    fixedUsername: 'resend',
+  },
+]
+
+const DOMAIN_SMTP_PRESETS: Record<string, SmtpProviderPreset> = {
+  'qq.com': {
+    id: 'qq',
+    label: 'QQ 邮箱',
+    host: 'smtp.qq.com',
+    port: 465,
+    security: 'ssl',
+  },
+  'foxmail.com': {
+    id: 'foxmail',
+    label: 'Foxmail (QQ)',
+    host: 'smtp.qq.com',
+    port: 465,
+    security: 'ssl',
+  },
+  '163.com': {
+    id: '163',
+    label: '163 邮箱',
+    host: 'smtp.163.com',
+    port: 465,
+    security: 'ssl',
+  },
+  '126.com': {
+    id: '126',
+    label: '126 邮箱',
+    host: 'smtp.126.com',
+    port: 465,
+    security: 'ssl',
+  },
+  'yeah.net': {
+    id: 'yeah',
+    label: '网易 Yeah 邮箱',
+    host: 'smtp.yeah.net',
+    port: 465,
+    security: 'ssl',
+  },
+  'gmail.com': {
+    id: 'gmail',
+    label: 'Gmail',
+    host: 'smtp.gmail.com',
+    port: 465,
+    security: 'ssl',
+  },
+  'outlook.com': {
+    id: 'outlook',
+    label: 'Outlook / Microsoft 365',
+    host: 'smtp.office365.com',
+    port: 587,
+    security: 'starttls',
+  },
+  'hotmail.com': {
+    id: 'hotmail',
+    label: 'Hotmail / Microsoft 365',
+    host: 'smtp.office365.com',
+    port: 587,
+    security: 'starttls',
+  },
+}
+
+export function getSmtpPresetForEmail(email: string): SmtpProviderPreset | null {
+  const at = email.trim().toLowerCase().lastIndexOf('@')
+  if (at < 0) return null
+  const domain = email.trim().toLowerCase().slice(at + 1)
+  return DOMAIN_SMTP_PRESETS[domain] ?? null
 }
 
 export interface ImapPreset {

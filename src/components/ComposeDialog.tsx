@@ -7,6 +7,7 @@ import {
   Minimize2,
   Plus,
   Send,
+  ShieldCheck,
   UserPlus,
   X,
   Zap,
@@ -56,6 +57,7 @@ import {
 import {
   formatCountdown,
   formatDatePart,
+  formatSmtpEndpoint,
   formatTimeMsPart,
   getLocalTimezoneLabel,
   getTaskBaseTimestamp,
@@ -220,6 +222,31 @@ export function ComposeDialog({
       return senders.find((s) => s.isDefault)?.email ?? senders[0].email
     })
   }, [open, senders])
+
+  const selectedSender = React.useMemo(
+    () =>
+      senders.find((s) => normalizeEmail(s.email) === normalizeEmail(senderEmail)) ??
+      null,
+    [senders, senderEmail]
+  )
+
+  const isSmtpRelaySender = selectedSender?.deliveryMode === 'smtpRelay'
+  const selectedSenderEndpoint = isSmtpRelaySender
+    ? formatSmtpEndpoint(
+        selectedSender?.smtpHost,
+        selectedSender?.smtpPort,
+        selectedSender?.smtpSecurity
+      )
+    : null
+
+  // 切换到认证 SMTP 发件人时自动收起直投 MX 测通面板
+  React.useEffect(() => {
+    if (isSmtpRelaySender) {
+      probeReqIdRef.current += 1
+      setProbeRunning(false)
+      setProbeOpen(false)
+    }
+  }, [isSmtpRelaySender])
 
   const parsedScheduledAt = React.useMemo(
     () => parseDateAndTimeMs(dateStr, timeMsStr),
@@ -485,7 +512,9 @@ export function ComposeDialog({
               <DialogDescription className="hidden sm:inline truncate">
                 {isEditing
                   ? '保存时更新原预约并再次校验状态'
-                  : '无草稿箱 · 经内置直投引擎直接投递'}
+                  : isSmtpRelaySender
+                    ? '无草稿箱 · 经认证 SMTP 服务器提交'
+                    : '无草稿箱 · 经内置直投引擎投递'}
               </DialogDescription>
             </div>
             <div className="flex items-center gap-1">
@@ -560,23 +589,34 @@ export function ComposeDialog({
                         <SelectValue placeholder="请选择发件人" />
                       </SelectTrigger>
                       <SelectContent>
-                        {senders.map((s) => (
-                          <SelectItem key={s.id} value={s.email}>
-                            <span className="font-medium">
-                              {s.displayName || s.email}
-                            </span>
-                            {s.displayName && (
-                              <span className="ml-1.5 tabular-mono text-muted-foreground">
-                                &lt;{s.email}&gt;
+                        {senders.map((s) => {
+                          const modeTag =
+                            s.deliveryMode === 'smtpRelay'
+                              ? s.smtpHost
+                                ? `${s.smtpHost}:${s.smtpPort ?? 465}`
+                                : '认证 SMTP'
+                              : '本机直投'
+                          return (
+                            <SelectItem key={s.id} value={s.email}>
+                              <span className="font-medium">
+                                {s.displayName || s.email}
                               </span>
-                            )}
-                            {s.isDefault && (
-                              <span className="ml-1.5 text-[10px] text-cobalt">
-                                [默认]
+                              {s.displayName && (
+                                <span className="ml-1.5 tabular-mono text-muted-foreground">
+                                  &lt;{s.email}&gt;
+                                </span>
+                              )}
+                              <span className="ml-1.5 tabular-mono text-[11px] text-muted-foreground">
+                                · {modeTag}
                               </span>
-                            )}
-                          </SelectItem>
-                        ))}
+                              {s.isDefault && (
+                                <span className="ml-1.5 text-[10px] text-cobalt">
+                                  [默认]
+                                </span>
+                              )}
+                            </SelectItem>
+                          )
+                        })}
                       </SelectContent>
                     </Select>
                     <Tooltip>
@@ -597,7 +637,7 @@ export function ComposeDialog({
                 ) : (
                   <div className="flex items-center justify-between rounded-md border border-dashed border-amber-500/45 bg-amber-500/[0.06] px-3 py-2 text-xs">
                     <span className="text-amber-800 dark:text-amber-300">
-                      当前尚未配置发件人，请先添加发件邮箱（经内置直投引擎发信）
+                      当前尚未配置发件人，请先添加发件邮箱（推荐在「设置 → 发件人」配置认证 SMTP）
                     </span>
                     {!inlineSenderOpen && (
                       <Button
@@ -609,6 +649,24 @@ export function ComposeDialog({
                         <Plus className="h-3 w-3" />
                         添加发件人
                       </Button>
+                    )}
+                  </div>
+                )}
+
+                {selectedSender && isSmtpRelaySender && (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/[0.05] px-2.5 py-1.5 text-[11px] text-emerald-800 dark:text-emerald-300">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      将经由认证 SMTP 服务器{' '}
+                      <span className="tabular-mono font-medium">
+                        {selectedSenderEndpoint || '已配置中继'}
+                      </span>{' '}
+                      提交发送
+                    </span>
+                    {!selectedSender.hasSmtpPassword && (
+                      <span className="text-amber-700 dark:text-amber-400">
+                        （尚未保存授权码，请先在「设置 → 发件人」补充）
+                      </span>
                     )}
                   </div>
                 )}
@@ -659,6 +717,9 @@ export function ComposeDialog({
                         保存并选用
                       </Button>
                     </div>
+                    <p className="text-[10px] leading-relaxed text-muted-foreground">
+                      快捷添加默认使用「本机直投」；如需认证 SMTP 降低进垃圾箱或被标风险的概率，请前往「设置 → 发件人」配置授权码。
+                    </p>
                   </div>
                 )}
               </div>
@@ -701,32 +762,34 @@ export function ComposeDialog({
                       </TooltipContent>
                     </Tooltip>
                   )}
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={probeRunning || !recipientEmail.trim()}
-                        onClick={() => void handleInlineProbe()}
-                        className="shrink-0"
-                      >
-                        {probeRunning ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-cobalt" />
-                        ) : (
-                          <Zap className="h-3.5 w-3.5 text-cobalt" />
-                        )}
-                        测通
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      就地测试 MX → TCP → SMTP 握手，不发送邮件
-                    </TooltipContent>
-                  </Tooltip>
+                  {!isSmtpRelaySender && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={probeRunning || !recipientEmail.trim()}
+                          onClick={() => void handleInlineProbe()}
+                          className="shrink-0"
+                        >
+                          {probeRunning ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-cobalt" />
+                          ) : (
+                            <Zap className="h-3.5 w-3.5 text-cobalt" />
+                          )}
+                          测通
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        就地测试本机直投 MX → TCP → SMTP 握手，不发送邮件
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
                 </div>
 
-                {/* Inline SMTP Handshake Probe Bar */}
-                {probeOpen && (
+                {/* Inline SMTP Handshake Probe Bar (Direct MX mode) */}
+                {!isSmtpRelaySender && probeOpen && (
                   <div className="rounded-md border border-border bg-muted/30 p-2.5 space-y-2">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-medium text-foreground">
@@ -920,7 +983,9 @@ export function ComposeDialog({
                 </div>
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  点击「立即发送」后将跳过定时队列，直接经内置直投引擎投递，并实时记录毫秒级耗时与实到时间。
+                  {isSmtpRelaySender
+                    ? `点击「立即发送」后将跳过定时队列，直接经认证 SMTP（${selectedSenderEndpoint || '已配置中继'}）提交，并实时记录毫秒级耗时与实到时间。`
+                    : '点击「立即发送」后将跳过定时队列，直接经内置直投引擎投递，并实时记录毫秒级耗时与实到时间。'}
                 </p>
               )}
             </div>

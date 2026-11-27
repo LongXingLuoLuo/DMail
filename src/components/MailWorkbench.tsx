@@ -44,14 +44,20 @@ import {
   formatDateTimeMs,
   formatDateTimeSec,
   formatDirectOverride,
+  formatImapFolderLabel,
   formatSignedMs,
   formatSignedSec,
+  formatSmtpSecurityLabel,
+  formatSmtpStageLabel,
+  getDefaultSmtpPort,
+  getSmtpAckResponse,
   getTaskArrivalDriftSec,
   getTaskBaseTimestamp,
   getTaskSmtpDurationMs,
   getTaskTriggerDriftMs,
   normalizeEmail,
   STATUS_META,
+  summarizeSmtpTiming,
 } from '@/lib/dmail-utils'
 import { cn } from '@/lib/utils'
 import type { MailTask, RecipientRecord, TaskStatus } from '@/types/dmail'
@@ -204,7 +210,16 @@ export function MailWorkbench({
     const triggerDriftMs = getTaskTriggerDriftMs(task)
     const smtpDurationMs = getTaskSmtpDurationMs(task)
     const arrivalDriftSec = getTaskArrivalDriftSec(task)
-    const overrideText = formatDirectOverride(task.directHost, task.directPort)
+    const isSmtpRelay = task.deliveryMode === 'smtpRelay'
+    const smtpPortResolved = task.smtpPort ?? getDefaultSmtpPort(task.smtpSecurity)
+    const smtpRouteText = isSmtpRelay
+      ? `认证 SMTP · ${task.smtpHost || '未配置主机'}:${smtpPortResolved}（${formatSmtpSecurityLabel(task.smtpSecurity)}）${
+          task.smtpAllowInvalidTls ? '（忽略自签名 TLS）' : ''
+        }`
+      : null
+    const overrideText = !isSmtpRelay
+      ? formatDirectOverride(task.directHost, task.directPort)
+      : null
 
     const canRequeryImap =
       task.status === 'accepted' &&
@@ -225,12 +240,23 @@ export function MailWorkbench({
       task.smtpTranscript.length > 0
         ? task.smtpTranscript[task.smtpTranscript.length - 1]
         : undefined
+    const ackResponse = getSmtpAckResponse(task.smtpTranscript)
+    const smtpTiming = summarizeSmtpTiming(task.smtpTranscript)
+    const imapFolderLabel = task.imapFolder
+      ? formatImapFolderLabel(task.imapFolder)
+      : undefined
 
     const abnormalDescription = (() => {
       if (task.failureReason) {
-        return task.failureStage
-          ? `阶段 [${task.failureStage}]：${task.failureReason}`
-          : task.failureReason
+        if (task.failureStage) {
+          const stageLabel = formatSmtpStageLabel(task.failureStage)
+          const stageText =
+            stageLabel !== task.failureStage
+              ? `${stageLabel} (${task.failureStage})`
+              : task.failureStage
+          return `${stageText}：${task.failureReason}`
+        }
+        return task.failureReason
       }
       if (task.status === 'missed') {
         return '预约时刻已超过迟到宽限阈值，DMail 按默认策略不自动补发。'
@@ -247,17 +273,40 @@ export function MailWorkbench({
       return null
     })()
 
+    const imapTransitNote = (() => {
+      if (
+        task.imapStatus !== 'found' ||
+        typeof task.imapReceivedAt !== 'number' ||
+        typeof task.smtpAcceptedAt !== 'number'
+      ) {
+        return null
+      }
+      const transitSec =
+        Math.floor(task.imapReceivedAt / 1000) -
+        Math.floor(task.smtpAcceptedAt / 1000)
+      if (transitSec > 0) {
+        return `受理至入箱约 +${transitSec} s`
+      }
+      if (transitSec === 0) {
+        return '与受理同秒入箱'
+      }
+      return `受理至入箱 ${transitSec} s（受双方时钟差影响）`
+    })()
+
     const imapReasonText = (() => {
       if (task.imapStatus === 'found' && typeof task.imapReceivedAt === 'number') {
-        return `IMAP INTERNALDATE（严格秒级${profile?.imapHost ? ` · ${profile.imapHost}` : ''}）`
+        const base = `IMAP INTERNALDATE（严格秒级${profile?.imapHost ? ` · ${profile.imapHost}` : ''}）`
+        return imapTransitNote ? `${base} · ${imapTransitNote}` : base
       }
       if (task.status === 'scheduled') {
         return currentlyEnabled
           ? `已启用 IMAP（${profile?.imapHost || '已配置'}），发信后将自动轮询实到时间`
-          : '该收件人未启用 IMAP 实到时间追踪，到点将照常直投发信'
+          : `该收件人未启用 IMAP 实到时间追踪，到点将照常${isSmtpRelay ? '经认证 SMTP 发信' : '直投发信'}`
       }
       if (task.status === 'sending') {
-        return '正在直投发送，等待 SMTP 最终回复后开始追踪'
+        return isSmtpRelay
+          ? '正在经认证 SMTP 提交发送，等待服务器最终回复后开始追踪'
+          : '正在直投发送，等待 SMTP 最终回复后开始追踪'
       }
       if (task.status === 'accepted') {
         if (task.imapStatus === 'polling') {
@@ -281,6 +330,50 @@ export function MailWorkbench({
       return task.imapReason || '未完成有效投递，无收件邮箱实到时间'
     })()
 
+    const node03State: 'done' | 'failed' | 'uncertain' | 'pending' = task.smtpAcceptedAt
+      ? 'done'
+      : task.status === 'failed'
+        ? 'failed'
+        : task.status === 'uncertain'
+          ? 'uncertain'
+          : 'pending'
+
+    const node03TimingText = (() => {
+      if (!task.smtpAcceptedAt) return null
+      if (smtpTiming) {
+        const total =
+          smtpDurationMs ??
+          smtpTiming.connectMs + smtpTiming.authMs + smtpTiming.deliverMs
+        if (isSmtpRelay || smtpTiming.authMs > 0) {
+          return `总耗时 ${total} ms（连接/TLS ${smtpTiming.connectMs} ms · 认证 ${smtpTiming.authMs} ms · 提交 ${smtpTiming.deliverMs} ms）`
+        }
+        return `总耗时 ${total} ms（连接/握手 ${smtpTiming.connectMs} ms · 提交 ${smtpTiming.deliverMs} ms）`
+      }
+      return `投递耗时 ${smtpDurationMs ?? 0} ms`
+    })()
+
+    const node03SubText = (() => {
+      if (task.smtpAcceptedAt) {
+        const base = node03TimingText ?? `投递耗时 ${smtpDurationMs ?? 0} ms`
+        return ackResponse ? `${base} · ${ackResponse}` : base
+      }
+      if (task.status === 'failed') {
+        const stageText = task.failureStage
+          ? `${formatSmtpStageLabel(task.failureStage)}失败`
+          : 'SMTP 投递失败'
+        return task.failureReason ? `${stageText} · ${task.failureReason}` : stageText
+      }
+      if (task.status === 'uncertain') {
+        return '等待最终回复时连接中断（结果待确认，系统不会自动重发）'
+      }
+      if (task.status === 'sending') {
+        return isSmtpRelay
+          ? '正在等待中继 SMTP 服务器最终应答…'
+          : '正在等待目标 SMTP 服务器最终应答…'
+      }
+      return '尚无 SMTP 最终回复记录'
+    })()
+
     return (
       <div className="flex h-full min-w-0 flex-col bg-surface">
         {/* Top Action Bar */}
@@ -296,13 +389,22 @@ export function MailWorkbench({
             >
               {task.mode === 'scheduled' ? '定时预约' : '立即发送'}
             </Badge>
-            {overrideText && (
+            {isSmtpRelay ? (
               <Badge
                 variant="outline"
                 className="shrink-0 tabular-mono text-[10px] font-normal text-muted-foreground"
               >
-                直投 {overrideText}
+                认证 SMTP · {task.smtpHost || '中继'}:{smtpPortResolved}
               </Badge>
+            ) : (
+              overrideText && (
+                <Badge
+                  variant="outline"
+                  className="shrink-0 tabular-mono text-[10px] font-normal text-muted-foreground"
+                >
+                  直投 {overrideText}
+                </Badge>
+              )
             )}
             {task.status === 'scheduled' && (
               <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-mono text-[11px] text-cobalt">
@@ -465,12 +567,13 @@ export function MailWorkbench({
                       <Badge variant="cobalt" className="text-[10px]">
                         已核验
                       </Badge>
-                      {task.imapFolder && (
+                      {imapFolderLabel && (
                         <Badge
                           variant="outline"
+                          title={task.imapFolder}
                           className="tabular-mono text-[10px]"
                         >
-                          {task.imapFolder}
+                          {imapFolderLabel}
                         </Badge>
                       )}
                     </>
@@ -517,112 +620,122 @@ export function MailWorkbench({
               </div>
 
               <div className="px-3.5 py-4">
-                {[
-                  {
-                    num: '01',
-                    title: task.mode === 'scheduled' ? '预约时刻' : '立即提交时刻',
-                    time: formatDateTimeMs(baseTs),
-                    timeBadge: null as React.ReactNode,
-                    done: true,
-                    sub:
-                      task.mode === 'scheduled'
-                        ? '毫秒级目标触发点 · 本机时钟基准'
-                        : '用户手动触发立即发送',
-                    subIcon: null as React.ReactNode,
-                    extra: null as React.ReactNode,
-                  },
-                  {
-                    num: '02',
-                    title: '本机开始调用 SMTP',
-                    time: task.startedAt ? formatDateTimeMs(task.startedAt) : '—',
-                    timeBadge: null as React.ReactNode,
-                    done: Boolean(task.startedAt),
-                    sub:
-                      typeof triggerDriftMs === 'number'
-                        ? `触发偏差 ${formatSignedMs(triggerDriftMs)}（计时基准点）`
-                        : task.startedAt
-                          ? '已启动内置直投引擎连接目标服务器'
-                          : task.status === 'scheduled'
-                            ? '等待到点自动调用内置直投引擎'
-                            : '未到达调用阶段',
-                    subIcon: null as React.ReactNode,
-                    extra: null as React.ReactNode,
-                  },
-                  {
-                    num: '03',
-                    title: '收到 SMTP 最终回复',
-                    time: task.smtpAcceptedAt
-                      ? formatDateTimeMs(task.smtpAcceptedAt)
-                      : '—',
-                    timeBadge: null as React.ReactNode,
-                    done: Boolean(task.smtpAcceptedAt),
-                    sub: task.smtpAcceptedAt
-                      ? `投递耗时 ${smtpDurationMs ?? 0} ms${
-                          lastTranscript?.response
-                            ? ` · ${lastTranscript.response}`
-                            : ''
-                        }`
-                      : task.status === 'uncertain'
-                        ? '等待最终回复时连接中断（结果待确认）'
-                        : task.status === 'sending'
-                          ? '正在等待目标 SMTP 服务器最终应答…'
-                          : '尚无 SMTP 最终回复记录',
-                    subIcon: null as React.ReactNode,
-                    extra: null as React.ReactNode,
-                  },
-                  {
-                    num: '04',
-                    title: '收件邮箱实到 (IMAP INTERNALDATE)',
-                    time:
-                      task.imapStatus === 'found' &&
-                      typeof task.imapReceivedAt === 'number'
-                        ? formatDateTimeSec(task.imapReceivedAt)
-                        : task.imapStatus === 'polling'
-                          ? '轮询中…'
-                          : '未知',
-                    timeBadge:
-                      task.imapStatus === 'found' && task.imapFolder ? (
-                        <Badge
-                          variant="outline"
-                          className="inline-flex shrink-0 items-center gap-1 px-1.5 py-0 tabular-mono text-[10px]"
-                        >
-                          <FolderOpen className="h-2.5 w-2.5 text-cobalt" />
-                          {task.imapFolder}
-                        </Badge>
-                      ) : null,
-                    done:
-                      task.imapStatus === 'found' &&
-                      typeof task.imapReceivedAt === 'number',
-                    sub: imapReasonText,
-                    subIcon:
-                      task.imapStatus === 'polling' ? (
-                        <Loader2 className="h-3 w-3 shrink-0 animate-spin text-cobalt" />
-                      ) : null,
-                    extra:
-                      canRequeryImap ? (
-                        <button
-                          type="button"
-                          disabled={isRequerying}
-                          onClick={() => onRequeryImap(task)}
-                          className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-cobalt hover:underline disabled:opacity-50"
-                        >
-                          <RefreshCw
-                            className={cn('h-3 w-3', isRequerying && 'animate-spin')}
-                          />
-                          {isRequerying ? '正在查询 IMAP…' : '立即重查 IMAP'}
-                        </button>
-                      ) : canEnableImap ? (
-                        <button
-                          type="button"
-                          onClick={() => onGoEnableImap(task)}
-                          className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-cobalt hover:underline"
-                        >
-                          去启用 IMAP
-                          <ArrowRight className="h-3 w-3" />
-                        </button>
-                      ) : null,
-                  },
-                ].map((node, index, arr) => (
+                {(
+                  [
+                    {
+                      num: '01',
+                      title: task.mode === 'scheduled' ? '预约时刻' : '立即提交时刻',
+                      time: formatDateTimeMs(baseTs),
+                      timeBadge: null as React.ReactNode,
+                      state: 'done' as const,
+                      sub:
+                        task.mode === 'scheduled'
+                          ? '毫秒级目标触发点 · 本机时钟基准'
+                          : '用户手动触发立即发送',
+                      subNote: null as string | null,
+                      subIcon: null as React.ReactNode,
+                      extra: null as React.ReactNode,
+                    },
+                    {
+                      num: '02',
+                      title: '本机开始调用 SMTP',
+                      time: task.startedAt ? formatDateTimeMs(task.startedAt) : '—',
+                      timeBadge: null as React.ReactNode,
+                      state: task.startedAt ? ('done' as const) : ('pending' as const),
+                      sub:
+                        typeof triggerDriftMs === 'number'
+                          ? `触发偏差 ${formatSignedMs(triggerDriftMs)}（计时基准点）`
+                          : task.startedAt
+                            ? isSmtpRelay
+                              ? '已启动认证 SMTP 提交连接'
+                              : '已启动内置直投引擎连接目标服务器'
+                            : task.status === 'scheduled'
+                              ? isSmtpRelay
+                                ? '等待到点自动经认证 SMTP 提交'
+                                : '等待到点自动调用内置直投引擎'
+                              : '未到达调用阶段',
+                      subNote: null as string | null,
+                      subIcon: null as React.ReactNode,
+                      extra: null as React.ReactNode,
+                    },
+                    {
+                      num: '03',
+                      title: isSmtpRelay ? '中继 SMTP 已受理' : '目标服务器已接收',
+                      time: task.smtpAcceptedAt
+                        ? formatDateTimeMs(task.smtpAcceptedAt)
+                        : task.status === 'failed'
+                          ? '失败'
+                          : task.status === 'uncertain'
+                            ? '待确认'
+                            : '—',
+                      timeBadge: null as React.ReactNode,
+                      state: node03State,
+                      sub: node03SubText,
+                      subNote:
+                        task.smtpAcceptedAt && isSmtpRelay
+                          ? '已交由上游服务器转发至收件箱'
+                          : null,
+                      subIcon: null as React.ReactNode,
+                      extra: null as React.ReactNode,
+                    },
+                    {
+                      num: '04',
+                      title: '收件邮箱实到 (IMAP INTERNALDATE)',
+                      time:
+                        task.imapStatus === 'found' &&
+                        typeof task.imapReceivedAt === 'number'
+                          ? formatDateTimeSec(task.imapReceivedAt)
+                          : task.imapStatus === 'polling'
+                            ? '轮询中…'
+                            : '未知',
+                      timeBadge:
+                        task.imapStatus === 'found' && imapFolderLabel ? (
+                          <Badge
+                            variant="outline"
+                            title={task.imapFolder}
+                            className="inline-flex shrink-0 items-center gap-1 px-1.5 py-0 tabular-mono text-[10px]"
+                          >
+                            <FolderOpen className="h-2.5 w-2.5 text-cobalt" />
+                            {imapFolderLabel}
+                          </Badge>
+                        ) : null,
+                      state:
+                        task.imapStatus === 'found' &&
+                        typeof task.imapReceivedAt === 'number'
+                          ? ('done' as const)
+                          : ('pending' as const),
+                      sub: imapReasonText,
+                      subNote: null as string | null,
+                      subIcon:
+                        task.imapStatus === 'polling' ? (
+                          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-cobalt" />
+                        ) : null,
+                      extra:
+                        canRequeryImap ? (
+                          <button
+                            type="button"
+                            disabled={isRequerying}
+                            onClick={() => onRequeryImap(task)}
+                            className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-cobalt hover:underline disabled:opacity-50"
+                          >
+                            <RefreshCw
+                              className={cn('h-3 w-3', isRequerying && 'animate-spin')}
+                            />
+                            {isRequerying ? '正在查询 IMAP…' : '立即重查 IMAP'}
+                          </button>
+                        ) : canEnableImap ? (
+                          <button
+                            type="button"
+                            onClick={() => onGoEnableImap(task)}
+                            className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-cobalt hover:underline"
+                          >
+                            去启用 IMAP
+                            <ArrowRight className="h-3 w-3" />
+                          </button>
+                        ) : null,
+                    },
+                  ]
+                ).map((node, index, arr) => (
                   <div
                     key={node.num}
                     className={cn('relative flex min-w-0 gap-3', index < arr.length - 1 && 'pb-5')}
@@ -631,16 +744,26 @@ export function MailWorkbench({
                       <span
                         className={cn(
                           'absolute left-[13px] top-7 bottom-0 w-px',
-                          node.done ? 'bg-border' : 'bg-border/60'
+                          node.state === 'done'
+                            ? 'bg-border'
+                            : node.state === 'failed'
+                              ? 'bg-red-500/25'
+                              : node.state === 'uncertain'
+                                ? 'bg-amber-500/25'
+                                : 'bg-border/60'
                         )}
                       />
                     )}
                     <div
                       className={cn(
                         'z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border tabular-mono text-[10px] font-semibold',
-                        node.done
+                        node.state === 'done'
                           ? 'border-cobalt/40 bg-blue-500/10 text-cobalt'
-                          : 'border-border bg-surface text-muted-foreground'
+                          : node.state === 'failed'
+                            ? 'border-red-500/45 bg-red-500/10 text-red-600 dark:text-red-400'
+                            : node.state === 'uncertain'
+                              ? 'border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-400'
+                              : 'border-border bg-surface text-muted-foreground'
                       )}
                     >
                       {node.num}
@@ -655,22 +778,40 @@ export function MailWorkbench({
                           <span
                             className={cn(
                               'select-text break-all tabular-mono text-xs',
-                              node.done
+                              node.state === 'done'
                                 ? 'font-medium text-foreground'
-                                : 'text-muted-foreground'
+                                : node.state === 'failed'
+                                  ? 'font-medium text-red-600 dark:text-red-400'
+                                  : node.state === 'uncertain'
+                                    ? 'font-medium text-amber-700 dark:text-amber-400'
+                                    : 'text-muted-foreground'
                             )}
                           >
                             {node.time}
                           </span>
                         </span>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                      <div
+                        className={cn(
+                          'mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]',
+                          node.state === 'failed'
+                            ? 'text-red-600/90 dark:text-red-400/90'
+                            : node.state === 'uncertain'
+                              ? 'text-amber-700/90 dark:text-amber-400/90'
+                              : 'text-muted-foreground'
+                        )}
+                      >
                         <span className="inline-flex min-w-0 items-center gap-1.5 break-words">
                           {node.subIcon}
                           <span className="min-w-0 break-words">{node.sub}</span>
                         </span>
                         {node.extra}
                       </div>
+                      {node.subNote && (
+                        <div className="mt-0.5 text-[10px] text-muted-foreground/80">
+                          {node.subNote}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -694,7 +835,9 @@ export function MailWorkbench({
                         <span className="min-w-0 break-all tabular-mono text-[11px] font-normal text-muted-foreground">
                           {task.smtpTranscript.length} 步 ·{' '}
                           {smtpDurationMs ?? 0} ms
-                          {lastTranscript ? ` · ${lastTranscript.stage}` : ''}
+                          {lastTranscript
+                            ? ` · ${formatSmtpStageLabel(lastTranscript.stage)}`
+                            : ''}
                         </span>
                       ) : (
                         <span className="text-[11px] font-normal text-muted-foreground">
@@ -722,54 +865,64 @@ export function MailWorkbench({
                       <div className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-2">
                         <span className="text-muted-foreground">投递路由</span>
                         <span className="min-w-0 break-words text-foreground">
-                          {overrideText
-                            ? `直投覆盖 ${overrideText}${
-                                task.allowInvalidTls ? '（忽略自签名 TLS）' : ''
-                              }`
-                            : '内置直投引擎（Direct MX）'}
+                          {smtpRouteText
+                            ? smtpRouteText
+                            : overrideText
+                              ? `直投覆盖 ${overrideText}${
+                                  task.allowInvalidTls ? '（忽略自签名 TLS）' : ''
+                                }`
+                              : '内置直投引擎（Direct MX）'}
                         </span>
                       </div>
                     </div>
 
                     {task.smtpTranscript.length > 0 ? (
                       <div className="space-y-1.5 border-t border-border/70 pt-2.5 select-text tabular-mono text-[11px]">
-                        {task.smtpTranscript.map((entry, idx) => (
-                          <div
-                            key={`${entry.stage}-${idx}`}
-                            className="rounded border border-border/70 bg-surface/80 px-2.5 py-1.5"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-medium text-foreground">
-                                {entry.stage}
-                              </span>
-                              <span
+                        {task.smtpTranscript.map((entry, idx) => {
+                          const stageLabel = formatSmtpStageLabel(entry.stage)
+                          return (
+                            <div
+                              key={`${entry.stage}-${idx}`}
+                              className="rounded border border-border/70 bg-surface/80 px-2.5 py-1.5"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="inline-flex flex-wrap items-center gap-1.5 font-sans font-medium text-foreground">
+                                  <span>{stageLabel}</span>
+                                  {stageLabel !== entry.stage && (
+                                    <span className="tabular-mono text-[10px] font-normal text-muted-foreground">
+                                      · {entry.stage}
+                                    </span>
+                                  )}
+                                </span>
+                                <span
+                                  className={cn(
+                                    'text-[10px]',
+                                    entry.ok
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : 'text-red-600 dark:text-red-400'
+                                  )}
+                                >
+                                  {entry.ok ? 'OK' : 'FAIL'} · {entry.durationMs} ms
+                                </span>
+                              </div>
+                              {entry.command && (
+                                <div className="mt-0.5 break-all text-muted-foreground">
+                                  &gt; {entry.command}
+                                </div>
+                              )}
+                              <div
                                 className={cn(
-                                  'text-[10px]',
+                                  'mt-0.5 break-words',
                                   entry.ok
-                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    ? 'text-foreground/90'
                                     : 'text-red-600 dark:text-red-400'
                                 )}
                               >
-                                {entry.ok ? 'OK' : 'FAIL'} · {entry.durationMs} ms
-                              </span>
-                            </div>
-                            {entry.command && (
-                              <div className="mt-0.5 break-all text-muted-foreground">
-                                &gt; {entry.command}
+                                &lt; {entry.response}
                               </div>
-                            )}
-                            <div
-                              className={cn(
-                                'mt-0.5 break-words',
-                                entry.ok
-                                  ? 'text-foreground/90'
-                                  : 'text-red-600 dark:text-red-400'
-                              )}
-                            >
-                              &lt; {entry.response}
                             </div>
-                          </div>
-                        ))}
+                          )
+                        })}
                       </div>
                     ) : (
                       <p className="break-words text-[11px] text-muted-foreground">
@@ -876,7 +1029,7 @@ export function MailWorkbench({
           </h1>
           <span className="truncate text-xs text-muted-foreground">
             {mode === 'queue'
-              ? '到点 0–100 ms 内经内置直投引擎触发发送'
+              ? '到点 0–100 ms 内自动触发发送（支持认证 SMTP 与本机直投）'
               : '全部预约与历史投递时序记录（除待发送外均不可变）'}
           </span>
         </div>

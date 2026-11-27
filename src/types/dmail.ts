@@ -11,6 +11,9 @@ export type TaskStatus =
   | 'failed'
   | 'cancelled'
 
+export type SenderDeliveryMode = 'directMx' | 'smtpRelay'
+export type SmtpSecurity = 'ssl' | 'starttls' | 'none'
+
 export type ImapSecurity = 'ssl' | 'starttls'
 export type ImapTrackStatus =
   | 'not_configured'
@@ -26,6 +29,13 @@ export interface SenderRecord {
   email: string
   displayName?: string
   isDefault: boolean
+  deliveryMode: SenderDeliveryMode
+  smtpHost?: string
+  smtpPort?: number
+  smtpSecurity: SmtpSecurity
+  smtpUsername?: string
+  smtpAllowInvalidTls: boolean
+  hasSmtpPassword: boolean
   createdAt: number
   updatedAt: number
 }
@@ -35,6 +45,30 @@ export interface SenderInput {
   email: string
   displayName?: string
   isDefault: boolean
+  deliveryMode: SenderDeliveryMode
+  smtpHost?: string
+  smtpPort?: number
+  smtpSecurity: SmtpSecurity
+  smtpUsername?: string
+  smtpAllowInvalidTls: boolean
+  smtpPassword?: string
+}
+
+export interface SenderSmtpTestInput {
+  senderId?: string
+  host: string
+  port: number
+  security: SmtpSecurity
+  username: string
+  password?: string
+  allowInvalidTls: boolean
+}
+
+export interface SenderSmtpTestResult {
+  ok: boolean
+  message: string
+  durationMs: number
+  authMechanism?: string
 }
 
 export interface RecipientRecord {
@@ -81,8 +115,15 @@ export interface MailTask {
   id: string
   mode: TaskMode
   status: TaskStatus
+  senderId?: string
   senderEmail: string
   senderDisplayName?: string
+  deliveryMode: SenderDeliveryMode
+  smtpHost?: string
+  smtpPort?: number
+  smtpSecurity: SmtpSecurity
+  smtpUsername?: string
+  smtpAllowInvalidTls: boolean
   recipientEmail: string
   recipientLabel?: string
   directHost?: string

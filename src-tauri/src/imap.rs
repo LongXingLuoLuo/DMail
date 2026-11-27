@@ -145,6 +145,49 @@ fn list_mailboxes(lines: &[String]) -> Vec<(String, bool)> {
     }
     result
 }
+fn normalize_id(id: &str) -> &str { id.trim().trim_matches(|c| c == '<' || c == '>').trim() }
+
+#[derive(Default)]
+struct RecentMessage { sequence: u32, date: Option<i64>, headers: Vec<(String, String)> }
+impl RecentMessage {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str())
+    }
+}
+fn recent_messages(lines: &[String]) -> Vec<RecentMessage> {
+    let mut messages: Vec<RecentMessage> = Vec::new();
+    let mut in_headers = false;
+    for line in lines {
+        let mut parts = line.split_whitespace();
+        let sequence = if parts.next() == Some("*") { parts.next().and_then(|n| n.parse::<u32>().ok()) } else { None };
+        let is_fetch = sequence.is_some() && parts.next().map(|s| s.eq_ignore_ascii_case("FETCH")).unwrap_or(false)
+            && parts.next().map(|s| s.starts_with('(')).unwrap_or(false);
+        if is_fetch {
+            messages.push(RecentMessage { sequence: sequence.unwrap(), ..Default::default() });
+            in_headers = line.trim_end().ends_with('}');
+        }
+        let Some(message) = messages.last_mut() else { continue };
+        let upper = line.to_ascii_uppercase();
+        if (is_fetch || !in_headers) && upper.contains("INTERNALDATE") {
+            let pos = upper.find("INTERNALDATE").unwrap();
+            if let Some(rest) = line[pos+12..].trim_start().strip_prefix('"') {
+                if let Some(end) = rest.find('"') { message.date = parse_imap_internaldate(&rest[..end]).ok(); }
+            }
+        }
+        if is_fetch { continue; }
+        if !in_headers { continue; }
+        if line.trim().is_empty() { in_headers = false; continue; }
+        if line.trim() == ")" { in_headers = false; continue; }
+        if line.starts_with(' ') || line.starts_with('\t') {
+            if let Some((_, value)) = message.headers.last_mut() { value.push(' '); value.push_str(line.trim()); }
+        } else if let Some((name, value)) = line.split_once(':') {
+            message.headers.push((name.to_string(), value.trim().to_string()));
+        }
+    }
+    messages.sort_by_key(|message| message.sequence);
+    messages
+}
+
 async fn lookup<S: AsyncRead + AsyncWrite + Unpin>(mut s: Session<S>, username: &str, password: &str, message_id: &str) -> ImapLookupOutcome {
     let result: Result<Option<(i64, String)>, String> = async {
         s.login(username, password).await?;
@@ -152,16 +195,19 @@ async fn lookup<S: AsyncRead + AsyncWrite + Unpin>(mut s: Session<S>, username: 
         let boxes = list_mailboxes(&s.command("LIST \"\" \"*\"").await?);
         let mut folders = vec!["INBOX".to_string()];
         for special in [true, false] { for (name, junk) in &boxes {
-            let known = ["junk", "spam", "junk e-mail", "bulk mail", "[gmail]/spam", "垃圾邮件"].iter().any(|x| name.eq_ignore_ascii_case(x));
+            let known = ["junk", "spam", "junk e-mail", "bulk mail", "[gmail]/spam", "垃圾邮件", "&V4NXPpCuTvY-"].iter().any(|x| name.eq_ignore_ascii_case(x));
             if ((*junk && special) || (!*junk && !special && known)) && !folders.iter().any(|f| f.eq_ignore_ascii_case(name)) { folders.push(name.clone()); }
         }}
-        let id = message_id.trim().trim_start_matches('<').trim_end_matches('>');
+        let id = normalize_id(message_id);
         if id.is_empty() { return Err("Message-ID 为空".into()); }
         let expected = id.to_string();
         let id = quoted(&format!("<{id}>"))?;
         for folder in folders {
-            s.command(&format!("EXAMINE {}", quoted(&folder)?)).await?;
-            let lines = s.command(&format!("UID SEARCH HEADER Message-ID {id}")).await?;
+            let examine = s.command(&format!("EXAMINE {}", quoted(&folder)?)).await?;
+            let exists = examine.iter().find_map(|line| { let mut p = line.split_whitespace(); if p.next() != Some("*") { return None; } let n = p.next()?.parse::<u32>().ok()?; if p.next()?.eq_ignore_ascii_case("EXISTS") { Some(n) } else { None } });
+            let lines = match s.command(&format!("UID SEARCH HEADER Message-ID {id}")).await {
+                Ok(lines) => lines, Err(e) if e.starts_with("IMAP 命令失败:") => Vec::new(), Err(e) => return Err(e),
+            };
             let mut uids: Vec<u32> = lines.iter().filter_map(|l| l.trim().strip_prefix("* SEARCH")).flat_map(|s| s.split_whitespace()).filter_map(|x| x.parse::<u32>().ok()).collect();
             uids.sort_unstable_by(|a,b| b.cmp(a));
             for uid in uids {
@@ -177,7 +223,7 @@ async fn lookup<S: AsyncRead + AsyncWrite + Unpin>(mut s: Session<S>, username: 
                     let response_uid = upper[uid_pos+4..].split(|c: char| !c.is_ascii_digit()).next().and_then(|s| s.parse::<u32>().ok());
                     if response_uid != Some(uid) { continue; }
                     let header = group.iter().filter_map(|line| line.split_once(':')).find(|(name, _)| name.eq_ignore_ascii_case("Message-ID")).map(|(_, value)| value.trim().trim_start_matches('<').trim_end_matches('>'));
-                    if header != Some(expected.as_str()) { continue; }
+                    if !header.map(|value| normalize_id(value).eq_ignore_ascii_case(&expected)).unwrap_or(false) { continue; }
                     if let Some(pos) = upper.find("INTERNALDATE") {
                         let rest = metadata[pos+12..].trim_start();
                         if let Some(rest) = rest.strip_prefix('"') {
@@ -185,6 +231,18 @@ async fn lookup<S: AsyncRead + AsyncWrite + Unpin>(mut s: Session<S>, username: 
                         }
                     }
                     return Err("IMAP FETCH 未返回 INTERNALDATE".into());
+                }
+            }
+            if let Some(n) = exists.filter(|n| *n > 0) {
+                let start = n.saturating_sub(24).max(1);
+                let lines = match s.command(&format!("FETCH {start}:{n} (UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID X-DMAIL-ID X-OQ-MSGID)])")).await {
+                    Ok(lines) => lines, Err(e) if e.starts_with("IMAP 命令失败:") => continue, Err(e) => return Err(e),
+                };
+                let messages = recent_messages(&lines);
+                for message in messages.iter().rev() {
+                    if ["Message-ID", "X-DMail-ID", "X-OQ-MSGID"].iter().any(|name| message.header(name).map(|v| normalize_id(v).eq_ignore_ascii_case(&expected)).unwrap_or(false)) {
+                        if let Some(date) = message.date { return Ok(Some((date, folder))); }
+                    }
                 }
             }
         }

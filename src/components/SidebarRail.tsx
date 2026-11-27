@@ -386,7 +386,7 @@ export function SidebarRail({
                         : 'text-red-600 dark:text-red-400'
                     )}
                   >
-                    {engineReady ? '直投引擎就绪' : '直投引擎异常'}
+                    {engineReady ? '本地发信引擎就绪' : '本地发信引擎异常'}
                   </span>
                   <span className="ml-auto inline-flex shrink-0 items-center gap-1">
                     {wakeActive ? (
@@ -414,7 +414,7 @@ export function SidebarRail({
         </TooltipTrigger>
         <TooltipContent side="right" className="max-w-xs space-y-1">
           <div className="font-medium">
-            {engineReady ? '直投引擎就绪（Direct MX）' : '直投引擎异常'}
+            {engineReady ? '本地发信调度引擎就绪' : '本地发信调度引擎异常'}
           </div>
           {!engineReady && engineStatus.errorReason && (
             <div className="text-[11px] text-red-500 dark:text-red-400">
