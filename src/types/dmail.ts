@@ -1,0 +1,224 @@
+export type NavView = 'queue' | 'records' | 'diagnostics' | 'settings'
+export type SettingsTab = 'senders' | 'recipients' | 'appearance'
+
+export type TaskMode = 'scheduled' | 'immediate'
+export type TaskStatus =
+  | 'scheduled'
+  | 'sending'
+  | 'accepted'
+  | 'missed'
+  | 'uncertain'
+  | 'failed'
+  | 'cancelled'
+
+export type ImapSecurity = 'ssl' | 'starttls'
+export type ImapTrackStatus =
+  | 'not_configured'
+  | 'polling'
+  | 'found'
+  | 'not_found'
+  | 'error'
+
+export type ThemeMode = 'system' | 'light' | 'dark'
+
+export interface SenderRecord {
+  id: string
+  email: string
+  displayName?: string
+  isDefault: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface SenderInput {
+  id?: string
+  email: string
+  displayName?: string
+  isDefault: boolean
+}
+
+export interface RecipientRecord {
+  id: string
+  email: string
+  label?: string
+  directHost?: string
+  directPort?: number
+  allowInvalidTls: boolean
+  imapEnabled: boolean
+  imapHost?: string
+  imapPort?: number
+  imapSecurity: ImapSecurity
+  imapUsername?: string
+  hasImapPassword: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface RecipientInput {
+  id?: string
+  email: string
+  label?: string
+  directHost?: string
+  directPort?: number
+  allowInvalidTls: boolean
+  imapEnabled: boolean
+  imapHost?: string
+  imapPort?: number
+  imapSecurity: ImapSecurity
+  imapUsername?: string
+  imapPassword?: string
+}
+
+export interface SmtpTranscriptEntry {
+  stage: string
+  command?: string
+  response: string
+  durationMs: number
+  ok: boolean
+}
+
+export interface MailTask {
+  id: string
+  mode: TaskMode
+  status: TaskStatus
+  senderEmail: string
+  senderDisplayName?: string
+  recipientEmail: string
+  recipientLabel?: string
+  directHost?: string
+  directPort?: number
+  allowInvalidTls: boolean
+  subject: string
+  body: string
+  messageId: string
+  timezone: string
+  scheduledAt?: number
+  startedAt?: number
+  smtpAcceptedAt?: number
+  imapReceivedAt?: number
+  imapFolder?: string
+  imapStatus: ImapTrackStatus
+  imapReason?: string
+  clockJumpDetected: boolean
+  clockJumpNote?: string
+  failureStage?: string
+  failureReason?: string
+  smtpTranscript: SmtpTranscriptEntry[]
+  createdAt: number
+  updatedAt: number
+}
+
+export interface AppSettings {
+  theme: ThemeMode
+  closeToTray: boolean
+  wakeLockEnabled: boolean
+  desktopNotifications: boolean
+  missedGraceSeconds: number
+}
+
+export interface EngineStatus {
+  ready: boolean
+  mode: 'direct_mx'
+  wakeLockActive: boolean
+  scheduledCount: number
+  sendingCount: number
+  lastCheckedAt: number
+  errorReason?: string
+}
+
+export interface NtpStatus {
+  status: 'ok' | 'warning' | 'error'
+  offsetMs?: number
+  server?: string
+  checkedAt: number
+  errorReason?: string
+}
+
+export interface SmtpProbeStep {
+  stage: 'mx' | 'tcp' | 'smtp'
+  status: 'ok' | 'failed' | 'skipped'
+  detail: string
+  durationMs?: number
+}
+
+export interface SmtpProbeRecord {
+  id: string
+  targetEmail: string
+  directHost?: string
+  directPort?: number
+  ok: boolean
+  failedStage?: string
+  summary: string
+  totalMs: number
+  steps: SmtpProbeStep[]
+  checkedAt: number
+}
+
+export interface SmtpProbeInput {
+  targetEmail: string
+  directHost?: string
+  directPort?: number
+  allowInvalidTls?: boolean
+}
+
+export interface ImapTestInput {
+  recipientId?: string
+  host: string
+  port: number
+  security: ImapSecurity
+  username: string
+  password?: string
+}
+
+export interface ImapTestResult {
+  ok: boolean
+  message: string
+  durationMs: number
+  mailboxes: string[]
+}
+
+export interface CreateTaskInput {
+  mode: TaskMode
+  senderEmail: string
+  recipientEmail: string
+  subject: string
+  body: string
+  timezone: string
+  scheduledAt?: number
+}
+
+export interface UpdateTaskInput {
+  senderEmail: string
+  recipientEmail: string
+  subject: string
+  body: string
+  timezone: string
+  scheduledAt: number
+}
+
+export interface BootstrapState {
+  engineStatus: EngineStatus
+  ntpStatus: NtpStatus
+  settings: AppSettings
+  senders: SenderRecord[]
+  recipients: RecipientRecord[]
+  tasks: MailTask[]
+  probeHistory: SmtpProbeRecord[]
+}
+
+export interface ExitConfirmPayload {
+  scheduledCount: number
+  sendingCount: number
+}
+
+export interface ComposeRequest {
+  mode: 'create' | 'edit' | 'copy'
+  task?: MailTask
+}
+
+export interface RecipientSheetIntent {
+  recipientId?: string
+  prefillEmail?: string
+  forceEnableImap?: boolean
+  returnToTaskId?: string
+}

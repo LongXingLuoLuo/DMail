@@ -1,0 +1,174 @@
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type {
+  AppSettings,
+  BootstrapState,
+  CreateTaskInput,
+  EngineStatus,
+  ExitConfirmPayload,
+  ImapTestInput,
+  ImapTestResult,
+  MailTask,
+  NtpStatus,
+  RecipientInput,
+  RecipientRecord,
+  SenderInput,
+  SenderRecord,
+  SmtpProbeInput,
+  SmtpProbeRecord,
+  UpdateTaskInput,
+} from '@/types/dmail'
+
+export function isTauriRuntime(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return isTauri()
+  } catch {
+    return '__TAURI_INTERNALS__' in window
+  }
+}
+
+export function extractErrorMessage(err: unknown, fallback = '操作失败，请重试'): string {
+  if (typeof err === 'string' && err.trim()) {
+    return err.trim()
+  }
+  if (err instanceof Error && err.message.trim()) {
+    return err.message.trim()
+  }
+  if (err && typeof err === 'object') {
+    const maybeMsg = (err as { message?: unknown; error?: unknown }).message
+    if (typeof maybeMsg === 'string' && maybeMsg.trim()) {
+      return maybeMsg.trim()
+    }
+    const maybeErr = (err as { error?: unknown }).error
+    if (typeof maybeErr === 'string' && maybeErr.trim()) {
+      return maybeErr.trim()
+    }
+    try {
+      const serialized = JSON.stringify(err)
+      if (serialized && serialized !== '{}') return serialized
+    } catch {
+      // ignore serialization error
+    }
+  }
+  return fallback
+}
+
+// ---------------------------------------------------------------------------
+// Tauri v2 Commands
+// ---------------------------------------------------------------------------
+
+export function getBootstrapState(): Promise<BootstrapState> {
+  return invoke<BootstrapState>('get_bootstrap_state')
+}
+
+export function checkEngineStatus(): Promise<EngineStatus> {
+  return invoke<EngineStatus>('check_engine_status')
+}
+
+export function checkNtpOffset(): Promise<NtpStatus> {
+  return invoke<NtpStatus>('check_ntp_offset')
+}
+
+export function updateSettings(settings: AppSettings): Promise<AppSettings> {
+  return invoke<AppSettings>('update_settings', { settings })
+}
+
+export function upsertSender(input: SenderInput): Promise<SenderRecord> {
+  return invoke<SenderRecord>('upsert_sender', { input })
+}
+
+export function deleteSender(id: string): Promise<void> {
+  return invoke<void>('delete_sender', { id })
+}
+
+export function setDefaultSender(id: string): Promise<SenderRecord[] | SenderRecord | void> {
+  return invoke<SenderRecord[] | SenderRecord | void>('set_default_sender', { id })
+}
+
+export function upsertRecipient(input: RecipientInput): Promise<RecipientRecord> {
+  return invoke<RecipientRecord>('upsert_recipient', { input })
+}
+
+export function deleteRecipient(id: string): Promise<void> {
+  return invoke<void>('delete_recipient', { id })
+}
+
+export function testImapConnection(input: ImapTestInput): Promise<ImapTestResult> {
+  return invoke<ImapTestResult>('test_imap_connection', { input })
+}
+
+export function probeSmtpConnection(input: SmtpProbeInput): Promise<SmtpProbeRecord> {
+  return invoke<SmtpProbeRecord>('probe_smtp_connection', { input })
+}
+
+export function createMailTask(input: CreateTaskInput): Promise<MailTask> {
+  return invoke<MailTask>('create_mail_task', { input })
+}
+
+export function updateMailTask(id: string, input: UpdateTaskInput): Promise<MailTask> {
+  return invoke<MailTask>('update_mail_task', { id, input })
+}
+
+export function cancelMailTask(id: string): Promise<MailTask> {
+  return invoke<MailTask>('cancel_mail_task', { id })
+}
+
+export function recheckTaskImap(id: string): Promise<MailTask> {
+  return invoke<MailTask>('recheck_task_imap', { id })
+}
+
+export function confirmForceExit(): Promise<void> {
+  return invoke<void>('confirm_force_exit')
+}
+
+// ---------------------------------------------------------------------------
+// Tauri v2 Events
+// ---------------------------------------------------------------------------
+
+export interface DMailEventHandlers {
+  onTaskUpdated: (task: MailTask) => void
+  onEngineUpdated: (status: EngineStatus) => void
+  onProbeAdded: (record: SmtpProbeRecord) => void
+  onExitConfirmRequired: (payload: ExitConfirmPayload) => void
+}
+
+export function subscribeDMailEvents(handlers: DMailEventHandlers): () => void {
+  let disposed = false
+  const unlisteners: UnlistenFn[] = []
+
+  const register = async () => {
+    const registrations = await Promise.all([
+      listen<MailTask>('dmail:task-updated', (event) => {
+        if (!disposed) handlers.onTaskUpdated(event.payload)
+      }),
+      listen<EngineStatus>('dmail:engine-updated', (event) => {
+        if (!disposed) handlers.onEngineUpdated(event.payload)
+      }),
+      listen<SmtpProbeRecord>('dmail:probe-added', (event) => {
+        if (!disposed) handlers.onProbeAdded(event.payload)
+      }),
+      listen<ExitConfirmPayload>('dmail:exit-confirm-required', (event) => {
+        if (!disposed) handlers.onExitConfirmRequired(event.payload)
+      }),
+    ])
+
+    if (disposed) {
+      registrations.forEach((fn) => fn())
+    } else {
+      unlisteners.push(...registrations)
+    }
+  }
+
+  register().catch((err) => {
+    console.error('[DMail] Failed to subscribe Tauri events:', err)
+  })
+
+  return () => {
+    disposed = true
+    while (unlisteners.length > 0) {
+      const fn = unlisteners.pop()
+      fn?.()
+    }
+  }
+}

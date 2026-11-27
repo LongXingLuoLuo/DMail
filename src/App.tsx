@@ -1,0 +1,1127 @@
+import * as React from 'react'
+import { AlertTriangle, Mail, RefreshCw, Terminal } from 'lucide-react'
+import { toast } from 'sonner'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import { Toaster } from '@/components/ui/sonner'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { ComposeDialog } from '@/components/ComposeDialog'
+import { DiagnosticsPanel } from '@/components/DiagnosticsPanel'
+import { MailWorkbench } from '@/components/MailWorkbench'
+import { SettingsPanel } from '@/components/SettingsPanel'
+import { SidebarRail } from '@/components/SidebarRail'
+import {
+  cancelMailTask,
+  checkEngineStatus,
+  checkNtpOffset,
+  confirmForceExit,
+  createMailTask,
+  deleteRecipient,
+  deleteSender,
+  extractErrorMessage,
+  getBootstrapState,
+  isTauriRuntime,
+  probeSmtpConnection,
+  recheckTaskImap,
+  setDefaultSender,
+  subscribeDMailEvents,
+  testImapConnection,
+  updateMailTask,
+  updateSettings,
+  upsertRecipient,
+  upsertSender,
+} from '@/lib/backend'
+import {
+  formatDateTimeSec,
+  formatSignedMs,
+  formatSignedSec,
+  getTaskArrivalDriftSec,
+  getTaskBaseTimestamp,
+  normalizeEmail,
+} from '@/lib/dmail-utils'
+import type {
+  AppSettings,
+  ComposeRequest,
+  EngineStatus,
+  ExitConfirmPayload,
+  ImapTestInput,
+  ImapTestResult,
+  MailTask,
+  NavView,
+  NtpStatus,
+  RecipientInput,
+  RecipientRecord,
+  RecipientSheetIntent,
+  SenderInput,
+  SenderRecord,
+  SettingsTab,
+  SmtpProbeInput,
+  SmtpProbeRecord,
+  TaskMode,
+  TaskStatus,
+  ThemeMode,
+} from '@/types/dmail'
+
+const THEME_CACHE_KEY = 'dmail-theme-cache'
+const MAX_PROBE_HISTORY = 20
+
+function loadCachedTheme(): ThemeMode {
+  try {
+    const saved = window.localStorage.getItem(THEME_CACHE_KEY)
+    if (saved === 'light' || saved === 'dark' || saved === 'system') {
+      return saved
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'system'
+}
+
+function createDefaultSettings(): AppSettings {
+  return {
+    theme: loadCachedTheme(),
+    closeToTray: true,
+    wakeLockEnabled: true,
+    desktopNotifications: true,
+    missedGraceSeconds: 5,
+  }
+}
+
+function createInitialEngineStatus(): EngineStatus {
+  return {
+    ready: true,
+    mode: 'direct_mx',
+    wakeLockActive: false,
+    scheduledCount: 0,
+    sendingCount: 0,
+    lastCheckedAt: Date.now(),
+  }
+}
+
+function createInitialNtpStatus(): NtpStatus {
+  return {
+    status: 'ok',
+    checkedAt: Date.now(),
+  }
+}
+
+function upsertTaskById(list: MailTask[], incoming: MailTask): MailTask[] {
+  const exists = list.some((t) => t.id === incoming.id)
+  if (exists) {
+    return list.map((t) => (t.id === incoming.id ? incoming : t))
+  }
+  return [incoming, ...list]
+}
+
+function prependProbeDedup(
+  list: SmtpProbeRecord[],
+  incoming: SmtpProbeRecord
+): SmtpProbeRecord[] {
+  return [incoming, ...list.filter((item) => item.id !== incoming.id)].slice(
+    0,
+    MAX_PROBE_HISTORY
+  )
+}
+
+function BootstrapSkeleton() {
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground select-none">
+      {/* Left rail placeholder */}
+      <aside className="flex h-full w-[216px] shrink-0 flex-col border-r border-border bg-background p-3">
+        <div className="flex h-9 items-center gap-2 px-1">
+          <div className="h-7 w-7 animate-pulse rounded-md bg-muted" />
+          <div className="h-4 w-20 animate-pulse rounded bg-muted" />
+        </div>
+        <div className="mt-4 h-8 w-full animate-pulse rounded-md bg-muted" />
+        <div className="mt-6 space-y-2">
+          <div className="h-7 w-full animate-pulse rounded-md bg-muted/70" />
+          <div className="h-7 w-full animate-pulse rounded-md bg-muted/50" />
+          <div className="h-7 w-full animate-pulse rounded-md bg-muted/50" />
+        </div>
+        <div className="mt-auto space-y-2 border-t border-border pt-3">
+          <div className="h-3.5 w-28 animate-pulse rounded bg-muted" />
+          <div className="h-3 w-20 animate-pulse rounded bg-muted/70" />
+        </div>
+      </aside>
+
+      {/* Main workspace placeholder */}
+      <div className="flex min-w-0 flex-1 flex-col bg-surface">
+        <div className="flex h-12 items-center justify-between border-b border-border px-5">
+          <div className="h-4 w-44 animate-pulse rounded bg-muted" />
+          <div className="h-3.5 w-16 animate-pulse rounded bg-muted/70" />
+        </div>
+        <div className="grid min-h-0 flex-1 grid-cols-[40%_60%] divide-x divide-border">
+          <div className="space-y-3 p-4">
+            <div className="h-8 w-full animate-pulse rounded-md bg-muted/80" />
+            {[0, 1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className="space-y-2 rounded-md border border-border/60 p-3"
+              >
+                <div className="h-3.5 w-3/4 animate-pulse rounded bg-muted" />
+                <div className="h-3 w-1/2 animate-pulse rounded bg-muted/70" />
+                <div className="h-2.5 w-1/3 animate-pulse rounded bg-muted/50" />
+              </div>
+            ))}
+          </div>
+          <div className="space-y-4 p-5">
+            <div className="h-5 w-2/3 animate-pulse rounded bg-muted" />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="h-16 animate-pulse rounded-md bg-muted/60" />
+              <div className="h-16 animate-pulse rounded-md bg-muted/60" />
+            </div>
+            <div className="h-56 animate-pulse rounded-md bg-muted/45" />
+            <div className="h-24 animate-pulse rounded-md bg-muted/35" />
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function App() {
+  const [nowMs, setNowMs] = React.useState(() => Date.now())
+  const [runtimeState, setRuntimeState] = React.useState<
+    'checking' | 'non_tauri' | 'loading' | 'ready' | 'error'
+  >('checking')
+  const [bootstrapError, setBootstrapError] = React.useState<string | null>(null)
+
+  const [activeView, setActiveView] = React.useState<NavView>('queue')
+  const [sidebarCollapsed, setSidebarCollapsed] = React.useState(false)
+  const [settingsTab, setSettingsTab] = React.useState<SettingsTab>('senders')
+
+  const [senders, setSenders] = React.useState<SenderRecord[]>([])
+  const [recipients, setRecipients] = React.useState<RecipientRecord[]>([])
+  const [tasks, setTasks] = React.useState<MailTask[]>([])
+  const [probeHistory, setProbeHistory] = React.useState<SmtpProbeRecord[]>([])
+
+  const [selectedTaskId, setSelectedTaskId] = React.useState<string | null>(null)
+  const [searchQuery, setSearchQuery] = React.useState('')
+  const [statusFilter, setStatusFilter] = React.useState<'all' | TaskStatus>('all')
+
+  const [engineStatus, setEngineStatus] = React.useState<EngineStatus>(() =>
+    createInitialEngineStatus()
+  )
+  const [engineChecking, setEngineChecking] = React.useState(false)
+
+  const [ntpStatus, setNtpStatus] = React.useState<NtpStatus>(() =>
+    createInitialNtpStatus()
+  )
+  const [ntpChecking, setNtpChecking] = React.useState(false)
+
+  const [settings, setSettings] = React.useState<AppSettings>(() =>
+    createDefaultSettings()
+  )
+  const [resolvedTheme, setResolvedTheme] = React.useState<'light' | 'dark'>('light')
+
+  // Dialogs & Intents
+  const [composeRequest, setComposeRequest] = React.useState<ComposeRequest | null>(
+    null
+  )
+  const [cancelTarget, setCancelTarget] = React.useState<MailTask | null>(null)
+  const [cancellingTask, setCancellingTask] = React.useState(false)
+  const [exitConfirmPayload, setExitConfirmPayload] =
+    React.useState<ExitConfirmPayload | null>(null)
+  const [forcingExit, setForcingExit] = React.useState(false)
+  const [requeryingTaskIds, setRequeryingTaskIds] = React.useState<
+    Record<string, boolean>
+  >({})
+  const [recipientSheetIntent, setRecipientSheetIntent] =
+    React.useState<RecipientSheetIntent | null>(null)
+
+  // 250ms high-precision UI clock tick (for live countdown & sidebar clock)
+  React.useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now())
+    }, 250)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  // Theme application (System / Light / Dark)
+  React.useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    const apply = () => {
+      const dark =
+        settings.theme === 'dark' ||
+        (settings.theme === 'system' && media.matches)
+      document.documentElement.classList.toggle('dark', dark)
+      setResolvedTheme(dark ? 'dark' : 'light')
+    }
+    apply()
+    try {
+      window.localStorage.setItem(THEME_CACHE_KEY, settings.theme)
+    } catch {
+      // ignore storage errors
+    }
+    media.addEventListener('change', apply)
+    return () => media.removeEventListener('change', apply)
+  }, [settings.theme])
+
+  // Load initial state from Tauri v2 backend
+  const loadBootstrap = React.useCallback(async () => {
+    if (!isTauriRuntime()) {
+      setRuntimeState('non_tauri')
+      return
+    }
+    setRuntimeState('loading')
+    setBootstrapError(null)
+    try {
+      const state = await getBootstrapState()
+      setEngineStatus(state.engineStatus)
+      setNtpStatus(state.ntpStatus)
+      setSettings(state.settings)
+      setSenders(state.senders)
+      setRecipients(state.recipients)
+      setTasks(state.tasks)
+      setProbeHistory(state.probeHistory.slice(0, MAX_PROBE_HISTORY))
+      setSelectedTaskId((prev) => {
+        if (prev && state.tasks.some((t) => t.id === prev)) return prev
+        const firstScheduled = state.tasks.find(
+          (t) => t.status === 'scheduled' || t.status === 'sending'
+        )
+        return firstScheduled?.id ?? state.tasks[0]?.id ?? null
+      })
+      setRuntimeState('ready')
+    } catch (err) {
+      const msg = extractErrorMessage(err, '无法连接到 DMail 后端服务')
+      setBootstrapError(msg)
+      setRuntimeState('error')
+      toast.error('初始化加载失败', { description: msg })
+    }
+  }, [])
+
+  React.useEffect(() => {
+    void loadBootstrap()
+  }, [loadBootstrap])
+
+  // Subscribe to Tauri v2 backend events once ready
+  React.useEffect(() => {
+    if (runtimeState !== 'ready' || !isTauriRuntime()) return
+
+    return subscribeDMailEvents({
+      onTaskUpdated: (incoming) => {
+        setTasks((prev) => upsertTaskById(prev, incoming))
+      },
+      onEngineUpdated: (status) => {
+        setEngineStatus(status)
+      },
+      onProbeAdded: (record) => {
+        setProbeHistory((prev) => prependProbeDedup(prev, record))
+      },
+      onExitConfirmRequired: (payload) => {
+        setExitConfirmPayload(payload)
+      },
+    })
+  }, [runtimeState])
+
+  // Computed lists
+  const scheduledCount = React.useMemo(
+    () =>
+      tasks.filter((t) => t.status === 'scheduled' || t.status === 'sending').length,
+    [tasks]
+  )
+
+  const visibleTasks = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    return tasks
+      .filter((t) => {
+        if (activeView === 'queue') {
+          if (t.status !== 'scheduled' && t.status !== 'sending') return false
+        } else if (activeView === 'records') {
+          if (statusFilter !== 'all' && t.status !== statusFilter) return false
+        }
+        if (!q) return true
+        return (
+          t.subject.toLowerCase().includes(q) ||
+          t.senderEmail.toLowerCase().includes(q) ||
+          t.recipientEmail.toLowerCase().includes(q) ||
+          (t.recipientLabel ?? '').toLowerCase().includes(q)
+        )
+      })
+      .sort((a, b) => {
+        const ta = getTaskBaseTimestamp(a)
+        const tb = getTaskBaseTimestamp(b)
+        return activeView === 'queue' ? ta - tb : tb - ta
+      })
+  }, [tasks, activeView, statusFilter, searchQuery])
+
+  // Ensure a valid task stays selected when switching views/filters
+  React.useEffect(() => {
+    if (activeView !== 'queue' && activeView !== 'records') return
+    if (visibleTasks.length === 0) return
+    if (!selectedTaskId || !visibleTasks.some((t) => t.id === selectedTaskId)) {
+      setSelectedTaskId(visibleTasks[0].id)
+    }
+  }, [activeView, visibleTasks, selectedTaskId])
+
+  const selectedTask = React.useMemo(
+    () => tasks.find((t) => t.id === selectedTaskId) ?? null,
+    [tasks, selectedTaskId]
+  )
+
+  // Global keyboard shortcuts
+  React.useEffect(() => {
+    if (runtimeState !== 'ready') return
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      const isTextInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.isContentEditable
+
+      if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault()
+        setComposeRequest({ mode: 'create' })
+        return
+      }
+
+      if (e.ctrlKey && !e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
+        e.preventDefault()
+        const views: NavView[] = ['queue', 'records', 'diagnostics', 'settings']
+        setActiveView(views[Number(e.key) - 1])
+        return
+      }
+
+      if (isTextInput || composeRequest || cancelTarget || exitConfirmPayload) {
+        return
+      }
+
+      if (
+        (activeView === 'queue' || activeView === 'records') &&
+        (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
+        visibleTasks.length > 0
+      ) {
+        e.preventDefault()
+        const idx = visibleTasks.findIndex((t) => t.id === selectedTaskId)
+        const nextIdx =
+          idx < 0
+            ? 0
+            : e.key === 'ArrowDown'
+              ? Math.min(visibleTasks.length - 1, idx + 1)
+              : Math.max(0, idx - 1)
+        setSelectedTaskId(visibleTasks[nextIdx].id)
+        return
+      }
+
+      if (
+        (activeView === 'queue' || activeView === 'records') &&
+        e.key.toLowerCase() === 'e' &&
+        selectedTask?.status === 'scheduled'
+      ) {
+        e.preventDefault()
+        setComposeRequest({ mode: 'edit', task: selectedTask })
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    runtimeState,
+    activeView,
+    composeRequest,
+    cancelTarget,
+    exitConfirmPayload,
+    visibleTasks,
+    selectedTaskId,
+    selectedTask,
+  ])
+
+  // -------------------------------------------------------------------------
+  // Backend Command Handlers
+  // -------------------------------------------------------------------------
+
+  const mergeSavedSender = React.useCallback((saved: SenderRecord) => {
+    setSenders((prev) => {
+      const exists = prev.some((s) => s.id === saved.id)
+      const next = exists
+        ? prev.map((s) => (s.id === saved.id ? saved : s))
+        : [...prev, saved]
+      if (saved.isDefault) {
+        return next.map((s) => ({ ...s, isDefault: s.id === saved.id }))
+      }
+      return next
+    })
+  }, [])
+
+  const handleQuickAddSender = async (
+    email: string,
+    displayName: string
+  ): Promise<SenderRecord | null> => {
+    try {
+      const created = await upsertSender({
+        email: email.trim(),
+        displayName: displayName.trim() || undefined,
+        isDefault: senders.length === 0,
+      })
+      mergeSavedSender(created)
+      toast.success('已添加发件人并选中', { description: created.email })
+      return created
+    } catch (err) {
+      toast.error('添加发件人失败', {
+        description: extractErrorMessage(err),
+      })
+      return null
+    }
+  }
+
+  const handleQuickSaveRecipient = async (
+    email: string
+  ): Promise<RecipientRecord | null> => {
+    const existing = recipients.find(
+      (r) => normalizeEmail(r.email) === normalizeEmail(email)
+    )
+    if (existing) return existing
+    try {
+      const created = await upsertRecipient({
+        email: email.trim(),
+        allowInvalidTls: false,
+        imapEnabled: false,
+        imapSecurity: 'ssl',
+        imapUsername: email.trim(),
+      })
+      setRecipients((prev) => [
+        created,
+        ...prev.filter((r) => r.id !== created.id),
+      ])
+      toast.success('已存为常用收件人', {
+        description: `${created.email}（默认未启用 IMAP，可随时在设置中开启）`,
+      })
+      return created
+    } catch (err) {
+      toast.error('保存常用收件人失败', {
+        description: extractErrorMessage(err),
+      })
+      return null
+    }
+  }
+
+  const handleSubmitMail = async (payload: {
+    editTaskId?: string
+    mode: TaskMode
+    senderEmail: string
+    recipientEmail: string
+    subject: string
+    body: string
+    scheduledAt?: number
+    timezone: string
+  }): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      if (payload.editTaskId) {
+        const updated = await updateMailTask(payload.editTaskId, {
+          senderEmail: payload.senderEmail,
+          recipientEmail: payload.recipientEmail,
+          subject: payload.subject,
+          body: payload.body,
+          timezone: payload.timezone,
+          scheduledAt: payload.scheduledAt ?? Date.now() + 60_000,
+        })
+        setTasks((prev) => upsertTaskById(prev, updated))
+        setSelectedTaskId(updated.id)
+        toast.success('预约已更新', { description: updated.subject })
+        return { ok: true }
+      }
+
+      const created = await createMailTask({
+        mode: payload.mode,
+        senderEmail: payload.senderEmail,
+        recipientEmail: payload.recipientEmail,
+        subject: payload.subject,
+        body: payload.body,
+        timezone: payload.timezone,
+        scheduledAt: payload.mode === 'scheduled' ? payload.scheduledAt : undefined,
+      })
+      setTasks((prev) => upsertTaskById(prev, created))
+      setSelectedTaskId(created.id)
+
+      if (payload.mode === 'immediate') {
+        setActiveView('records')
+        setStatusFilter('all')
+        toast.info('已提交立即直投发送', { description: created.subject })
+      } else {
+        setActiveView('queue')
+        toast.success('定时预约已创建', {
+          description: `${created.subject} · 已加入待发队列`,
+        })
+      }
+      return { ok: true }
+    } catch (err) {
+      const msg = extractErrorMessage(err, '提交邮件任务失败')
+      toast.error(payload.editTaskId ? '更新预约失败' : '创建任务失败', {
+        description: msg,
+      })
+      return { ok: false, error: msg }
+    }
+  }
+
+  const handleConfirmCancelTask = async () => {
+    if (!cancelTarget || cancellingTask) return
+    const target = cancelTarget
+    setCancellingTask(true)
+    try {
+      const updated = await cancelMailTask(target.id)
+      setTasks((prev) => upsertTaskById(prev, updated))
+      toast.success('已取消该预约', { description: target.subject })
+      setCancelTarget(null)
+    } catch (err) {
+      toast.error('取消预约失败', { description: extractErrorMessage(err) })
+    } finally {
+      setCancellingTask(false)
+    }
+  }
+
+  const handleRequeryImap = async (task: MailTask) => {
+    if (requeryingTaskIds[task.id]) return
+    setRequeryingTaskIds((prev) => ({ ...prev, [task.id]: true }))
+    try {
+      const updated = await recheckTaskImap(task.id)
+      setTasks((prev) => upsertTaskById(prev, updated))
+      if (
+        updated.imapStatus === 'found' &&
+        typeof updated.imapReceivedAt === 'number'
+      ) {
+        const drift = getTaskArrivalDriftSec(updated)
+        toast.success('已查到收件邮箱实到时间', {
+          description: `${formatDateTimeSec(updated.imapReceivedAt)}${
+            typeof drift === 'number' ? ` (${formatSignedSec(drift)})` : ''
+          }${updated.imapFolder ? ` · ${updated.imapFolder}` : ''}`,
+        })
+      } else if (updated.imapStatus === 'polling') {
+        toast.info('已开始轮询收件邮箱实到时间', {
+          description: updated.recipientEmail,
+        })
+      } else if (updated.imapStatus === 'error') {
+        toast.error('重查 IMAP 失败', {
+          description: updated.imapReason || '无法连接或认证目标 IMAP 服务器',
+        })
+      } else {
+        toast.info('暂未在目标邮箱中查到匹配邮件', {
+          description: updated.imapReason || updated.recipientEmail,
+        })
+      }
+    } catch (err) {
+      toast.error('重查 IMAP 失败', { description: extractErrorMessage(err) })
+    } finally {
+      setRequeryingTaskIds((prev) => {
+        const next = { ...prev }
+        delete next[task.id]
+        return next
+      })
+    }
+  }
+
+  const handleGoEnableImap = (task: MailTask) => {
+    const existing = recipients.find(
+      (r) => normalizeEmail(r.email) === normalizeEmail(task.recipientEmail)
+    )
+    setActiveView('settings')
+    setSettingsTab('recipients')
+    setRecipientSheetIntent({
+      recipientId: existing?.id,
+      prefillEmail: task.recipientEmail,
+      forceEnableImap: true,
+      returnToTaskId: task.id,
+    })
+  }
+
+  const handleSaveSender = async (input: SenderInput): Promise<boolean> => {
+    try {
+      const saved = await upsertSender(input)
+      mergeSavedSender(saved)
+      toast.success(input.id ? '发件人已更新' : '已新增发件人', {
+        description: saved.email,
+      })
+      return true
+    } catch (err) {
+      toast.error('保存发件人失败', { description: extractErrorMessage(err) })
+      return false
+    }
+  }
+
+  const handleSetDefaultSender = async (id: string) => {
+    try {
+      const res = await setDefaultSender(id)
+      if (Array.isArray(res)) {
+        setSenders(res)
+      } else {
+        setSenders((prev) => prev.map((s) => ({ ...s, isDefault: s.id === id })))
+      }
+      const target = senders.find((s) => s.id === id)
+      toast.success('已设为默认发件人', { description: target?.email })
+    } catch (err) {
+      toast.error('设置默认发件人失败', {
+        description: extractErrorMessage(err),
+      })
+    }
+  }
+
+  const handleDeleteSender = async (id: string) => {
+    try {
+      await deleteSender(id)
+      setSenders((prev) => {
+        const filtered = prev.filter((s) => s.id !== id)
+        if (filtered.length > 0 && !filtered.some((s) => s.isDefault)) {
+          filtered[0] = { ...filtered[0], isDefault: true }
+        }
+        return filtered
+      })
+      toast.success('已删除发件人')
+    } catch (err) {
+      toast.error('删除发件人失败', { description: extractErrorMessage(err) })
+    }
+  }
+
+  const handleSaveRecipient = async (
+    input: RecipientInput,
+    returnToTaskId?: string
+  ): Promise<boolean> => {
+    try {
+      const saved = await upsertRecipient(input)
+      setRecipients((prev) => {
+        const exists = prev.some((r) => r.id === saved.id)
+        if (exists) {
+          return prev.map((r) => (r.id === saved.id ? saved : r))
+        }
+        return [saved, ...prev]
+      })
+
+      if (returnToTaskId) {
+        toast.success(
+          saved.imapEnabled ? '收件人已保存并启用 IMAP' : '收件人配置已保存',
+          {
+            description: saved.email,
+            action: {
+              label: '返回记录',
+              onClick: () => {
+                setSelectedTaskId(returnToTaskId)
+                setActiveView('records')
+                setStatusFilter('all')
+              },
+            },
+          }
+        )
+      } else {
+        toast.success(input.id ? '收件人配置已保存' : '已新增常用收件人', {
+          description: saved.imapEnabled
+            ? `${saved.email} · IMAP 已启用 (${saved.imapHost ?? ''})`
+            : `${saved.email} · 仅发信`,
+        })
+      }
+      return true
+    } catch (err) {
+      toast.error('保存收件人失败', { description: extractErrorMessage(err) })
+      return false
+    }
+  }
+
+  const handleDeleteRecipient = async (id: string) => {
+    try {
+      await deleteRecipient(id)
+      setRecipients((prev) => prev.filter((r) => r.id !== id))
+      toast.success('已删除常用收件人')
+    } catch (err) {
+      toast.error('删除收件人失败', { description: extractErrorMessage(err) })
+    }
+  }
+
+  const handleTestImap = async (
+    input: ImapTestInput
+  ): Promise<ImapTestResult | null> => {
+    try {
+      const result = await testImapConnection(input)
+      if (result.ok) {
+        toast.success(`IMAP 连接测试通过 (${result.durationMs} ms)`, {
+          description: result.message,
+        })
+      } else {
+        toast.error('IMAP 连接测试失败', { description: result.message })
+      }
+      return result
+    } catch (err) {
+      toast.error('IMAP 连接测试失败', { description: extractErrorMessage(err) })
+      return null
+    }
+  }
+
+  const handleRunProbe = async (
+    input: SmtpProbeInput
+  ): Promise<SmtpProbeRecord | null> => {
+    try {
+      const record = await probeSmtpConnection(input)
+      setProbeHistory((prev) => prependProbeDedup(prev, record))
+      if (record.ok) {
+        toast.success(`直投测通通过 (${record.totalMs} ms)`, {
+          description: `${record.targetEmail} · 仅握手未发送邮件`,
+        })
+      } else {
+        toast.error('直投测通未通过', { description: record.summary })
+      }
+      return record
+    } catch (err) {
+      toast.error('直投测通执行失败', { description: extractErrorMessage(err) })
+      return null
+    }
+  }
+
+  const handleRecheckEngine = async () => {
+    setEngineChecking(true)
+    try {
+      const status = await checkEngineStatus()
+      setEngineStatus(status)
+      if (status.ready) {
+        toast.success('直投引擎运行正常', {
+          description: `Direct MX · 待发 ${status.scheduledCount} 条`,
+        })
+      } else {
+        toast.error('直投引擎处于异常状态', {
+          description: status.errorReason || '请检查本地运行环境与网络设置',
+        })
+      }
+    } catch (err) {
+      toast.error('检查直投引擎状态失败', {
+        description: extractErrorMessage(err),
+      })
+    } finally {
+      setEngineChecking(false)
+    }
+  }
+
+  const handleRefreshNtp = async () => {
+    setNtpChecking(true)
+    try {
+      const next = await checkNtpOffset()
+      setNtpStatus(next)
+      if (next.status === 'error') {
+        toast.error('NTP 校对失败', {
+          description: next.errorReason || '无法连接 NTP 服务器',
+        })
+      } else if (typeof next.offsetMs === 'number') {
+        toast.success('NTP 只读校对已完成', {
+          description: `当前系统时钟偏移 ${formatSignedMs(next.offsetMs)}（未修改系统时间）`,
+        })
+      } else {
+        toast.success('NTP 校对已完成')
+      }
+    } catch (err) {
+      toast.error('NTP 校对失败', { description: extractErrorMessage(err) })
+    } finally {
+      setNtpChecking(false)
+    }
+  }
+
+  const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
+    const nextSettings: AppSettings = { ...settings, ...patch }
+    const previous = settings
+    setSettings(nextSettings)
+    try {
+      const saved = await updateSettings(nextSettings)
+      setSettings(saved)
+      if (patch.theme) {
+        const label =
+          saved.theme === 'system'
+            ? '跟随系统'
+            : saved.theme === 'light'
+              ? '浅色主题'
+              : '深色主题'
+        toast.success(`外观已切换为${label}`)
+      } else if (typeof patch.missedGraceSeconds === 'number') {
+        toast.success(`触发迟到宽限阈值已更新为 ${saved.missedGraceSeconds} 秒`)
+      }
+    } catch (err) {
+      setSettings(previous)
+      toast.error('保存设置失败', { description: extractErrorMessage(err) })
+    }
+  }
+
+  const handleConfirmForceExit = async () => {
+    if (forcingExit) return
+    setForcingExit(true)
+    try {
+      await confirmForceExit()
+      setExitConfirmPayload(null)
+    } catch (err) {
+      toast.error('退出应用失败', { description: extractErrorMessage(err) })
+    } finally {
+      setForcingExit(false)
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Non-Tauri / Loading / Error Gates
+  // -------------------------------------------------------------------------
+
+  if (runtimeState === 'checking' || runtimeState === 'loading') {
+    return (
+      <>
+        <BootstrapSkeleton />
+        <Toaster theme={resolvedTheme} />
+      </>
+    )
+  }
+
+  if (runtimeState === 'non_tauri') {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-background p-6 text-foreground">
+        <div className="w-full max-w-md rounded-lg border border-border bg-surface p-6 shadow-sm">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
+              <Mail className="h-4 w-4" />
+            </div>
+            <div>
+              <h1 className="text-sm font-semibold tracking-tight text-foreground">
+                DMail 桌面工作台
+              </h1>
+              <p className="text-[11px] text-muted-foreground">
+                Tauri v2 原生桌面运行环境检测
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 rounded-md border border-amber-500/30 bg-amber-500/[0.06] px-3.5 py-3 text-xs leading-relaxed text-amber-900 dark:text-amber-300">
+            请在 Tauri 桌面环境中运行 DMail（未检测到后端运行时）。
+          </div>
+
+          <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+            定时调度引擎、内置直投 SMTP、Windows 凭据库与 IMAP 追踪均由原生 Rust 后端托管，无法在纯浏览器标签页中运行。
+          </p>
+
+          <div className="mt-4 flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 tabular-mono text-[11px] text-foreground select-text">
+            <Terminal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span>npm run tauri dev</span>
+          </div>
+
+          <div className="mt-5 flex justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void loadBootstrap()}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              重新检测
+            </Button>
+          </div>
+        </div>
+        <Toaster theme={resolvedTheme} />
+      </div>
+    )
+  }
+
+  if (runtimeState === 'error') {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-background p-6 text-foreground">
+        <div className="w-full max-w-md rounded-lg border border-border bg-surface p-6 shadow-sm">
+          <div className="flex items-center gap-2.5 text-red-600 dark:text-red-400">
+            <AlertTriangle className="h-5 w-5 shrink-0" />
+            <h1 className="text-sm font-semibold">无法加载 DMail 后端数据</h1>
+          </div>
+          <p className="mt-3 break-words text-xs leading-relaxed text-muted-foreground">
+            {bootstrapError || '初始化请求未返回有效状态，请稍后重试。'}
+          </p>
+          <div className="mt-5 flex justify-end">
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              onClick={() => void loadBootstrap()}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              重试加载
+            </Button>
+          </div>
+        </div>
+        <Toaster theme={resolvedTheme} />
+      </div>
+    )
+  }
+
+  // -------------------------------------------------------------------------
+  // Main Ready Workbench
+  // -------------------------------------------------------------------------
+
+  return (
+    <TooltipProvider delayDuration={250}>
+      <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground select-none">
+        <SidebarRail
+          activeView={activeView}
+          onSelectView={setActiveView}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+          onOpenCompose={() => setComposeRequest({ mode: 'create' })}
+          scheduledCount={scheduledCount}
+          totalCount={tasks.length}
+          engineStatus={engineStatus}
+          ntpStatus={ntpStatus}
+          wakeLockEnabled={settings.wakeLockEnabled}
+          nowMs={nowMs}
+        />
+
+        <main className="min-w-0 flex-1 overflow-hidden">
+          {(activeView === 'queue' || activeView === 'records') && (
+            <MailWorkbench
+              mode={activeView}
+              tasks={visibleTasks}
+              allTasks={tasks}
+              recipients={recipients}
+              selectedTaskId={selectedTaskId}
+              onSelectTask={setSelectedTaskId}
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              statusFilter={statusFilter}
+              onStatusFilterChange={setStatusFilter}
+              nowMs={nowMs}
+              onEditTask={(task) => setComposeRequest({ mode: 'edit', task })}
+              onRequestCancelTask={setCancelTarget}
+              onCopyTask={(task) => setComposeRequest({ mode: 'copy', task })}
+              onRequeryImap={(task) => void handleRequeryImap(task)}
+              requeryingTaskIds={requeryingTaskIds}
+              onGoEnableImap={handleGoEnableImap}
+              onOpenCompose={() => setComposeRequest({ mode: 'create' })}
+            />
+          )}
+
+          {activeView === 'diagnostics' && (
+            <DiagnosticsPanel
+              engineStatus={engineStatus}
+              engineChecking={engineChecking}
+              onRecheckEngine={handleRecheckEngine}
+              ntpStatus={ntpStatus}
+              ntpChecking={ntpChecking}
+              onRefreshNtp={handleRefreshNtp}
+              wakeLockEnabled={settings.wakeLockEnabled}
+              onToggleWakeLock={(checked) =>
+                handleUpdateSettings({ wakeLockEnabled: checked })
+              }
+              recipients={recipients}
+              probeHistory={probeHistory}
+              onRunProbe={handleRunProbe}
+            />
+          )}
+
+          {activeView === 'settings' && (
+            <SettingsPanel
+              activeTab={settingsTab}
+              onTabChange={setSettingsTab}
+              senders={senders}
+              recipients={recipients}
+              settings={settings}
+              onSaveSender={handleSaveSender}
+              onSetDefaultSender={handleSetDefaultSender}
+              onDeleteSender={handleDeleteSender}
+              onSaveRecipient={handleSaveRecipient}
+              onDeleteRecipient={handleDeleteRecipient}
+              onTestImap={handleTestImap}
+              onUpdateSettings={handleUpdateSettings}
+              recipientSheetIntent={recipientSheetIntent}
+              onConsumeRecipientSheetIntent={() => setRecipientSheetIntent(null)}
+              scheduledCount={scheduledCount}
+            />
+          )}
+        </main>
+
+        {/* Centered Focus Composer Dialog */}
+        <ComposeDialog
+          open={Boolean(composeRequest)}
+          request={composeRequest}
+          senders={senders}
+          recipients={recipients}
+          tasks={tasks}
+          nowMs={nowMs}
+          onClose={() => setComposeRequest(null)}
+          onQuickAddSender={handleQuickAddSender}
+          onQuickSaveRecipient={handleQuickSaveRecipient}
+          onRunProbe={handleRunProbe}
+          onSubmitMail={handleSubmitMail}
+        />
+
+        {/* Cancel Scheduled Task Confirmation */}
+        <AlertDialog
+          open={Boolean(cancelTarget)}
+          onOpenChange={(open) => {
+            if (!open && !cancellingTask) setCancelTarget(null)
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>确认取消这条定时预约？</AlertDialogTitle>
+              <AlertDialogDescription>
+                取消「{cancelTarget?.subject}」后将不会在预约时刻发送，该记录会保留在「全部记录」中作为已取消历史。
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={cancellingTask}>保留预约</AlertDialogCancel>
+              <AlertDialogAction
+                disabled={cancellingTask}
+                onClick={(e) => {
+                  e.preventDefault()
+                  void handleConfirmCancelTask()
+                }}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              >
+                {cancellingTask ? '取消中…' : '确认取消预约'}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        {/* Force Exit Confirmation (from Tauri dmail:exit-confirm-required event) */}
+        <AlertDialog
+          open={Boolean(exitConfirmPayload)}
+          onOpenChange={(open) => {
+            if (!open && !forcingExit) setExitConfirmPayload(null)
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>仍有未完成的发信任务，确认退出 DMail？</AlertDialogTitle>
+              <AlertDialogDescription>
+                当前队列中还有{' '}
+                <span className="tabular-mono font-medium text-foreground">
+                  {exitConfirmPayload?.scheduledCount ?? 0}
+                </span>{' '}
+                条待发送预约
+                {(exitConfirmPayload?.sendingCount ?? 0) > 0 ? (
+                  <>
+                    {' '}
+                    与{' '}
+                    <span className="tabular-mono font-medium text-foreground">
+                      {exitConfirmPayload?.sendingCount}
+                    </span>{' '}
+                    条正在投递中的任务
+                  </>
+                ) : null}
+                。强制退出将中断定时守护进程，可能错过后续预约窗口。
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={forcingExit}>留在后台继续运行</AlertDialogCancel>
+              <AlertDialogAction
+                disabled={forcingExit}
+                onClick={(e) => {
+                  e.preventDefault()
+                  void handleConfirmForceExit()
+                }}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              >
+                {forcingExit ? '正在退出…' : '仍然强制退出'}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        <Toaster theme={resolvedTheme} />
+      </div>
+    </TooltipProvider>
+  )
+}
+
+export default App

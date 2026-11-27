@@ -1,0 +1,51 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Rust / Tauri Build Artifacts
+src-tauri/target/
+src-tauri/gen/
+*.pdb
+
+# Local Working Materials & Scratch
+.scratch/
+.playwright-mcp/
+tmp/
+
+# Local Runtime Data, Databases & Secrets (NEVER commit)
+*.db
+*.db-*
+*.sqlite*
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+
+# TypeScript Incremental Build Info
+*.tsbuildinfo
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+
+# OS & Editor Files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

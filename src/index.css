@@ -1,0 +1,129 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Light: Zinc Neutral Scale (#FAFAFA / #FFFFFF / #F4F4F5 / #E4E4E7) */
+    --background: 0 0% 98%;          /* #FAFAFA - rail & outer canvas */
+    --surface: 0 0% 100%;            /* #FFFFFF - main workspace cards/panels */
+    --foreground: 240 10% 3.9%;      /* #09090B */
+
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 3.9%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 3.9%;
+
+    --primary: 240 5.9% 10%;         /* #18181B - high-contrast mono CTA */
+    --primary-foreground: 0 0% 98%;  /* #FAFAFA */
+
+    --secondary: 240 4.8% 95.9%;     /* #F4F4F5 */
+    --secondary-foreground: 240 5.9% 10%;
+
+    --muted: 240 4.8% 95.9%;         /* #F4F4F5 */
+    --muted-foreground: 240 3.8% 46.1%; /* #71717A */
+
+    --accent: 240 4.8% 95.9%;        /* #F4F4F5 */
+    --accent-foreground: 240 5.9% 10%;
+
+    --destructive: 0 72.2% 50.6%;
+    --destructive-foreground: 0 0% 98%;
+
+    --border: 240 5.9% 90%;          /* #E4E4E7 */
+    --input: 240 5.9% 90%;
+    --ring: 221.2 83.2% 53.3%;       /* #2563EB Cobalt Blue */
+
+    --cobalt: 221.2 83.2% 53.3%;     /* #2563EB */
+    --cobalt-foreground: 0 0% 100%;
+
+    --radius: 0.45rem;
+  }
+
+  .dark {
+    /* Dark: Zinc Neutral Scale (#09090B / #111113 / #18181B / #27272A) */
+    --background: 240 10% 3.9%;      /* #09090B - rail & outer canvas */
+    --surface: 240 6% 7%;            /* #111113 - main workspace panels */
+    --foreground: 0 0% 98%;          /* #FAFAFA */
+
+    --card: 240 6% 7%;               /* #111113 */
+    --card-foreground: 0 0% 98%;
+
+    --popover: 240 6% 8.5%;
+    --popover-foreground: 0 0% 98%;
+
+    --primary: 0 0% 98%;             /* #FAFAFA - high-contrast mono CTA */
+    --primary-foreground: 240 5.9% 10%;
+
+    --secondary: 240 3.7% 15.9%;     /* #27272A */
+    --secondary-foreground: 0 0% 98%;
+
+    --muted: 240 5.9% 10%;           /* #18181B */
+    --muted-foreground: 240 5% 64.9%; /* #A1A1AA */
+
+    --accent: 240 4.8% 13.5%;
+    --accent-foreground: 0 0% 98%;
+
+    --destructive: 0 62.8% 48%;
+    --destructive-foreground: 0 0% 98%;
+
+    --border: 240 3.7% 15.9%;        /* #27272A */
+    --input: 240 3.7% 18%;
+    --ring: 213.1 93.9% 67.8%;       /* #60A5FA Cobalt Blue */
+
+    --cobalt: 213.1 93.9% 67.8%;     /* #60A5FA */
+    --cobalt-foreground: 240 10% 3.9%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  input,
+  textarea {
+    @apply select-text;
+  }
+}
+
+.tabular-mono {
+  font-family: "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Refined minimal scrollbars for native desktop feel */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--border));
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.45);
+}
