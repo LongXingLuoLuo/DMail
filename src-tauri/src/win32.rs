@@ -1,4 +1,61 @@
 #[cfg(windows)]
+pub fn lookup_mx_records(domain: &str) -> Result<Vec<(u16, String)>, String> {
+    use windows_sys::Win32::Foundation::{DNS_ERROR_RCODE_NAME_ERROR, DNS_INFO_NO_RECORDS, ERROR_SUCCESS};
+    use windows_sys::Win32::NetworkManagement::Dns::{
+        DnsFree, DnsFreeRecordList, DnsQuery_W, DnsSectionAnswer, DNS_QUERY_STANDARD,
+        DNS_QUERY_TREAT_AS_FQDN, DNS_RECORDA, DNS_RECORDW, DNS_TYPE_MX,
+    };
+
+    if domain.is_empty() || domain.contains('\0') {
+        return Err("invalid recipient domain".into());
+    }
+
+    struct RecordList(*mut DNS_RECORDW);
+    impl Drop for RecordList {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { DnsFree(self.0.cast(), DnsFreeRecordList); }
+            }
+        }
+    }
+
+    let name: Vec<u16> = domain.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut raw: *mut DNS_RECORDW = std::ptr::null_mut();
+    let status = unsafe {
+        DnsQuery_W(
+            name.as_ptr(), DNS_TYPE_MX, DNS_QUERY_STANDARD | DNS_QUERY_TREAT_AS_FQDN,
+            std::ptr::null_mut(), (&mut raw as *mut *mut DNS_RECORDW).cast::<*mut DNS_RECORDA>(),
+            std::ptr::null_mut(),
+        )
+    };
+    let records_guard = RecordList(raw);
+    match status {
+        ERROR_SUCCESS => {
+            let mut records = Vec::new();
+            let mut cur = records_guard.0 as *const DNS_RECORDW;
+            while !cur.is_null() {
+                unsafe {
+                    if (*cur).wType == DNS_TYPE_MX && ((*cur).Flags.DW & 0x3) == DnsSectionAnswer as u32 {
+                        let mx = (*cur).Data.MX;
+                        if !mx.pNameExchange.is_null() {
+                            let mut len = 0;
+                            while *mx.pNameExchange.add(len) != 0 { len += 1; }
+                            let exchange = String::from_utf16_lossy(std::slice::from_raw_parts(mx.pNameExchange, len));
+                            records.push((mx.wPreference, exchange));
+                        }
+                    }
+                    cur = (*cur).pNext;
+                }
+            }
+            Ok(records)
+        }
+        x if x == DNS_INFO_NO_RECORDS as u32 => Ok(Vec::new()),
+        x if x == DNS_ERROR_RCODE_NAME_ERROR => Err(format!("recipient domain does not exist (NXDOMAIN): {domain}")),
+        code => Err(format!("DNS MX lookup failed (code {code}): {}", std::io::Error::from_raw_os_error(code as i32))),
+    }
+}
+
+#[cfg(windows)]
 pub fn set_wake_lock(active: bool) -> Result<(), String> {
     use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
     let flags = ES_CONTINUOUS | if active { ES_SYSTEM_REQUIRED } else { 0 };

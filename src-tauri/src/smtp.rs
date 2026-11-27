@@ -1,6 +1,7 @@
 use std::{sync::Arc, time::{Duration, Instant}};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::Utc;
+#[cfg(not(windows))]
 use hickory_resolver::{TokioAsyncResolver, error::ResolveErrorKind};
 use rustls::{client::danger::{ServerCertVerified, ServerCertVerifier, HandshakeSignatureValid}, pki_types::{CertificateDer, ServerName, UnixTime}, DigitallySignedStruct, SignatureScheme};
 use tokio::{io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt}, net::TcpStream, time::timeout};
@@ -31,17 +32,70 @@ type Stream = Box<dyn Io + Send + Unpin>;
 trait Io: AsyncRead + AsyncWrite {} impl<T: AsyncRead + AsyncWrite> Io for T {}
 const STEP: Duration = Duration::from_secs(15);
 fn entry(t: &mut Vec<SmtpTranscriptEntry>, stage: &str, cmd: Option<&str>, response: String, start: Instant, ok: bool) { t.push(SmtpTranscriptEntry { stage: stage.into(), command: cmd.map(str::to_owned), response, duration_ms: start.elapsed().as_millis() as i64, ok }); }
+fn normalize_mx_targets(domain: &str, mut records: Vec<(u16, String)>) -> Result<Vec<(String, u16)>, String> {
+    records.sort_by_key(|r| r.0);
+    if records.iter().any(|(_, exchange)| exchange == "." || exchange.is_empty()) {
+        return Err("recipient domain does not accept email (null MX)".into());
+    }
+    if records.is_empty() {
+        return Ok(vec![(domain.to_string(), 25)]);
+    }
+    Ok(records.into_iter().map(|(_, exchange)| (exchange.trim_end_matches('.').to_string(), 25)).collect())
+}
+
+async fn lookup_mx(domain: &str) -> Result<Vec<(String, u16)>, String> {
+    #[cfg(windows)]
+    {
+        let domain_owned = domain.to_owned();
+        match timeout(STEP, tokio::task::spawn_blocking(move || crate::win32::lookup_mx_records(&domain_owned))).await {
+            Err(_) => Err("MX lookup timed out".into()),
+            Ok(Err(e)) => Err(format!("MX lookup task failed: {e}")),
+            Ok(Ok(Err(e))) => Err(e),
+            Ok(Ok(Ok(records))) => normalize_mx_targets(domain, records),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let resolver = TokioAsyncResolver::tokio_from_system_conf().map_err(|e| e.to_string())?;
+        match timeout(STEP, resolver.mx_lookup(domain)).await {
+            Err(_) => Err("MX lookup timed out".into()),
+            Ok(Err(e)) => match e.kind() {
+                ResolveErrorKind::NoRecordsFound { .. } => normalize_mx_targets(domain, Vec::new()),
+                _ => Err(e.to_string()),
+            },
+            Ok(Ok(mx)) => normalize_mx_targets(domain, mx.iter().map(|m| (m.preference(), m.exchange().to_utf8())).collect()),
+        }
+    }
+}
 async fn targets(email: &str, host: &Option<String>, port: Option<u16>, t: &mut Vec<SmtpTranscriptEntry>) -> Result<Vec<(String,u16)>, String> {
     let now = Instant::now();
     let result = if let Some(h) = host.as_ref().filter(|h| !h.trim().is_empty()) { Ok(vec![(h.clone(), port.unwrap_or(25))]) } else {
-        match domain(email) { None => Err("invalid recipient domain".into()), Some(d) => match TokioAsyncResolver::tokio_from_system_conf() {
-            Err(e) => Err(e.to_string()), Ok(r) => match timeout(STEP, r.mx_lookup(d)).await {
-                Err(_) => Err("MX lookup timed out".into()), Ok(Err(e)) => match e.kind() { ResolveErrorKind::NoRecordsFound { .. } => Ok(vec![(d.to_string(),25)]), _ => Err(e.to_string()) },
-                Ok(Ok(mx)) => { let mut records: Vec<_> = mx.iter().map(|m| (m.preference(), m.exchange().to_utf8())).collect(); records.sort_by_key(|r| r.0); if records.iter().any(|(_, h)| h == ".") { Err("recipient domain does not accept email (null MX)".into()) } else if records.is_empty() { Ok(vec![(d.to_string(),25)]) } else { Ok(records.into_iter().map(|(_,h)| (h.trim_end_matches('.').to_string(),25)).collect()) } }
-            }
-        }}
+        match domain(email) { None => Err("invalid recipient domain".into()), Some(d) => lookup_mx(d).await }
     };
     entry(t,"mx",None,match &result { Ok(v) => format!("{}: {}", if host.as_ref().is_some_and(|h| !h.trim().is_empty()) { "custom target" } else { "MX targets" }, v.iter().map(|(h,p)| format!("{h}:{p}")).collect::<Vec<_>>().join(", ")), Err(e) => e.clone() }, now, result.is_ok()); result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_mx_targets;
+
+    #[test]
+    fn mx_targets_are_ordered_and_trailing_dots_removed() {
+        let records = vec![(20, "backup.example.".into()), (10, "primary.example.".into())];
+        assert_eq!(normalize_mx_targets("example", records).unwrap(), vec![("primary.example".into(), 25), ("backup.example".into(), 25)]);
+    }
+
+    #[test]
+    fn null_mx_is_rejected() {
+        for exchange in [".", ""] {
+            assert_eq!(normalize_mx_targets("example", vec![(0, exchange.into())]).unwrap_err(), "recipient domain does not accept email (null MX)");
+        }
+    }
+
+    #[test]
+    fn empty_mx_falls_back_to_domain() {
+        assert_eq!(normalize_mx_targets("example", vec![]).unwrap(), vec![("example".into(), 25)]);
+    }
 }
 async fn response(s: &mut Stream, limit: Duration) -> Result<(u16,String),String> {
     timeout(limit, async {
