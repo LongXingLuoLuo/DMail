@@ -23,6 +23,14 @@ fn quoted(s: &str) -> Result<String, String> {
     if s.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) { return Err("IMAP 参数包含非法控制字符".into()); }
     Ok(format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")))
 }
+fn can_quote(s: &str) -> bool {
+    s.bytes().all(|b| (0x01..=0x7f).contains(&b) && b != b'\r' && b != b'\n')
+}
+fn login_rejection(response: &str) -> String {
+    let status = response.split_whitespace().nth(1).unwrap_or("");
+    if status.eq_ignore_ascii_case("BAD") { "IMAP 登录命令被服务器拒绝（协议语法不兼容）".into() }
+    else { "IMAP 认证失败：账号或密码/授权码被服务器拒绝".into() }
+}
 struct Session<S> { io: BufReader<S>, tag: u32 }
 impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
     fn new(io: S, tag: u32) -> Self { Self { io: BufReader::new(io), tag } }
@@ -54,16 +62,29 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         let tag = self.next_tag(); self.write(&format!("{tag} {cmd}\r\n")).await?; self.response(&tag).await
     }
     async fn login(&mut self, user: &str, pass: &str) -> Result<(), String> {
-        // Synchronizing literals allow arbitrary UTF-8 and avoid command injection.
+        if user.bytes().chain(pass.bytes()).any(|b| b == 0 || b == b'\r' || b == b'\n') {
+            return Err("IMAP 参数包含非法控制字符".into());
+        }
+        if can_quote(user) && can_quote(pass) {
+            return self.command(&format!("LOGIN {} {}", quoted(user)?, quoted(pass)?)).await
+                .map(|_| ()).map_err(|e| match e.strip_prefix("IMAP 命令失败: ") {
+                    Some(response) => login_rejection(response),
+                    None => e,
+                });
+        }
+        // Synchronizing literals allow UTF-8 credentials.
         let tag = self.next_tag();
         self.write(&format!("{tag} LOGIN {{{}}}\r\n", user.len())).await?;
         let continuation = self.line().await?;
-        if !continuation.starts_with('+') { return Err("IMAP 认证失败：账号或密码/授权码被服务器拒绝".into()); }
+        if !continuation.starts_with('+') { return Err(login_rejection(&continuation)); }
         self.write(&format!("{user} {{{}}}\r\n", pass.len())).await?;
         let continuation = self.line().await?;
-        if !continuation.starts_with('+') { return Err("IMAP 认证失败：账号或密码/授权码被服务器拒绝".into()); }
+        if !continuation.starts_with('+') { return Err(login_rejection(&continuation)); }
         self.write(&format!("{pass}\r\n")).await?;
-        self.response(&tag).await.map(|_| ()).map_err(|_| "IMAP 认证失败：账号或密码/授权码被服务器拒绝".into())
+        self.response(&tag).await.map(|_| ()).map_err(|e| match e.strip_prefix("IMAP 命令失败: ") {
+            Some(response) => login_rejection(response),
+            None => e,
+        })
     }
     async fn logout(&mut self) { let _ = self.command("LOGOUT").await; }
 }

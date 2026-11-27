@@ -11,6 +11,9 @@ fn internaldate_offsets_and_precision() {
 }
 
 async fn run_mock(scenario: u8) -> (ImapLookupOutcome, Vec<String>) {
+    run_mock_with_credentials(scenario, "user", "pass").await
+}
+async fn run_mock_with_credentials(scenario: u8, username: &str, password: &str) -> (ImapLookupOutcome, Vec<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
@@ -22,13 +25,16 @@ async fn run_mock(scenario: u8) -> (ImapLookupOutcome, Vec<String>) {
             let trimmed = line.trim_end().to_string(); commands.push(trimmed.clone());
             let mut parts = trimmed.splitn(2, ' '); let tag = parts.next().unwrap(); let cmd = parts.next().unwrap_or("");
             let response = if cmd.starts_with("LOGIN ") {
-                if scenario == 3 { format!("{tag} NO Authentication failed pass\r\n") } else {
+                if scenario == 7 { break; }
+                if scenario == 3 { format!("{tag} NO Authentication failed pass\r\n") }
+                else if scenario == 6 || (scenario == 8 && cmd.starts_with("LOGIN {")) { format!("{tag} BAD secret server detail pass\r\n") }
+                else if cmd.starts_with("LOGIN {") {
                     io.get_mut().write_all(b"+ username\r\n").await.unwrap();
                     let mut user = String::new(); io.read_line(&mut user).await.unwrap(); commands.push(user.trim_end().to_string());
                     io.get_mut().write_all(b"+ password\r\n").await.unwrap();
                     let mut pass = String::new(); io.read_line(&mut pass).await.unwrap(); commands.push(pass.trim_end().to_string());
                     format!("{tag} OK LOGIN completed\r\n")
-                }
+                } else { format!("{tag} OK LOGIN completed\r\n") }
             } else if cmd.starts_with("LIST ") { format!("* LIST (\\Junk) \"/\" \"Spam\"\r\n{tag} OK LIST completed\r\n") }
             else if cmd.starts_with("EXAMINE ") { folder = cmd.to_string(); format!("{tag} OK EXAMINE completed\r\n") }
             else if cmd.starts_with("UID SEARCH ") { let hit = ((scenario == 1 || scenario == 5) && folder.contains("INBOX")) || (scenario == 2 && folder.contains("Spam")); format!("* SEARCH{}\r\n{tag} OK SEARCH completed\r\n", if hit { " 2 42" } else { "" }) }
@@ -44,7 +50,7 @@ async fn run_mock(scenario: u8) -> (ImapLookupOutcome, Vec<String>) {
         commands
     });
     let stream = TcpStream::connect(addr).await.unwrap();
-    let result = lookup_message_on_stream(stream, "user", "pass", "id@example.org").await;
+    let result = lookup_message_on_stream(stream, username, password, "id@example.org").await;
     (result, server.await.unwrap())
 }
 #[tokio::test]
@@ -66,4 +72,30 @@ async fn substring_match_is_filtered() {
     assert!(matches!(result, ImapLookupOutcome::Found { .. }));
     assert!(commands.iter().any(|s| s.contains("UID FETCH 42 ")));
     assert!(commands.iter().any(|s| s.contains("UID FETCH 2 ")));
+}
+#[tokio::test]
+async fn quoted_login_escapes_credentials_and_avoids_literals() {
+    let (result, commands) = run_mock_with_credentials(8, "u\"ser\\name", "p\\ass\"word").await;
+    assert!(matches!(result, ImapLookupOutcome::NotFound { .. }));
+    assert_eq!(commands[0], "A001 LOGIN \"u\\\"ser\\\\name\" \"p\\\\ass\\\"word\"");
+}
+#[tokio::test]
+async fn utf8_login_uses_literals() {
+    let (result, commands) = run_mock_with_credentials(4, "用户", "密码").await;
+    assert!(matches!(result, ImapLookupOutcome::NotFound { .. }));
+    assert_eq!(commands[0], "A001 LOGIN {6}");
+    assert_eq!(commands[1], "用户 {6}");
+    assert_eq!(commands[2], "密码");
+}
+#[tokio::test]
+async fn bad_login_is_sanitized() {
+    let (result, _) = run_mock(6).await;
+    assert_eq!(result, ImapLookupOutcome::Error { reason: "IMAP 登录命令被服务器拒绝（协议语法不兼容）".into() });
+    let (result, _) = run_mock_with_credentials(6, "用户", "pass").await;
+    assert_eq!(result, ImapLookupOutcome::Error { reason: "IMAP 登录命令被服务器拒绝（协议语法不兼容）".into() });
+}
+#[tokio::test]
+async fn login_disconnect_is_a_transport_error() {
+    let (result, _) = run_mock(7).await;
+    assert_eq!(result, ImapLookupOutcome::Error { reason: "IMAP 连接意外关闭".into() });
 }
