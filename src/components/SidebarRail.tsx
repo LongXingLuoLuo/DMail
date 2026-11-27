@@ -3,7 +3,6 @@ import {
   Activity,
   Archive,
   Clock3,
-  Mail,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -33,6 +32,56 @@ interface SidebarRailProps {
   ntpStatus: NtpStatus
   wakeLockEnabled: boolean
   nowMs: number
+}
+
+function SidebarBrandMark() {
+  return (
+    <svg
+      viewBox="76 76 872 872"
+      fill="none"
+      aria-hidden="true"
+      className="h-7 w-7 shrink-0"
+    >
+      <defs>
+        <linearGradient id="sidebar-brand-zinc" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#18181B" />
+          <stop offset="100%" stopColor="#09090B" />
+        </linearGradient>
+        <linearGradient id="sidebar-brand-cobalt" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#3B82F6" />
+          <stop offset="100%" stopColor="#2563EB" />
+        </linearGradient>
+      </defs>
+      <rect
+        x="76"
+        y="76"
+        width="872"
+        height="872"
+        rx="204"
+        fill="url(#sidebar-brand-zinc)"
+      />
+      <rect
+        x="90"
+        y="90"
+        width="844"
+        height="844"
+        rx="190"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeOpacity="0.12"
+        strokeWidth="28"
+      />
+      <path
+        fill="#FAFAFA"
+        d="M250 372 457 536a67 67 0 1 0 110 0l207-164q10 14 10 32v246a50 50 0 0 1-50 50H290a50 50 0 0 1-50-50V404q0-18 10-32Z"
+      />
+      <path
+        fill="url(#sidebar-brand-cobalt)"
+        d="M310 324h404q20 0 25 14 4 10-9 20L530 513q-18 14-36 0L294 358q-13-10-9-20 5-14 25-14Z"
+      />
+      <circle cx="512" cy="574" r="31" fill="#60A5FA" />
+    </svg>
+  )
 }
 
 export function SidebarRail({
@@ -101,9 +150,7 @@ export function SidebarRail({
         )}
       >
         <div className="flex items-center gap-2 min-w-0">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-            <Mail className="h-3.5 w-3.5" />
-          </div>
+          <SidebarBrandMark />
           {!collapsed && (
             <div className="flex items-baseline gap-1.5 truncate">
               <span className="text-[14px] font-semibold tracking-tight text-foreground">

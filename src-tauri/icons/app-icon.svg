@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>DMail A1 · 精密双翼</title>
+  <defs>
+    <linearGradient id="a1-zinc" x2="0" y2="1">
+      <stop stop-color="#18181B"/>
+      <stop offset="1" stop-color="#09090B"/>
+    </linearGradient>
+    <linearGradient id="a1-cobalt" x2="0" y2="1">
+      <stop stop-color="#3B82F6"/>
+      <stop offset="1" stop-color="#2563EB"/>
+    </linearGradient>
+  </defs>
+  <rect x="76" y="76" width="872" height="872" rx="204" fill="url(#a1-zinc)"/>
+  <rect x="80" y="80" width="864" height="864" rx="200" fill="none" stroke="#FFFFFF" stroke-opacity=".1" stroke-width="8"/>
+  <path fill="#FAFAFA" d="M250 372 457 536a67 67 0 1 0 110 0l207-164q10 14 10 32v246a50 50 0 0 1-50 50H290a50 50 0 0 1-50-50V404q0-18 10-32Z"/>
+  <path fill="url(#a1-cobalt)" d="M310 324h404q20 0 25 14 4 10-9 20L530 513q-18 14-36 0L294 358q-13-10-9-20 5-14 25-14Z"/>
+  <circle cx="512" cy="574" r="31" fill="#60A5FA"/>
+</svg>
