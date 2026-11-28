@@ -10,18 +10,14 @@ const badgeVariants = cva(
         default: 'border-transparent bg-primary text-primary-foreground',
         secondary: 'border-border bg-muted text-muted-foreground',
         outline: 'border-border bg-transparent text-foreground',
-        cobalt:
-          'border-blue-500/25 bg-blue-500/10 text-blue-600 dark:text-blue-400',
-        success:
-          'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
-        warning:
-          'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400',
+        cobalt: 'border-info/25 bg-info-subtle text-info-foreground',
+        info: 'border-info/25 bg-info-subtle text-info-foreground',
+        success: 'border-success/25 bg-success-subtle text-success-foreground',
+        warning: 'border-warning/30 bg-warning-subtle text-warning-foreground',
         orange:
-          'border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-400',
-        destructive:
-          'border-red-500/25 bg-red-500/10 text-red-700 dark:text-red-400',
-        neutral:
-          'border-zinc-400/30 bg-zinc-500/10 text-zinc-600 dark:text-zinc-400',
+          'border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-300',
+        destructive: 'border-danger/25 bg-danger-subtle text-danger-foreground',
+        neutral: 'border-border/90 bg-muted/70 text-muted-foreground',
       },
     },
     defaultVariants: {

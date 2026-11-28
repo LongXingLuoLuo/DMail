@@ -43,14 +43,14 @@ export function createRunningProbeSteps(
     {
       stage: 'tcp',
       title: PROBE_STAGE_TITLE.tcp,
-      status: 'running',
-      detail: `准备建立 TCP :${port} 连接…`,
+      status: 'idle',
+      detail: `等待上一阶段完成（TCP :${port}）`,
     },
     {
       stage: 'smtp',
       title: PROBE_STAGE_TITLE.smtp,
-      status: 'running',
-      detail: '准备执行 SMTP 协议握手（不发送邮件）…',
+      status: 'idle',
+      detail: '等待上一阶段完成（SMTP 协议握手，不发信）',
     },
   ]
 }
@@ -90,18 +90,18 @@ export function ProbeStepsView({
           step.status === 'running'
             ? 'text-cobalt animate-spin'
             : step.status === 'ok'
-              ? 'text-emerald-600 dark:text-emerald-400'
+              ? 'text-success'
               : step.status === 'failed'
-                ? 'text-red-600 dark:text-red-400'
+                ? 'text-danger'
                 : 'text-muted-foreground/50'
 
         const borderClass =
           step.status === 'failed'
-            ? 'border-red-500/35 bg-red-500/[0.04]'
+            ? 'border-danger/35 bg-danger-subtle/75'
             : step.status === 'ok'
-              ? 'border-emerald-500/25 bg-emerald-500/[0.03]'
+              ? 'border-success/25 bg-success-subtle/70'
               : step.status === 'running'
-                ? 'border-cobalt/40 bg-blue-500/[0.04]'
+                ? 'border-info/40 bg-info-subtle/75'
                 : 'border-border bg-surface'
 
         if (compact) {
@@ -119,7 +119,7 @@ export function ProbeStepsView({
                 {step.detail}
               </span>
               {typeof step.durationMs === 'number' && (
-                <span className="shrink-0 tabular-mono text-[10px] text-muted-foreground">
+                <span className="shrink-0 tabular-mono text-[11px] text-muted-foreground">
                   {step.durationMs} ms
                 </span>
               )}

@@ -8,14 +8,16 @@ const alertVariants = cva(
     variants: {
       variant: {
         default: 'border-border bg-muted/60 text-foreground [&>svg]:text-muted-foreground',
+        success:
+          'border-success/30 bg-success-subtle text-success-foreground [&>svg]:text-success',
         warning:
-          'border-amber-500/30 bg-amber-500/[0.06] text-amber-800 dark:text-amber-300 [&>svg]:text-amber-600 dark:[&>svg]:text-amber-400',
+          'border-warning/30 bg-warning-subtle text-warning-foreground [&>svg]:text-warning',
         orange:
-          'border-orange-500/30 bg-orange-500/[0.06] text-orange-800 dark:text-orange-300 [&>svg]:text-orange-600 dark:[&>svg]:text-orange-400',
+          'border-orange-500/30 bg-orange-500/[0.07] text-orange-800 dark:bg-orange-500/[0.12] dark:text-orange-300 [&>svg]:text-orange-600 dark:[&>svg]:text-orange-400',
         destructive:
-          'border-red-500/30 bg-red-500/[0.06] text-red-800 dark:text-red-300 [&>svg]:text-red-600 dark:[&>svg]:text-red-400',
+          'border-danger/30 bg-danger-subtle text-danger-foreground [&>svg]:text-danger',
         info:
-          'border-blue-500/30 bg-blue-500/[0.06] text-blue-800 dark:text-blue-300 [&>svg]:text-blue-600 dark:[&>svg]:text-blue-400',
+          'border-info/30 bg-info-subtle text-info-foreground [&>svg]:text-info',
       },
     },
     defaultVariants: {

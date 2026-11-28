@@ -31,7 +31,13 @@ export function RecipientCombobox({
 }: RecipientComboboxProps) {
   const [open, setOpen] = React.useState(false)
   const [activeIndex, setActiveIndex] = React.useState(0)
+  const containerRef = React.useRef<HTMLDivElement>(null)
   const inputRef = React.useRef<HTMLInputElement>(null)
+  const optionRefs = React.useRef<Array<HTMLButtonElement | null>>([])
+  const keyboardNavRef = React.useRef(false)
+  const uid = React.useId()
+  const listboxId = `${uid}-listbox`
+  const getOptionId = (index: number) => `${uid}-option-${index}`
 
   const query = value.trim().toLowerCase()
 
@@ -53,10 +59,28 @@ export function RecipientCombobox({
   const customValid = isValidEmail(value)
 
   const totalOptions = filtered.length + (canConfirmCustom ? 1 : 0)
+  optionRefs.current.length = totalOptions
+
+  const clampedActiveIndex =
+    totalOptions > 0 ? Math.min(Math.max(activeIndex, 0), totalOptions - 1) : -1
 
   React.useEffect(() => {
     setActiveIndex(0)
   }, [query, open])
+
+  React.useEffect(() => {
+    setActiveIndex((prev) => {
+      if (totalOptions <= 0) return 0
+      return prev >= totalOptions ? totalOptions - 1 : prev
+    })
+  }, [filtered.length, totalOptions])
+
+  React.useEffect(() => {
+    if (!open || !keyboardNavRef.current || clampedActiveIndex < 0) return
+    keyboardNavRef.current = false
+    const activeEl = optionRefs.current[clampedActiveIndex]
+    activeEl?.scrollIntoView({ block: 'nearest' })
+  }, [clampedActiveIndex, open])
 
   const selectEmail = (email: string) => {
     onChange(email.trim())
@@ -67,7 +91,7 @@ export function RecipientCombobox({
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (disabled) return
+    if (disabled || e.nativeEvent.isComposing) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       if (!open) {
@@ -75,7 +99,8 @@ export function RecipientCombobox({
         return
       }
       if (totalOptions > 0) {
-        setActiveIndex((prev) => (prev + 1) % totalOptions)
+        keyboardNavRef.current = true
+        setActiveIndex((prev) => (prev < 0 || prev >= totalOptions ? 0 : (prev + 1) % totalOptions))
       }
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
@@ -84,16 +109,18 @@ export function RecipientCombobox({
         return
       }
       if (totalOptions > 0) {
-        setActiveIndex((prev) => (prev - 1 + totalOptions) % totalOptions)
+        keyboardNavRef.current = true
+        setActiveIndex((prev) => (prev <= 0 || prev >= totalOptions ? totalOptions - 1 : prev - 1))
       }
     } else if (e.key === 'Enter' && open) {
-      if (totalOptions === 0) {
+      e.preventDefault()
+      e.stopPropagation()
+      if (clampedActiveIndex < 0) {
         setOpen(false)
         return
       }
-      e.preventDefault()
-      if (activeIndex < filtered.length) {
-        selectEmail(filtered[activeIndex].email)
+      if (clampedActiveIndex < filtered.length) {
+        selectEmail(filtered[clampedActiveIndex].email)
       } else if (canConfirmCustom) {
         selectEmail(value)
       }
@@ -103,10 +130,13 @@ export function RecipientCombobox({
     }
   }
 
+  const activeDescendantId =
+    open && clampedActiveIndex >= 0 ? getOptionId(clampedActiveIndex) : undefined
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverAnchor asChild>
-        <div className={cn('relative flex-1 min-w-0', className)}>
+        <div ref={containerRef} className={cn('relative flex-1 min-w-0', className)}>
           <input
             ref={inputRef}
             id={id}
@@ -114,6 +144,8 @@ export function RecipientCombobox({
             role="combobox"
             aria-expanded={open}
             aria-autocomplete="list"
+            aria-controls={listboxId}
+            aria-activedescendant={activeDescendantId}
             autoComplete="off"
             disabled={disabled}
             value={value}
@@ -135,10 +167,11 @@ export function RecipientCombobox({
                 type="button"
                 tabIndex={-1}
                 aria-label="清空收件人"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   onChange('')
-                  inputRef.current?.focus()
                   setOpen(true)
+                  inputRef.current?.focus()
                 }}
                 className="rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
@@ -149,10 +182,17 @@ export function RecipientCombobox({
               type="button"
               tabIndex={-1}
               disabled={disabled}
-              aria-label="展开收件人列表"
+              aria-label={open ? '收起收件人列表' : '展开收件人列表'}
+              aria-expanded={open}
+              aria-controls={listboxId}
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
-                setOpen((prev) => !prev)
-                inputRef.current?.focus()
+                if (open) {
+                  setOpen(false)
+                } else {
+                  setOpen(true)
+                  inputRef.current?.focus()
+                }
               }}
               className="rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
@@ -172,29 +212,43 @@ export function RecipientCombobox({
         sideOffset={4}
         onOpenAutoFocus={(e) => e.preventDefault()}
         onInteractOutside={(e) => {
-          if (inputRef.current && inputRef.current.contains(e.target as Node)) {
+          if (containerRef.current && containerRef.current.contains(e.target as Node)) {
             e.preventDefault()
           }
         }}
-        className="w-[var(--radix-popover-trigger-width)] min-w-[320px] p-1"
+        className="w-[var(--radix-popover-trigger-width)] min-w-[min(320px,calc(100vw-32px))] p-1"
       >
-        <div className="flex items-center justify-between px-2 py-1 text-[11px] text-muted-foreground">
+        <div className="flex items-center justify-between gap-2 px-2 py-1 text-[11px] text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
-            <Search className="h-3 w-3" />
+            <Search className="h-3 w-3 shrink-0" />
             已保存常用收件人（{filtered.length}）
           </span>
-          <span className="text-[10px]">↑↓ 选择 · Enter 确认</span>
+          <span className="shrink-0 text-[11px] text-muted-foreground/80">
+            ↑↓ 选择 · Enter 确认
+          </span>
         </div>
 
-        <div className="max-h-56 overflow-y-auto py-0.5">
+        <div
+          id={listboxId}
+          role="listbox"
+          aria-label="收件人选项"
+          className="max-h-56 overflow-y-auto py-0.5"
+        >
           {filtered.map((item, idx) => {
             const isSelected = normalizeEmail(item.email) === normalizeEmail(value)
-            const isHighlighted = idx === activeIndex
+            const isHighlighted = idx === clampedActiveIndex
             const overrideText = formatDirectOverride(item.directHost, item.directPort)
             return (
               <button
                 key={item.id}
+                ref={(el) => {
+                  optionRefs.current[idx] = el
+                }}
+                id={getOptionId(idx)}
                 type="button"
+                tabIndex={-1}
+                role="option"
+                aria-selected={isHighlighted}
                 onMouseEnter={() => setActiveIndex(idx)}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => selectEmail(item.email)}
@@ -212,16 +266,16 @@ export function RecipientCombobox({
                       {item.label || item.email}
                     </span>
                     {item.imapEnabled ? (
-                      <Badge variant="cobalt" className="shrink-0 px-1.5 py-0 text-[10px]">
+                      <Badge variant="cobalt" className="shrink-0">
                         IMAP
                       </Badge>
                     ) : (
-                      <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[10px]">
+                      <Badge variant="secondary" className="shrink-0">
                         仅发信
                       </Badge>
                     )}
                     {overrideText && (
-                      <Badge variant="outline" className="shrink-0 px-1.5 py-0 tabular-mono text-[10px]">
+                      <Badge variant="outline" className="shrink-0 tabular-mono">
                         直投 {overrideText}
                       </Badge>
                     )}
@@ -243,13 +297,20 @@ export function RecipientCombobox({
           {canConfirmCustom && (
             <div className={cn(filtered.length > 0 && 'mt-1 border-t border-border pt-1')}>
               <button
+                ref={(el) => {
+                  optionRefs.current[filtered.length] = el
+                }}
+                id={getOptionId(filtered.length)}
                 type="button"
+                tabIndex={-1}
+                role="option"
+                aria-selected={clampedActiveIndex === filtered.length}
                 onMouseEnter={() => setActiveIndex(filtered.length)}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => selectEmail(value)}
                 className={cn(
                   'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors',
-                  activeIndex === filtered.length
+                  clampedActiveIndex === filtered.length
                     ? 'bg-accent text-accent-foreground'
                     : 'hover:bg-accent/60'
                 )}
@@ -260,7 +321,7 @@ export function RecipientCombobox({
                     使用临时邮箱{' '}
                     <span className="tabular-mono text-cobalt">{value.trim()}</span>
                   </div>
-                  <div className="text-[10px] text-muted-foreground">
+                  <div className="text-[11px] text-muted-foreground">
                     {customValid
                       ? '可直接发信或测通，无需预先保存到通讯录'
                       : '请补全为标准邮箱格式（如 name@domain.com）'}

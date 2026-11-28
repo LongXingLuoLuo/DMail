@@ -4,9 +4,13 @@
 
 @layer base {
   :root {
-    /* Light: Zinc Neutral Scale (#FAFAFA / #FFFFFF / #F4F4F5 / #E4E4E7) */
-    --background: 0 0% 98%;          /* #FAFAFA - rail & outer canvas */
-    --surface: 0 0% 100%;            /* #FFFFFF - main workspace cards/panels */
+    color-scheme: light;
+
+    /* Light: Zinc Neutral Scale — 3-layer surface hierarchy */
+    --background: 240 5% 96.5%;      /* #F6F6F7 - rail & outer canvas */
+    --panel: 0 0% 98.5%;             /* #FBFBFB - middle list / secondary panel */
+    --surface: 0 0% 100%;            /* #FFFFFF - main workspace & detail panels */
+    --surface-elevated: 0 0% 100%;   /* #FFFFFF - elevated interactive surface */
     --foreground: 240 10% 3.9%;      /* #09090B */
 
     --card: 0 0% 100%;
@@ -21,35 +25,56 @@
     --secondary: 240 4.8% 95.9%;     /* #F4F4F5 */
     --secondary-foreground: 240 5.9% 10%;
 
-    --muted: 240 4.8% 95.9%;         /* #F4F4F5 */
+    --muted: 240 4.8% 95%;           /* #F1F1F3 */
     --muted-foreground: 240 3.8% 46.1%; /* #71717A */
 
-    --accent: 240 4.8% 95.9%;        /* #F4F4F5 */
+    --accent: 240 4.8% 94.5%;        /* #EFEFF1 */
     --accent-foreground: 240 5.9% 10%;
 
     --destructive: 0 72.2% 50.6%;
     --destructive-foreground: 0 0% 98%;
 
     --border: 240 5.9% 90%;          /* #E4E4E7 */
-    --input: 240 5.9% 90%;
+    --input: 240 5.9% 88%;           /* #DFDFE3 */
     --ring: 221.2 83.2% 53.3%;       /* #2563EB Cobalt Blue */
 
     --cobalt: 221.2 83.2% 53.3%;     /* #2563EB */
     --cobalt-foreground: 0 0% 100%;
 
+    /* Restrained semantic status tokens (Light) */
+    --success: 158 64% 36%;
+    --success-foreground: 161 76% 24%;
+    --success-subtle: 152 60% 96%;
+
+    --warning: 38 90% 44%;
+    --warning-foreground: 32 81% 29%;
+    --warning-subtle: 46 92% 96%;
+
+    --info: 221.2 83.2% 53.3%;
+    --info-foreground: 224 76% 42%;
+    --info-subtle: 216 96% 97%;
+
+    --danger: 0 72.2% 50.6%;
+    --danger-foreground: 0 74% 39%;
+    --danger-subtle: 0 86% 97%;
+
     --radius: 0.45rem;
   }
 
   .dark {
-    /* Dark: Zinc Neutral Scale (#09090B / #111113 / #18181B / #27272A) */
+    color-scheme: dark;
+
+    /* Dark: Zinc Neutral Scale — 3-layer surface hierarchy */
     --background: 240 10% 3.9%;      /* #09090B - rail & outer canvas */
-    --surface: 240 6% 7%;            /* #111113 - main workspace panels */
+    --panel: 240 6% 5.5%;            /* #0D0D0F - middle list / secondary panel */
+    --surface: 240 6% 7%;            /* #111113 - main workspace & detail panels */
+    --surface-elevated: 240 4.8% 14%; /* #222226 - elevated tabs & segmented controls */
     --foreground: 0 0% 98%;          /* #FAFAFA */
 
     --card: 240 6% 7%;               /* #111113 */
     --card-foreground: 0 0% 98%;
 
-    --popover: 240 6% 8.5%;
+    --popover: 240 5.5% 9.5%;
     --popover-foreground: 0 0% 98%;
 
     --primary: 0 0% 98%;             /* #FAFAFA - high-contrast mono CTA */
@@ -68,11 +93,28 @@
     --destructive-foreground: 0 0% 98%;
 
     --border: 240 3.7% 15.9%;        /* #27272A */
-    --input: 240 3.7% 18%;
+    --input: 240 3.7% 19%;
     --ring: 213.1 93.9% 67.8%;       /* #60A5FA Cobalt Blue */
 
     --cobalt: 213.1 93.9% 67.8%;     /* #60A5FA */
     --cobalt-foreground: 240 10% 3.9%;
+
+    /* Restrained semantic status tokens (Dark) */
+    --success: 156 64% 52%;
+    --success-foreground: 154 70% 70%;
+    --success-subtle: 158 38% 11%;
+
+    --warning: 43 96% 56%;
+    --warning-foreground: 44 92% 70%;
+    --warning-subtle: 38 42% 11%;
+
+    --info: 213.1 93.9% 67.8%;
+    --info-foreground: 213 94% 76%;
+    --info-subtle: 221 44% 13%;
+
+    --danger: 0 84% 62%;
+    --danger-foreground: 0 88% 75%;
+    --danger-subtle: 0 38% 12%;
   }
 }
 
@@ -110,12 +152,18 @@
 }
 
 /* Refined minimal scrollbars for native desktop feel */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--border)) transparent;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
-::-webkit-scrollbar-track {
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 
@@ -126,4 +174,19 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: hsl(var(--muted-foreground) / 0.45);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: hsl(var(--muted-foreground) / 0.65);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
