@@ -220,6 +220,15 @@ pub async fn recheck_task_imap(state: State<'_, AppState>, id: String) -> Result
     task(&state, &id)
 }
 #[tauri::command]
+pub fn prepare_for_update_install(state: State<'_, AppState>, allow: bool) -> Result<()> {
+    state.update_installing.store(allow, std::sync::atomic::Ordering::SeqCst);
+    let result = state.refresh_engine().map(|_| ());
+    if !allow {
+        state.wake_notify.notify_one();
+    }
+    result
+}
+#[tauri::command]
 pub fn confirm_force_exit(app: tauri::AppHandle, state: State<'_, AppState>) {
     state.force_exit_allowed.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = state.wake_lock.set(false);

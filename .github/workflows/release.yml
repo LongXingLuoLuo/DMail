@@ -1,0 +1,100 @@
+name: Release DMail
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      release_draft:
+        type: boolean
+        default: false
+        description: '先创建为草稿 Release（需手动确认发布）'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+      - name: resolve-version
+        id: meta
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $version = (Get-Content package.json -Raw -Encoding utf8 | ConvertFrom-Json).version
+          $notesPath = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          if ($env:REF_TYPE -eq 'tag') {
+            node scripts/extract-release-notes.mjs --check-versions --tag "$env:REF_NAME" --out "$notesPath"
+          } else {
+            $existingTag = git rev-parse -q --verify "refs/tags/v$version"
+            if ($LASTEXITCODE -eq 0) {
+              $tagCommit = git rev-parse "refs/tags/v$version^{commit}"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $headCommit = git rev-parse HEAD
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              if ($tagCommit -ne $headCommit) {
+                Write-Error "Tag v$version already exists on a different commit; bump version or dispatch from tag v$version"
+                exit 1
+              }
+            }
+            node scripts/extract-release-notes.mjs --check-versions --out "$notesPath"
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $delimiter = "EOF_$([guid]::NewGuid().ToString('N'))"
+          $utf8 = [System.Text.UTF8Encoding]::new($false)
+          $body = [System.IO.File]::ReadAllText($notesPath, $utf8)
+          if (-not $body.EndsWith("`n")) { $body += "`n" }
+          $prerelease = if ($version -like '*-*') { 'true' } else { 'false' }
+          $output = "version=$version`nprerelease=$prerelease`nbody<<$delimiter`n$body$delimiter`n"
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, $output, $utf8)
+      - run: npm ci
+      - run: npm run build
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: tauri-build
+        id: tauri
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: v__VERSION__
+          releaseName: DMail v__VERSION__
+          releaseBody: ${{ steps.meta.outputs.body }}
+          releaseDraft: true
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true
+          retryAttempts: 2
+      - name: build-imap-viewer
+        run: npm run build:imap-viewer
+      - name: upload-extra-binaries
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
+          KEEP_DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.release_draft }}
+        run: |
+          $publishArgs = if ($env:KEEP_DRAFT -eq 'true') { @() } else { @('--publish') }
+          node scripts/upload-extra-assets.mjs @publishArgs "src-tauri/target/release/dmail.exe:DMail_${{ steps.meta.outputs.version }}_x64_portable.exe" "src-tauri/target/release/dmail-imap-viewer.exe:dmail-imap-viewer_${{ steps.meta.outputs.version }}_x64.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

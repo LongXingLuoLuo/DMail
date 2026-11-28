@@ -19,5 +19,18 @@
       "resizable": true
     }]
   },
-  "bundle": { "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"] }
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "createUpdaterArtifacts": true,
+    "windows": { "nsis": { "languages": ["SimpChinese", "English"], "displayLanguageSelector": false } }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEExMzU2MDQ3NjM3MkFDODYKUldTR3JISmpSMkExb2FzR2h2WTFmU2d3YU5RcW1IcHp0ZmZMdGc0eERrS0RZb2g3QUY4STRNLy8K",
+      "endpoints": ["https://github.com/LongXingLuoLuo/DMail/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  }
 }

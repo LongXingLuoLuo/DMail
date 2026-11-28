@@ -1,6 +1,7 @@
 import * as React from 'react'
 import {
   AlertTriangle,
+  ArrowUpCircle,
   CheckCircle2,
   ChevronRight,
   Edit3,
@@ -13,6 +14,7 @@ import {
   Monitor,
   Moon,
   Plus,
+  RefreshCw,
   ServerCog,
   ShieldCheck,
   Sparkles,
@@ -112,6 +114,13 @@ interface SettingsPanelProps {
   recipientSheetIntent: RecipientSheetIntent | null
   onConsumeRecipientSheetIntent: () => void
   scheduledCount: number
+  appVersion: string
+  checkingUpdate: boolean
+  updateBusy: boolean
+  updateStatusText: string | null
+  hasAvailableUpdate: boolean
+  onCheckUpdate: () => void
+  onOpenUpdateDialog: () => void
 }
 
 interface SenderFormState {
@@ -163,6 +172,13 @@ export function SettingsPanel({
   recipientSheetIntent,
   onConsumeRecipientSheetIntent,
   scheduledCount,
+  appVersion,
+  checkingUpdate,
+  updateBusy,
+  updateStatusText,
+  hasAvailableUpdate,
+  onCheckUpdate,
+  onOpenUpdateDialog,
 }: SettingsPanelProps) {
   // Sender Sheet & Delete state
   const [senderSheetOpen, setSenderSheetOpen] = React.useState(false)
@@ -1342,6 +1358,106 @@ export function SettingsPanel({
                     />
                     <span className="text-xs text-muted-foreground">秒</span>
                   </div>
+                </div>
+              </Card>
+
+              {/* Software Update & About */}
+              <Card className="divide-y divide-border">
+                <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-sm font-semibold text-foreground">
+                        软件更新与关于
+                      </h2>
+                      <span className="text-xs font-medium text-muted-foreground">
+                        DMail
+                      </span>
+                      <Badge variant="secondary" className="tabular-mono">
+                        v{appVersion}
+                      </Badge>
+                      {hasAvailableUpdate ? (
+                        <Badge variant="cobalt" className="gap-1">
+                          <span className="h-1.5 w-1.5 rounded-full bg-info" />
+                          {updateStatusText || '发现新版本'}
+                        </Badge>
+                      ) : updateStatusText ? (
+                        <Badge
+                          variant={
+                            updateStatusText.includes('失败')
+                              ? 'destructive'
+                              : 'neutral'
+                          }
+                        >
+                          {updateStatusText}
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      检查 GitHub Releases 最新正式版并在应用内安全下载安装
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    {hasAvailableUpdate ? (
+                      <>
+                        <Button
+                          type="button"
+                          variant="cobalt"
+                          size="sm"
+                          onClick={onOpenUpdateDialog}
+                        >
+                          <ArrowUpCircle className="h-3.5 w-3.5" />
+                          查看新版本并更新
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={updateBusy}
+                          onClick={onCheckUpdate}
+                        >
+                          {checkingUpdate ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-3.5 w-3.5" />
+                          )}
+                          重新检查
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={updateBusy}
+                        onClick={onCheckUpdate}
+                      >
+                        {checkingUpdate ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        {checkingUpdate ? '检查中…' : '检查更新'}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 px-5 py-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] font-medium text-foreground">
+                      启动时自动检查更新
+                    </div>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      打开 DMail 时静默检查 GitHub Releases 是否有新版本，发现后弹窗提醒
+                    </p>
+                  </div>
+                  <Switch
+                    checked={settings.autoCheckUpdates}
+                    onCheckedChange={(checked) =>
+                      void onUpdateSettings({ autoCheckUpdates: checked })
+                    }
+                  />
                 </div>
               </Card>
 

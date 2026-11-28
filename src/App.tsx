@@ -1,4 +1,5 @@
 import * as React from 'react'
+import type { Update } from '@tauri-apps/plugin-updater'
 import { AlertTriangle, Loader2, Mail, RefreshCw, Terminal, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -20,6 +21,7 @@ import { DiagnosticsPanel } from '@/components/DiagnosticsPanel'
 import { MailWorkbench } from '@/components/MailWorkbench'
 import { SettingsPanel } from '@/components/SettingsPanel'
 import { SidebarRail } from '@/components/SidebarRail'
+import { UpdateDialog, type UpdateDialogPhase } from '@/components/UpdateDialog'
 import {
   cancelMailTask,
   checkEngineStatus,
@@ -51,6 +53,14 @@ import {
   getTaskBaseTimestamp,
   normalizeEmail,
 } from '@/lib/dmail-utils'
+import {
+  checkForAppUpdate,
+  disposeUpdateHandle,
+  downloadAppUpdate,
+  getAppVersion,
+  installAndRelaunchUpdate,
+  type UpdateDownloadProgress,
+} from '@/lib/updater'
 import type {
   AppSettings,
   ComposeRequest,
@@ -85,6 +95,11 @@ const DEFAULT_FILTER: WorkbenchFilter = {
   deliveryMode: 'all',
   imapFilter: 'all',
 }
+const EMPTY_UPDATE_PROGRESS: UpdateDownloadProgress = {
+  downloaded: 0,
+  total: null,
+  percent: null,
+}
 
 function getViewForTaskStatus(status: TaskStatus): 'queue' | 'sent' | 'issues' {
   if (status === 'scheduled' || status === 'sending') return 'queue'
@@ -111,6 +126,7 @@ function createDefaultSettings(): AppSettings {
     wakeLockEnabled: true,
     desktopNotifications: true,
     missedGraceSeconds: 5,
+    autoCheckUpdates: true,
   }
 }
 
@@ -274,6 +290,55 @@ export function App() {
   const [recipientSheetIntent, setRecipientSheetIntent] =
     React.useState<RecipientSheetIntent | null>(null)
 
+  // In-app Auto-Updater State
+  const [appVersion, setAppVersion] = React.useState('0.1.0')
+  const [pendingUpdate, setPendingUpdate] = React.useState<Update | null>(null)
+  const [updateDialogOpen, setUpdateDialogOpen] = React.useState(false)
+  const [checkingUpdate, setCheckingUpdate] = React.useState(false)
+  const [updatePhase, setUpdatePhase] = React.useState<UpdateDialogPhase>('available')
+  const [updateProgress, setUpdateProgress] =
+    React.useState<UpdateDownloadProgress>(EMPTY_UPDATE_PROGRESS)
+  const [updateError, setUpdateError] = React.useState<string | null>(null)
+  const [updateStatusText, setUpdateStatusText] = React.useState<string | null>(null)
+
+  const isMountedRef = React.useRef(true)
+  const pendingUpdateRef = React.useRef<Update | null>(null)
+  const updateOpRef = React.useRef<'idle' | 'checking' | 'downloading' | 'installing'>('idle')
+  const startupAutoCheckEnabledRef = React.useRef<boolean | null>(null)
+  const startupUpdateCheckStartedRef = React.useRef(false)
+
+  const replacePendingUpdate = React.useCallback((next: Update | null) => {
+    if (
+      updateOpRef.current === 'downloading' ||
+      updateOpRef.current === 'installing'
+    ) {
+      if (next && next !== pendingUpdateRef.current) {
+        disposeUpdateHandle(next)
+      }
+      return
+    }
+    const previous = pendingUpdateRef.current
+    if (previous && previous !== next) {
+      disposeUpdateHandle(previous)
+    }
+    pendingUpdateRef.current = next
+    setPendingUpdate(next)
+  }, [])
+
+  React.useEffect(() => {
+    isMountedRef.current = true
+    void getAppVersion().then((version) => {
+      if (isMountedRef.current && version) {
+        setAppVersion(version)
+      }
+    })
+    return () => {
+      isMountedRef.current = false
+      disposeUpdateHandle(pendingUpdateRef.current)
+      pendingUpdateRef.current = null
+    }
+  }, [])
+
   React.useEffect(() => {
     const media = window.matchMedia('(max-width: 959px)')
     const onChange = (event: MediaQueryListEvent) => {
@@ -340,7 +405,14 @@ export function App() {
       }
       setEngineStatus(state.engineStatus)
       setNtpStatus(state.ntpStatus)
-      setSettings(state.settings)
+      const hydratedSettings: AppSettings = {
+        ...state.settings,
+        autoCheckUpdates: state.settings.autoCheckUpdates ?? true,
+      }
+      if (startupAutoCheckEnabledRef.current === null) {
+        startupAutoCheckEnabledRef.current = hydratedSettings.autoCheckUpdates
+      }
+      setSettings(hydratedSettings)
       setSenders(state.senders)
       setRecipients(state.recipients)
       setTasks(state.tasks)
@@ -385,12 +457,68 @@ export function App() {
     })
   }, [runtimeState])
 
+  // Startup silent update check (runs at most once per session after bootstrap)
+  React.useEffect(() => {
+    if (runtimeState !== 'ready' || !isTauriRuntime()) return
+    if (startupUpdateCheckStartedRef.current) return
+    if (startupAutoCheckEnabledRef.current === false) return
+
+    const timer = window.setTimeout(() => {
+      if (startupUpdateCheckStartedRef.current || updateOpRef.current !== 'idle') return
+      startupUpdateCheckStartedRef.current = true
+      updateOpRef.current = 'checking'
+      setCheckingUpdate(true)
+      void (async () => {
+        try {
+          const found = await checkForAppUpdate()
+          if (!isMountedRef.current || updateOpRef.current !== 'checking') {
+            disposeUpdateHandle(found)
+            return
+          }
+          if (found) {
+            replacePendingUpdate(found)
+            setUpdatePhase('available')
+            setUpdateProgress(EMPTY_UPDATE_PROGRESS)
+            setUpdateError(null)
+            setUpdateStatusText(`发现新版本 v${found.version}`)
+            setUpdateDialogOpen(true)
+          } else {
+            setUpdateStatusText('已是最新版本')
+          }
+        } catch {
+          // Fail silently on startup automatic check
+        } finally {
+          if (updateOpRef.current === 'checking') {
+            updateOpRef.current = 'idle'
+          }
+          if (isMountedRef.current) {
+            setCheckingUpdate(false)
+          }
+        }
+      })()
+    }, 2500)
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [runtimeState, replacePendingUpdate])
+
   // Computed lists
-  const scheduledCount = React.useMemo(
-    () =>
-      tasks.filter((t) => t.status === 'scheduled' || t.status === 'sending').length,
+  const waitingScheduledCount = React.useMemo(
+    () => tasks.filter((t) => t.status === 'scheduled').length,
     [tasks]
   )
+  const sendingTaskCount = React.useMemo(
+    () => tasks.filter((t) => t.status === 'sending').length,
+    [tasks]
+  )
+  const activeTaskCount = waitingScheduledCount + sendingTaskCount
+  const scheduledCount = activeTaskCount
+  const dialogScheduledCount = Math.max(waitingScheduledCount, engineStatus.scheduledCount)
+  const dialogSendingCount = Math.max(sendingTaskCount, engineStatus.sendingCount)
+  const dialogActiveTaskCount = dialogScheduledCount + dialogSendingCount
+  const updateBusy =
+    checkingUpdate || updatePhase === 'downloading' || updatePhase === 'installing'
   const sentCount = React.useMemo(
     () => tasks.filter((t) => t.status === 'accepted').length,
     [tasks]
@@ -449,7 +577,13 @@ export function App() {
     if (runtimeState !== 'ready') return
 
     const hasOpenModalLayer = () =>
-      Boolean(composeRequest || cancelTarget || deleteTarget || exitConfirmPayload) ||
+      Boolean(
+        composeRequest ||
+          cancelTarget ||
+          deleteTarget ||
+          exitConfirmPayload ||
+          updateDialogOpen
+      ) ||
       document.querySelector(
         '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
       ) !== null
@@ -518,6 +652,7 @@ export function App() {
     cancelTarget,
     deleteTarget,
     exitConfirmPayload,
+    updateDialogOpen,
     visibleTasks,
     selectedTaskId,
     selectedTask,
@@ -1013,6 +1148,144 @@ export function App() {
     }
   }
 
+  const handleCheckUpdate = async () => {
+    if (updateOpRef.current !== 'idle') {
+      return
+    }
+    if (!isTauriRuntime()) {
+      toast.info('当前处于浏览器预览模式，仅桌面端支持检查更新')
+      return
+    }
+
+    startupUpdateCheckStartedRef.current = true
+    updateOpRef.current = 'checking'
+    setCheckingUpdate(true)
+    try {
+      const found = await checkForAppUpdate()
+      if (!isMountedRef.current || updateOpRef.current !== 'checking') {
+        disposeUpdateHandle(found)
+        return
+      }
+      if (found) {
+        replacePendingUpdate(found)
+        setUpdatePhase('available')
+        setUpdateProgress(EMPTY_UPDATE_PROGRESS)
+        setUpdateError(null)
+        setUpdateStatusText(`发现新版本 v${found.version}`)
+        setUpdateDialogOpen(true)
+      } else {
+        replacePendingUpdate(null)
+        setUpdatePhase('available')
+        setUpdateProgress(EMPTY_UPDATE_PROGRESS)
+        setUpdateError(null)
+        setUpdateStatusText('当前已是最新版本')
+        toast.success('当前已是最新版本')
+      }
+    } catch (error) {
+      if (isMountedRef.current) {
+        setUpdateStatusText('检查更新失败')
+      }
+      toast.error(`检查更新失败：${extractErrorMessage(error)}`)
+    } finally {
+      if (updateOpRef.current === 'checking') {
+        updateOpRef.current = 'idle'
+      }
+      if (isMountedRef.current) {
+        setCheckingUpdate(false)
+      }
+    }
+  }
+
+  const handleOpenUpdateDialog = () => {
+    if (!pendingUpdate) return
+    if (updatePhase === 'error') {
+      setUpdatePhase('available')
+      setUpdateError(null)
+    }
+    setUpdateDialogOpen(true)
+  }
+
+  const handleInstallUpdate = async () => {
+    if (updateOpRef.current !== 'idle') {
+      return
+    }
+    const targetUpdate = pendingUpdateRef.current
+    if (!targetUpdate) {
+      return
+    }
+
+    if (updatePhase === 'ready-to-install') {
+      updateOpRef.current = 'installing'
+      setUpdatePhase('installing')
+      setUpdateError(null)
+      try {
+        await installAndRelaunchUpdate(targetUpdate)
+      } catch (error) {
+        if (isMountedRef.current) {
+          setUpdatePhase('error')
+          setUpdateError(
+            extractErrorMessage(error, '安装更新失败，请稍后重试')
+          )
+        }
+      } finally {
+        if (updateOpRef.current === 'installing') {
+          updateOpRef.current = 'idle'
+        }
+      }
+      return
+    }
+
+    const acknowledgedActiveAtDownload = dialogActiveTaskCount > 0
+    updateOpRef.current = 'downloading'
+    setUpdatePhase('downloading')
+    setUpdateProgress(EMPTY_UPDATE_PROGRESS)
+    setUpdateError(null)
+    try {
+      await downloadAppUpdate(targetUpdate, (info) => {
+        if (isMountedRef.current) {
+          setUpdateProgress(info)
+        }
+      })
+      if (!isMountedRef.current) return
+
+      let liveScheduledCount = waitingScheduledCount
+      let liveSendingCount = sendingTaskCount
+      try {
+        const liveStatus = await checkEngineStatus()
+        if (isMountedRef.current) {
+          setEngineStatus(liveStatus)
+        }
+        liveScheduledCount = liveStatus.scheduledCount
+        liveSendingCount = liveStatus.sendingCount
+      } catch {
+        // Fall back to current React state if engine status check fails
+      }
+      if (!isMountedRef.current) return
+
+      const liveActiveCount = liveScheduledCount + liveSendingCount
+      if (liveActiveCount > 0 && !acknowledgedActiveAtDownload) {
+        setUpdatePhase('ready-to-install')
+        updateOpRef.current = 'idle'
+        return
+      }
+
+      updateOpRef.current = 'installing'
+      setUpdatePhase('installing')
+      await installAndRelaunchUpdate(targetUpdate)
+    } catch (error) {
+      if (!isMountedRef.current) return
+      setUpdatePhase('error')
+      setUpdateError(extractErrorMessage(error, '下载或安装更新失败，请稍后重试'))
+    } finally {
+      if (
+        updateOpRef.current === 'downloading' ||
+        updateOpRef.current === 'installing'
+      ) {
+        updateOpRef.current = 'idle'
+      }
+    }
+  }
+
   // -------------------------------------------------------------------------
   // Non-Tauri / Loading / Error Gates
   // -------------------------------------------------------------------------
@@ -1194,6 +1467,13 @@ export function App() {
               recipientSheetIntent={recipientSheetIntent}
               onConsumeRecipientSheetIntent={() => setRecipientSheetIntent(null)}
               scheduledCount={scheduledCount}
+              appVersion={appVersion}
+              checkingUpdate={checkingUpdate}
+              updateBusy={updateBusy}
+              updateStatusText={updateStatusText}
+              hasAvailableUpdate={Boolean(pendingUpdate)}
+              onCheckUpdate={() => void handleCheckUpdate()}
+              onOpenUpdateDialog={handleOpenUpdateDialog}
             />
           )}
         </main>
@@ -1336,6 +1616,21 @@ export function App() {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+
+        {/* In-App Auto-Updater Dialog */}
+        <UpdateDialog
+          open={updateDialogOpen}
+          onOpenChange={setUpdateDialogOpen}
+          currentVersion={appVersion}
+          update={pendingUpdate}
+          activeTaskCount={dialogActiveTaskCount}
+          scheduledCount={dialogScheduledCount}
+          sendingCount={dialogSendingCount}
+          phase={updatePhase}
+          progress={updateProgress}
+          errorMessage={updateError}
+          onInstall={() => void handleInstallUpdate()}
+        />
 
         <Toaster theme={resolvedTheme} />
       </div>

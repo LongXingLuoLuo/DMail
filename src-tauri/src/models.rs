@@ -82,10 +82,36 @@ model!(MailTask {
     #[serde(skip_serializing_if = "Option::is_none")] failure_stage: Option<String>, #[serde(skip_serializing_if = "Option::is_none")] failure_reason: Option<String>,
     smtp_transcript: Vec<SmtpTranscriptEntry>, created_at: i64, updated_at: i64
 });
-model!(AppSettings { theme: ThemeMode, close_to_tray: bool, wake_lock_enabled: bool, desktop_notifications: bool, missed_grace_seconds: i64 });
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppSettings {
+    pub theme: ThemeMode,
+    pub close_to_tray: bool,
+    pub wake_lock_enabled: bool,
+    pub desktop_notifications: bool,
+    pub missed_grace_seconds: i64,
+    pub auto_check_updates: bool,
+}
 impl Default for AppSettings {
     fn default() -> Self {
-        Self { theme: ThemeMode::System, close_to_tray: true, wake_lock_enabled: true, desktop_notifications: true, missed_grace_seconds: 5 }
+        Self { theme: ThemeMode::System, close_to_tray: true, wake_lock_enabled: true, desktop_notifications: true, missed_grace_seconds: 5, auto_check_updates: true }
+    }
+}
+#[cfg(test)]
+mod settings_tests {
+    use super::AppSettings;
+
+    #[test]
+    fn legacy_settings_default_auto_update_check_and_preserve_false() {
+        let mut legacy = serde_json::json!({
+            "theme": "system", "closeToTray": true, "wakeLockEnabled": true,
+            "desktopNotifications": true, "missedGraceSeconds": 5
+        });
+        let settings: AppSettings = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(settings.auto_check_updates);
+        legacy["autoCheckUpdates"] = false.into();
+        let settings: AppSettings = serde_json::from_value(legacy).unwrap();
+        assert!(!settings.auto_check_updates);
     }
 }
 model!(EngineStatus { ready: bool, mode: String, wake_lock_active: bool, scheduled_count: i64, sending_count: i64, last_checked_at: i64, #[serde(skip_serializing_if = "Option::is_none")] error_reason: Option<String> });

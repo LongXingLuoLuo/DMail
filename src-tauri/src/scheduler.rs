@@ -15,6 +15,7 @@ pub struct AppState {
     pub wake_lock: Arc<WakeLockManager>,
     pub wake_notify: Arc<Notify>,
     pub force_exit_allowed: Arc<AtomicBool>,
+    pub update_installing: Arc<AtomicBool>,
     pub events: Arc<dyn EventSink>,
 }
 
@@ -22,7 +23,7 @@ pub fn now_ms() -> i64 { chrono::Utc::now().timestamp_millis() }
 
 impl AppState {
     pub fn new(db: Arc<Database>, events: Arc<dyn EventSink>) -> Self {
-        Self { db, events, wake_lock: Arc::new(WakeLockManager::new()), wake_notify: Arc::new(Notify::new()), force_exit_allowed: Arc::new(AtomicBool::new(false)) }
+        Self { db, events, wake_lock: Arc::new(WakeLockManager::new()), wake_notify: Arc::new(Notify::new()), force_exit_allowed: Arc::new(AtomicBool::new(false)), update_installing: Arc::new(AtomicBool::new(false)) }
     }
     pub fn engine_status(&self) -> Result<EngineStatus, String> {
         let tasks = self.db.list_tasks()?;
@@ -30,7 +31,10 @@ impl AppState {
     }
     pub fn refresh_engine(&self) -> Result<EngineStatus, String> {
         let mut status = self.engine_status()?;
-        self.wake_lock.set(self.db.get_settings()?.wake_lock_enabled && (status.scheduled_count + status.sending_count > 0))?;
+        let settings = self.db.get_settings()?;
+        let should_hold_wake_lock = !self.update_installing.load(Ordering::SeqCst)
+            && settings.wake_lock_enabled && (status.scheduled_count + status.sending_count > 0);
+        self.wake_lock.set(should_hold_wake_lock)?;
         status.wake_lock_active = self.wake_lock.is_active();
         self.events.engine_updated(&status);
         Ok(status)

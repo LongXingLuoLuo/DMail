@@ -134,6 +134,10 @@ export function confirmForceExit(): Promise<void> {
   return invoke<void>('confirm_force_exit')
 }
 
+export function prepareForUpdateInstall(allow: boolean): Promise<void> {
+  return invoke<void>('prepare_for_update_install', { allow })
+}
+
 // ---------------------------------------------------------------------------
 // Tauri v2 Events
 // ---------------------------------------------------------------------------

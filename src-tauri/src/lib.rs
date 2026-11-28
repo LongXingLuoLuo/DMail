@@ -29,6 +29,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let path = app.path().app_data_dir()?;
             std::fs::create_dir_all(&path)?;
@@ -70,7 +72,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
-                if !state.force_exit_allowed.load(Ordering::SeqCst) {
+                if !state.force_exit_allowed.load(Ordering::SeqCst) && !state.update_installing.load(Ordering::SeqCst) {
                     match state.db.get_settings().and_then(|settings| state.engine_status().map(|status| settings.close_to_tray && status.scheduled_count + status.sending_count > 0)) {
                         Ok(true) => { api.prevent_close(); let _ = window.hide(); },
                         Ok(false) => (),
@@ -84,7 +86,8 @@ pub fn run() {
             commands::update_settings, commands::upsert_sender, commands::delete_sender, commands::set_default_sender,
             commands::upsert_recipient, commands::delete_recipient, commands::test_imap_connection,
             commands::probe_smtp_connection, commands::test_sender_smtp, commands::create_mail_task, commands::update_mail_task,
-            commands::cancel_mail_task, commands::delete_mail_task, commands::recheck_task_imap, commands::confirm_force_exit
+            commands::cancel_mail_task, commands::delete_mail_task, commands::recheck_task_imap, commands::confirm_force_exit,
+            commands::prepare_for_update_install
         ])
         .run(tauri::generate_context!())
         .expect("运行 DMail 失败");

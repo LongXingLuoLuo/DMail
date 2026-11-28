@@ -161,6 +161,7 @@ export interface AppSettings {
   wakeLockEnabled: boolean
   desktopNotifications: boolean
   missedGraceSeconds: number
+  autoCheckUpdates: boolean
 }
 
 export interface EngineStatus {
