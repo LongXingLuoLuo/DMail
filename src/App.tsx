@@ -1,6 +1,7 @@
 import * as React from 'react'
-import { AlertTriangle, Mail, RefreshCw, Terminal } from 'lucide-react'
+import { AlertTriangle, Loader2, Mail, RefreshCw, Terminal, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,6 +26,7 @@ import {
   checkNtpOffset,
   confirmForceExit,
   createMailTask,
+  deleteMailTask,
   deleteRecipient,
   deleteSender,
   extractErrorMessage,
@@ -72,10 +74,23 @@ import type {
   TaskMode,
   TaskStatus,
   ThemeMode,
+  WorkbenchFilter,
 } from '@/types/dmail'
 
 const THEME_CACHE_KEY = 'dmail-theme-cache'
+const SIDEBAR_COLLAPSED_KEY = 'dmail-sidebar-collapsed'
 const MAX_PROBE_HISTORY = 20
+const DEFAULT_FILTER: WorkbenchFilter = {
+  issueStatus: 'all',
+  deliveryMode: 'all',
+  imapFilter: 'all',
+}
+
+function getViewForTaskStatus(status: TaskStatus): 'queue' | 'sent' | 'issues' {
+  if (status === 'scheduled' || status === 'sending') return 'queue'
+  if (status === 'accepted') return 'sent'
+  return 'issues'
+}
 
 function loadCachedTheme(): ThemeMode {
   try {
@@ -192,14 +207,25 @@ function BootstrapSkeleton() {
 }
 
 export function App() {
-  const [nowMs, setNowMs] = React.useState(() => Date.now())
   const [runtimeState, setRuntimeState] = React.useState<
     'checking' | 'non_tauri' | 'loading' | 'ready' | 'error'
   >('checking')
   const [bootstrapError, setBootstrapError] = React.useState<string | null>(null)
 
   const [activeView, setActiveView] = React.useState<NavView>('queue')
-  const [sidebarCollapsed, setSidebarCollapsed] = React.useState(false)
+  const hasBootstrapped = React.useRef(false)
+  const [userPrefCollapsed, setUserPrefCollapsed] = React.useState(() => {
+    try {
+      return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true'
+    } catch {
+      return false
+    }
+  })
+  const [isNarrowViewport, setIsNarrowViewport] = React.useState(
+    () => window.matchMedia('(max-width: 959px)').matches
+  )
+  const [narrowCollapsed, setNarrowCollapsed] = React.useState(true)
+  const sidebarCollapsed = isNarrowViewport ? narrowCollapsed : userPrefCollapsed
   const [settingsTab, setSettingsTab] = React.useState<SettingsTab>('senders')
 
   const [senders, setSenders] = React.useState<SenderRecord[]>([])
@@ -209,7 +235,11 @@ export function App() {
 
   const [selectedTaskId, setSelectedTaskId] = React.useState<string | null>(null)
   const [searchQuery, setSearchQuery] = React.useState('')
-  const [statusFilter, setStatusFilter] = React.useState<'all' | TaskStatus>('all')
+  const [workbenchFilter, setWorkbenchFilter] = React.useState<WorkbenchFilter>(DEFAULT_FILTER)
+
+  React.useEffect(() => {
+    setWorkbenchFilter(DEFAULT_FILTER)
+  }, [activeView])
 
   const [engineStatus, setEngineStatus] = React.useState<EngineStatus>(() =>
     createInitialEngineStatus()
@@ -232,6 +262,9 @@ export function App() {
   )
   const [cancelTarget, setCancelTarget] = React.useState<MailTask | null>(null)
   const [cancellingTask, setCancellingTask] = React.useState(false)
+  const [deleteTarget, setDeleteTarget] = React.useState<MailTask | null>(null)
+  const [deletingTask, setDeletingTask] = React.useState(false)
+  const [deleteTaskError, setDeleteTaskError] = React.useState<string | null>(null)
   const [exitConfirmPayload, setExitConfirmPayload] =
     React.useState<ExitConfirmPayload | null>(null)
   const [forcingExit, setForcingExit] = React.useState(false)
@@ -241,13 +274,30 @@ export function App() {
   const [recipientSheetIntent, setRecipientSheetIntent] =
     React.useState<RecipientSheetIntent | null>(null)
 
-  // 250ms high-precision UI clock tick (for live countdown & sidebar clock)
   React.useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now())
-    }, 250)
-    return () => window.clearInterval(timer)
+    const media = window.matchMedia('(max-width: 959px)')
+    const onChange = (event: MediaQueryListEvent) => {
+      setIsNarrowViewport(event.matches)
+      setNarrowCollapsed(true)
+    }
+    setIsNarrowViewport(media.matches)
+    media.addEventListener('change', onChange)
+    return () => media.removeEventListener('change', onChange)
   }, [])
+
+  const handleToggleSidebar = () => {
+    if (isNarrowViewport) {
+      setNarrowCollapsed((collapsed) => !collapsed)
+      return
+    }
+    const next = !userPrefCollapsed
+    setUserPrefCollapsed(next)
+    try {
+      window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next))
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   // Theme application (System / Light / Dark)
   React.useEffect(() => {
@@ -279,6 +329,15 @@ export function App() {
     setBootstrapError(null)
     try {
       const state = await getBootstrapState()
+      if (!hasBootstrapped.current) {
+        hasBootstrapped.current = true
+        const hasQueue = state.tasks.some((task) => getViewForTaskStatus(task.status) === 'queue')
+        const hasSent = state.tasks.some((task) => task.status === 'accepted')
+        const hasIssues = state.tasks.some((task) => getViewForTaskStatus(task.status) === 'issues')
+        if (!hasQueue && (hasSent || hasIssues)) {
+          setActiveView((view) => view === 'queue' ? (hasSent ? 'sent' : 'issues') : view)
+        }
+      }
       setEngineStatus(state.engineStatus)
       setNtpStatus(state.ntpStatus)
       setSettings(state.settings)
@@ -332,16 +391,30 @@ export function App() {
       tasks.filter((t) => t.status === 'scheduled' || t.status === 'sending').length,
     [tasks]
   )
+  const sentCount = React.useMemo(
+    () => tasks.filter((t) => t.status === 'accepted').length,
+    [tasks]
+  )
+  const issuesCount = React.useMemo(
+    () => tasks.filter((t) => getViewForTaskStatus(t.status) === 'issues').length,
+    [tasks]
+  )
+  const abnormalCount = React.useMemo(
+    () => tasks.filter((t) => t.status === 'failed' || t.status === 'missed' || t.status === 'uncertain').length,
+    [tasks]
+  )
 
   const visibleTasks = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     return tasks
       .filter((t) => {
-        if (activeView === 'queue') {
-          if (t.status !== 'scheduled' && t.status !== 'sending') return false
-        } else if (activeView === 'records') {
-          if (statusFilter !== 'all' && t.status !== statusFilter) return false
-        }
+        if (getViewForTaskStatus(t.status) !== activeView) return false
+        if (activeView === 'issues' && workbenchFilter.issueStatus !== 'all' &&
+          t.status !== workbenchFilter.issueStatus) return false
+        if (workbenchFilter.deliveryMode !== 'all' &&
+          t.deliveryMode !== workbenchFilter.deliveryMode) return false
+        if (activeView === 'sent' && workbenchFilter.imapFilter !== 'all' &&
+          (t.imapStatus === 'found') !== (workbenchFilter.imapFilter === 'found')) return false
         if (!q) return true
         return (
           t.subject.toLowerCase().includes(q) ||
@@ -355,11 +428,11 @@ export function App() {
         const tb = getTaskBaseTimestamp(b)
         return activeView === 'queue' ? ta - tb : tb - ta
       })
-  }, [tasks, activeView, statusFilter, searchQuery])
+  }, [tasks, activeView, workbenchFilter, searchQuery])
 
   // Ensure a valid task stays selected when switching views/filters
   React.useEffect(() => {
-    if (activeView !== 'queue' && activeView !== 'records') return
+    if (activeView !== 'queue' && activeView !== 'sent' && activeView !== 'issues') return
     if (visibleTasks.length === 0) return
     if (!selectedTaskId || !visibleTasks.some((t) => t.id === selectedTaskId)) {
       setSelectedTaskId(visibleTasks[0].id)
@@ -375,12 +448,23 @@ export function App() {
   React.useEffect(() => {
     if (runtimeState !== 'ready') return
 
+    const hasOpenModalLayer = () =>
+      Boolean(composeRequest || cancelTarget || deleteTarget || exitConfirmPayload) ||
+      document.querySelector(
+        '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+      ) !== null
+
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return
+
       const target = e.target as HTMLElement | null
       const isTextInput =
         target?.tagName === 'INPUT' ||
         target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
         target?.isContentEditable
+
+      if (hasOpenModalLayer()) return
 
       if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault()
@@ -388,19 +472,17 @@ export function App() {
         return
       }
 
+      if (isTextInput) return
+
       if (e.ctrlKey && !e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
         e.preventDefault()
-        const views: NavView[] = ['queue', 'records', 'diagnostics', 'settings']
+        const views: NavView[] = ['queue', 'sent', 'issues', 'settings']
         setActiveView(views[Number(e.key) - 1])
         return
       }
 
-      if (isTextInput || composeRequest || cancelTarget || exitConfirmPayload) {
-        return
-      }
-
       if (
-        (activeView === 'queue' || activeView === 'records') &&
+        (activeView === 'queue' || activeView === 'sent' || activeView === 'issues') &&
         (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
         visibleTasks.length > 0
       ) {
@@ -417,8 +499,9 @@ export function App() {
       }
 
       if (
-        (activeView === 'queue' || activeView === 'records') &&
+        (activeView === 'queue' || activeView === 'sent' || activeView === 'issues') &&
         e.key.toLowerCase() === 'e' &&
+        !e.ctrlKey && !e.metaKey && !e.altKey &&
         selectedTask?.status === 'scheduled'
       ) {
         e.preventDefault()
@@ -433,6 +516,7 @@ export function App() {
     activeView,
     composeRequest,
     cancelTarget,
+    deleteTarget,
     exitConfirmPayload,
     visibleTasks,
     selectedTaskId,
@@ -552,8 +636,8 @@ export function App() {
       setSelectedTaskId(created.id)
 
       if (payload.mode === 'immediate') {
-        setActiveView('records')
-        setStatusFilter('all')
+        setActiveView(getViewForTaskStatus(created.status))
+        setWorkbenchFilter(DEFAULT_FILTER)
         toast.info(
           created.deliveryMode === 'smtpRelay'
             ? '已提交立即发送（认证 SMTP）'
@@ -589,6 +673,28 @@ export function App() {
       toast.error('取消预约失败', { description: extractErrorMessage(err) })
     } finally {
       setCancellingTask(false)
+    }
+  }
+
+  const handleConfirmDeleteTask = async () => {
+    if (!deleteTarget || deletingTask) return
+    const target = deleteTarget
+    setDeletingTask(true)
+    try {
+      await deleteMailTask(target.id)
+      const index = visibleTasks.findIndex((task) => task.id === target.id)
+      const nextId = index < 0 ? null : (visibleTasks[index + 1] ?? visibleTasks[index - 1])?.id ?? null
+      setTasks((prev) => prev.filter((task) => task.id !== target.id))
+      setSelectedTaskId((prev) => prev === target.id ? nextId : prev)
+      toast.success('已删除邮件记录', { description: target.subject })
+      setDeleteTarget(null)
+      setDeleteTaskError(null)
+    } catch (err) {
+      const message = extractErrorMessage(err, '删除邮件记录失败')
+      setDeleteTaskError(message)
+      toast.error('删除邮件记录失败', { description: message })
+    } finally {
+      setDeletingTask(false)
     }
   }
 
@@ -746,8 +852,9 @@ export function App() {
               label: '返回记录',
               onClick: () => {
                 setSelectedTaskId(returnToTaskId)
-                setActiveView('records')
-                setStatusFilter('all')
+                const task = tasks.find((t) => t.id === returnToTaskId)
+                if (task) setActiveView(getViewForTaskStatus(task.status))
+                setWorkbenchFilter(DEFAULT_FILTER)
               },
             },
           }
@@ -766,13 +873,18 @@ export function App() {
     }
   }
 
-  const handleDeleteRecipient = async (id: string) => {
+  const handleDeleteRecipient = async (
+    id: string
+  ): Promise<{ ok: boolean; error?: string }> => {
     try {
       await deleteRecipient(id)
       setRecipients((prev) => prev.filter((r) => r.id !== id))
       toast.success('已删除常用收件人')
+      return { ok: true }
     } catch (err) {
-      toast.error('删除收件人失败', { description: extractErrorMessage(err) })
+      const msg = extractErrorMessage(err, '删除收件人失败')
+      toast.error('删除收件人失败', { description: msg })
+      return { ok: false, error: msg }
     }
   }
 
@@ -862,6 +974,9 @@ export function App() {
   }
 
   const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
+    if (patch.theme && Object.keys(patch).length === 1 && patch.theme === settings.theme) {
+      return
+    }
     const nextSettings: AppSettings = { ...settings, ...patch }
     const previous = settings
     setSettings(nextSettings)
@@ -920,18 +1035,21 @@ export function App() {
               <Mail className="h-4 w-4" />
             </div>
             <div>
-              <h1 className="text-sm font-semibold tracking-tight text-foreground">
+              <h1 className="text-[15px] font-semibold tracking-tight text-foreground">
                 DMail 桌面工作台
               </h1>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Tauri v2 原生桌面运行环境检测
               </p>
             </div>
           </div>
 
-          <div className="mt-4 rounded-md border border-amber-500/30 bg-amber-500/[0.06] px-3.5 py-3 text-xs leading-relaxed text-amber-900 dark:text-amber-300">
-            请在 Tauri 桌面环境中运行 DMail（未检测到后端运行时）。
-          </div>
+          <Alert variant="warning" className="mt-4">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription>
+              请在 Tauri 桌面环境中运行 DMail（未检测到后端运行时）。
+            </AlertDescription>
+          </Alert>
 
           <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
             定时调度引擎、内置直投 SMTP、Windows 凭据库与 IMAP 追踪均由原生 Rust 后端托管，无法在纯浏览器标签页中运行。
@@ -963,9 +1081,9 @@ export function App() {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-background p-6 text-foreground">
         <div className="w-full max-w-md rounded-lg border border-border bg-surface p-6 shadow-sm">
-          <div className="flex items-center gap-2.5 text-red-600 dark:text-red-400">
+          <div className="flex items-center gap-2.5 text-danger-foreground">
             <AlertTriangle className="h-5 w-5 shrink-0" />
-            <h1 className="text-sm font-semibold">无法加载 DMail 后端数据</h1>
+            <h1 className="text-[15px] font-semibold">无法加载 DMail 后端数据</h1>
           </div>
           <p className="mt-3 break-words text-xs leading-relaxed text-muted-foreground">
             {bootstrapError || '初始化请求未返回有效状态，请稍后重试。'}
@@ -998,18 +1116,19 @@ export function App() {
           activeView={activeView}
           onSelectView={setActiveView}
           collapsed={sidebarCollapsed}
-          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+          onToggleCollapse={handleToggleSidebar}
           onOpenCompose={() => setComposeRequest({ mode: 'create' })}
           scheduledCount={scheduledCount}
-          totalCount={tasks.length}
+          sentCount={sentCount}
+          issuesCount={issuesCount}
+          abnormalCount={abnormalCount}
           engineStatus={engineStatus}
           ntpStatus={ntpStatus}
           wakeLockEnabled={settings.wakeLockEnabled}
-          nowMs={nowMs}
         />
 
         <main className="min-w-0 flex-1 overflow-hidden">
-          {(activeView === 'queue' || activeView === 'records') && (
+          {(activeView === 'queue' || activeView === 'sent' || activeView === 'issues') && (
             <MailWorkbench
               mode={activeView}
               tasks={visibleTasks}
@@ -1019,11 +1138,14 @@ export function App() {
               onSelectTask={setSelectedTaskId}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
-              statusFilter={statusFilter}
-              onStatusFilterChange={setStatusFilter}
-              nowMs={nowMs}
+              filter={workbenchFilter}
+              onFilterChange={setWorkbenchFilter}
               onEditTask={(task) => setComposeRequest({ mode: 'edit', task })}
               onRequestCancelTask={setCancelTarget}
+              onRequestDeleteTask={(task) => {
+                setDeleteTaskError(null)
+                setDeleteTarget(task)
+              }}
               onCopyTask={(task) => setComposeRequest({ mode: 'copy', task })}
               onRequeryImap={(task) => void handleRequeryImap(task)}
               requeryingTaskIds={requeryingTaskIds}
@@ -1083,7 +1205,6 @@ export function App() {
           senders={senders}
           recipients={recipients}
           tasks={tasks}
-          nowMs={nowMs}
           onClose={() => setComposeRequest(null)}
           onQuickAddSender={handleQuickAddSender}
           onQuickSaveRecipient={handleQuickSaveRecipient}
@@ -1102,7 +1223,7 @@ export function App() {
             <AlertDialogHeader>
               <AlertDialogTitle>确认取消这条定时预约？</AlertDialogTitle>
               <AlertDialogDescription>
-                取消「{cancelTarget?.subject}」后将不会在预约时刻发送，该记录会保留在「全部记录」中作为已取消历史。
+                取消「{cancelTarget?.subject}」后将不会在预约时刻发送，该记录会保留在「异常与取消」中作为已取消历史。
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -1116,6 +1237,56 @@ export function App() {
                 className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               >
                 {cancellingTask ? '取消中…' : '确认取消预约'}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        {/* Delete Historical Mail Task Confirmation */}
+        <AlertDialog
+          open={Boolean(deleteTarget)}
+          onOpenChange={(open) => {
+            if (!open && !deletingTask) {
+              setDeleteTarget(null)
+              setDeleteTaskError(null)
+            }
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>删除这条邮件记录？</AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-2.5 text-xs text-muted-foreground">
+                  <p className="break-words">
+                    将永久删除「
+                    <span className="font-medium text-foreground">
+                      {deleteTarget?.subject}
+                    </span>
+                    」的投递记录与时序日志，删除后无法恢复。
+                  </p>
+                  {deleteTaskError && (
+                    <Alert variant="destructive">
+                      <XCircle />
+                      <AlertDescription className="break-words">
+                        {deleteTaskError}
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={deletingTask}>取消</AlertDialogCancel>
+              <AlertDialogAction
+                disabled={deletingTask}
+                onClick={(e) => {
+                  e.preventDefault()
+                  void handleConfirmDeleteTask()
+                }}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              >
+                {deletingTask && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {deletingTask ? '删除中…' : '确认删除'}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

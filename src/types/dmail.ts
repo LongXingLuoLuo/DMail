@@ -1,5 +1,11 @@
-export type NavView = 'queue' | 'records' | 'diagnostics' | 'settings'
+export type NavView = 'queue' | 'sent' | 'issues' | 'diagnostics' | 'settings'
 export type SettingsTab = 'senders' | 'recipients' | 'appearance'
+
+export interface WorkbenchFilter {
+  issueStatus: 'all' | 'failed' | 'missed' | 'uncertain' | 'cancelled'
+  deliveryMode: 'all' | SenderDeliveryMode
+  imapFilter: 'all' | 'found' | 'unverified'
+}
 
 export type TaskMode = 'scheduled' | 'immediate'
 export type TaskStatus =

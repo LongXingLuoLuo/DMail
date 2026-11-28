@@ -1,7 +1,8 @@
 import * as React from 'react'
 import {
-  Activity,
-  Archive,
+  AlertCircle,
+  CheckCircle2,
+  ChevronRight,
   Clock3,
   PanelLeftClose,
   PanelLeftOpen,
@@ -16,6 +17,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { useNow } from '@/hooks/useNow'
 import { formatClockHMS, getShortOffsetLabel } from '@/lib/dmail-utils'
 import { cn } from '@/lib/utils'
 import type { EngineStatus, NavView, NtpStatus } from '@/types/dmail'
@@ -27,11 +29,13 @@ interface SidebarRailProps {
   onToggleCollapse: () => void
   onOpenCompose: () => void
   scheduledCount: number
-  totalCount: number
+  sentCount: number
+  issuesCount: number
+  abnormalCount: number
   engineStatus: EngineStatus
   ntpStatus: NtpStatus
   wakeLockEnabled: boolean
-  nowMs: number
+  nowMs?: number
 }
 
 function SidebarBrandMark() {
@@ -91,19 +95,23 @@ export function SidebarRail({
   onToggleCollapse,
   onOpenCompose,
   scheduledCount,
-  totalCount,
+  sentCount,
+  issuesCount,
+  abnormalCount,
   engineStatus,
   ntpStatus,
   wakeLockEnabled,
-  nowMs,
 }: SidebarRailProps) {
+  const localNowMs = useNow(1000, true)
+
   const navItems: Array<{
     id: NavView
     label: string
     shortcut: string
     icon: React.ComponentType<{ className?: string }>
-    count?: number
-    alertDot?: boolean
+    count: number
+    badgeTone?: 'cobalt' | 'danger' | 'neutral'
+    collapsedDot?: boolean
   }> = [
     {
       id: 'queue',
@@ -111,29 +119,41 @@ export function SidebarRail({
       shortcut: 'Ctrl+1',
       icon: Clock3,
       count: scheduledCount,
+      badgeTone: scheduledCount > 0 ? 'cobalt' : 'neutral',
     },
     {
-      id: 'records',
-      label: '全部记录',
+      id: 'sent',
+      label: '已发送',
       shortcut: 'Ctrl+2',
-      icon: Archive,
-      count: totalCount,
+      icon: CheckCircle2,
+      count: sentCount,
+      badgeTone: 'neutral',
     },
     {
-      id: 'diagnostics',
-      label: '连接诊断',
+      id: 'issues',
+      label: '异常与取消',
       shortcut: 'Ctrl+3',
-      icon: Activity,
-      alertDot: !engineStatus.ready || ntpStatus.status !== 'ok',
+      icon: AlertCircle,
+      count: issuesCount,
+      badgeTone: abnormalCount > 0 ? 'danger' : 'neutral',
+      collapsedDot: abnormalCount > 0,
     },
   ]
 
   const offsetLabel = React.useMemo(() => getShortOffsetLabel(), [])
   const engineReady = engineStatus.ready
+  const ntpWarning = ntpStatus.status !== 'ok'
+  const diagnosticsActive = activeView === 'diagnostics'
   const wakeActive = engineStatus.wakeLockActive
   const pendingSummary = `待发 ${engineStatus.scheduledCount} 条${
     engineStatus.sendingCount > 0 ? ` · 发送中 ${engineStatus.sendingCount} 条` : ''
   }`
+
+  const statusDotClass = !engineReady
+    ? 'bg-danger animate-pulse'
+    : ntpWarning
+      ? 'bg-warning'
+      : 'bg-success'
 
   return (
     <aside
@@ -142,24 +162,19 @@ export function SidebarRail({
         collapsed ? 'w-[56px]' : 'w-[216px]'
       )}
     >
-      {/* Brand header */}
+      {/* Brand header — height aligns with MailWorkbench header (h-12) */}
       <div
         className={cn(
-          'flex h-12 shrink-0 items-center border-b border-border/70',
+          'flex h-12 shrink-0 items-center border-b border-border',
           collapsed ? 'justify-center px-2' : 'justify-between px-3.5'
         )}
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
           <SidebarBrandMark />
           {!collapsed && (
-            <div className="flex items-baseline gap-1.5 truncate">
-              <span className="text-[14px] font-semibold tracking-tight text-foreground">
-                DMail
-              </span>
-              <span className="rounded border border-border px-1 py-px tabular-mono text-[9px] font-medium text-muted-foreground">
-                WIN
-              </span>
-            </div>
+            <span className="truncate text-[14px] font-semibold tracking-tight text-foreground">
+              DMail
+            </span>
           )}
         </div>
         {!collapsed && (
@@ -179,47 +194,68 @@ export function SidebarRail({
         )}
       </div>
 
+      {/* Collapsed expand trigger — anchored in top region directly beneath brand mark */}
+      {collapsed && (
+        <div className="px-2 pt-2.5">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={onToggleCollapse}
+                aria-label="展开导航栏"
+                className="flex h-8 w-full items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right">展开导航栏</TooltipContent>
+          </Tooltip>
+        </div>
+      )}
+
       {/* Primary Compose CTA */}
-      <div className={cn('px-2.5 pt-3 pb-2', collapsed && 'px-2')}>
+      <div className={cn('px-2.5 pt-3 pb-2', collapsed && 'px-2 pt-1.5')}>
         {collapsed ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 variant="default"
                 size="icon"
-                className="w-full h-8"
+                className="h-8 w-full"
                 onClick={onOpenCompose}
                 aria-label="新建邮件"
               >
                 <Plus className="h-4 w-4" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="right">新建邮件 (Ctrl+N)</TooltipContent>
+            <TooltipContent side="right">
+              新建邮件 <span className="ml-1 tabular-mono text-muted-foreground">Ctrl+N</span>
+            </TooltipContent>
           </Tooltip>
         ) : (
           <Button
             variant="default"
-            className="w-full justify-between px-3 h-8"
+            className="h-8 w-full justify-between px-3"
             onClick={onOpenCompose}
           >
             <span className="inline-flex items-center gap-1.5">
               <Plus className="h-3.5 w-3.5" />
               新建邮件
             </span>
-            <kbd className="rounded bg-primary-foreground/15 px-1.5 py-0.5 tabular-mono text-[10px] font-normal text-primary-foreground/85">
+            <kbd className="rounded bg-primary-foreground/15 px-1.5 py-0.5 tabular-mono text-[11px] font-normal leading-none text-primary-foreground/85">
               Ctrl+N
             </kbd>
           </Button>
         )}
       </div>
 
-      {/* Main Nav */}
+      {/* Main Nav — 3 mutually exclusive buckets */}
       {!collapsed && (
-        <div className="px-3.5 pt-2 pb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/80">
+        <div className="px-3.5 pt-2 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground/80">
           工作台
         </div>
       )}
-      <nav className={cn('space-y-0.5 px-2', collapsed && 'pt-1')}>
+      <nav aria-label="主导航" className={cn('space-y-0.5 px-2', collapsed && 'pt-1')}>
         {navItems.map((item) => {
           const Icon = item.icon
           const active = activeView === item.id
@@ -227,6 +263,7 @@ export function SidebarRail({
             <button
               key={item.id}
               type="button"
+              aria-current={active ? 'page' : undefined}
               onClick={() => onSelectView(item.id)}
               className={cn(
                 'relative flex h-8 w-full items-center rounded-md text-[13px] transition-colors',
@@ -248,145 +285,122 @@ export function SidebarRail({
               {!collapsed && (
                 <>
                   <span className="truncate">{item.label}</span>
-                  {item.alertDot && (
-                    <span className="ml-auto h-1.5 w-1.5 rounded-full bg-amber-500" />
-                  )}
-                  {typeof item.count === 'number' && (
-                    <span
-                      className={cn(
-                        'ml-auto tabular-mono text-[11px]',
-                        item.id === 'queue' && item.count > 0
-                          ? 'rounded bg-blue-500/12 px-1.5 py-px font-medium text-cobalt'
+                  <span
+                    className={cn(
+                      'ml-auto shrink-0 tabular-mono text-[11px]',
+                      item.badgeTone === 'cobalt'
+                        ? 'rounded-full border border-cobalt/20 bg-info-subtle px-1.5 py-0.5 font-medium leading-none text-cobalt'
+                        : item.badgeTone === 'danger'
+                          ? 'rounded-full border border-danger/25 bg-danger-subtle px-1.5 py-0.5 font-medium leading-none text-danger-foreground'
                           : 'text-muted-foreground'
-                      )}
-                    >
-                      {item.count}
-                    </span>
-                  )}
+                    )}
+                  >
+                    {item.count}
+                  </span>
                 </>
               )}
-              {collapsed && item.alertDot && (
-                <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-amber-500" />
+              {collapsed && item.collapsedDot && (
+                <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-danger" />
               )}
             </button>
           )
 
-          if (collapsed) {
-            return (
-              <Tooltip key={item.id}>
-                <TooltipTrigger asChild>{btn}</TooltipTrigger>
-                <TooltipContent side="right">
+          return (
+            <Tooltip key={item.id} delayDuration={collapsed ? 200 : 500}>
+              <TooltipTrigger asChild>{btn}</TooltipTrigger>
+              <TooltipContent side="right" className="flex items-center gap-1.5">
+                <span>
                   {item.label}
-                  {typeof item.count === 'number' ? ` (${item.count})` : ''} · {item.shortcut}
-                </TooltipContent>
-              </Tooltip>
-            )
-          }
-          return btn
+                  {collapsed ? ` (${item.count})` : ''}
+                </span>
+                <span className="tabular-mono text-muted-foreground">{item.shortcut}</span>
+              </TooltipContent>
+            </Tooltip>
+          )
         })}
       </nav>
 
-      {/* Bottom Settings + Collapse */}
-      <div className="mt-auto space-y-1 px-2 pb-2">
-        {collapsed ? (
-          <>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={() => onSelectView('settings')}
-                  className={cn(
-                    'relative flex h-8 w-full items-center justify-center rounded-md transition-colors',
-                    activeView === 'settings'
-                      ? 'bg-secondary text-foreground'
-                      : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
-                  )}
-                >
-                  {activeView === 'settings' && (
-                    <span className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-cobalt" />
-                  )}
-                  <Settings2 className="h-4 w-4" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="right">发件人与设置 · Ctrl+4</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={onToggleCollapse}
-                  aria-label="展开导航栏"
-                  className="flex h-8 w-full items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
-                >
-                  <PanelLeftOpen className="h-4 w-4" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="right">展开导航栏</TooltipContent>
-            </Tooltip>
-          </>
-        ) : (
-          <button
-            type="button"
-            onClick={() => onSelectView('settings')}
-            className={cn(
-              'relative flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors',
-              activeView === 'settings'
-                ? 'bg-secondary font-medium text-foreground'
-                : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
-            )}
-          >
-            {activeView === 'settings' && (
-              <span className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-cobalt" />
-            )}
-            <Settings2 className="h-4 w-4 shrink-0" />
-            <span className="truncate">发件人与设置</span>
-          </button>
-        )}
+      {/* Bottom Settings */}
+      <div className="mt-auto px-2 pb-2">
+        <Tooltip delayDuration={collapsed ? 200 : 500}>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-current={activeView === 'settings' ? 'page' : undefined}
+              onClick={() => onSelectView('settings')}
+              className={cn(
+                'relative flex h-8 w-full items-center rounded-md text-[13px] transition-colors',
+                collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
+                activeView === 'settings'
+                  ? 'bg-secondary font-medium text-foreground'
+                  : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
+              )}
+            >
+              {activeView === 'settings' && (
+                <span className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-cobalt" />
+              )}
+              <Settings2
+                className={cn(
+                  'h-4 w-4 shrink-0',
+                  activeView === 'settings' ? 'text-foreground' : 'text-muted-foreground'
+                )}
+              />
+              {!collapsed && <span className="truncate">发件人与设置</span>}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right" className="flex items-center gap-1.5">
+            <span>发件人与设置</span>
+            <span className="tabular-mono text-muted-foreground">Ctrl+4</span>
+          </TooltipContent>
+        </Tooltip>
       </div>
 
-      {/* Engine Heartbeat Footer (Direct MX Engine Status) */}
+      {/* Engine Heartbeat Footer — Unique System Status & Diagnostics Entry */}
       <Tooltip>
         <TooltipTrigger asChild>
           <button
             type="button"
+            aria-current={diagnosticsActive ? 'page' : undefined}
             onClick={() => onSelectView('diagnostics')}
+            aria-label="查看运行环境体检与直投诊断"
             className={cn(
-              'border-t border-border text-left transition-colors hover:bg-accent/60',
+              'group relative border-t border-border text-left transition-colors focus-visible:outline-none focus-visible:bg-accent/70',
+              diagnosticsActive ? 'bg-secondary/80' : 'hover:bg-accent/70',
               collapsed
-                ? 'flex flex-col items-center gap-1.5 py-3 px-1'
+                ? 'flex flex-col items-center gap-1.5 px-1 py-3'
                 : 'px-3.5 py-2.5'
             )}
           >
+            {diagnosticsActive && (
+              <span className="absolute left-0 top-2 bottom-2 w-[2px] rounded-r bg-cobalt" />
+            )}
+
             {collapsed ? (
               <>
-                <span
-                  className={cn(
-                    'h-2 w-2 rounded-full',
-                    engineReady ? 'bg-emerald-500' : 'bg-red-500 animate-pulse'
-                  )}
-                />
-                <span className="tabular-mono text-[10px] text-muted-foreground">
-                  {formatClockHMS(nowMs).slice(0, 5)}
+                <span className={cn('h-2 w-2 rounded-full', statusDotClass)} />
+                <span className="tabular-mono text-[11px] leading-none text-muted-foreground">
+                  {formatClockHMS(localNowMs).slice(0, 5)}
                 </span>
               </>
             ) : (
               <>
                 <div className="flex items-center gap-1.5 text-[11px]">
-                  <span
-                    className={cn(
-                      'h-1.5 w-1.5 shrink-0 rounded-full',
-                      engineReady ? 'bg-emerald-500' : 'bg-red-500 animate-pulse'
-                    )}
-                  />
+                  <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', statusDotClass)} />
                   <span
                     className={cn(
                       'truncate font-medium',
-                      engineReady
-                        ? 'text-foreground'
-                        : 'text-red-600 dark:text-red-400'
+                      !engineReady
+                        ? 'text-danger-foreground'
+                        : ntpWarning
+                          ? 'text-warning-foreground'
+                          : 'text-foreground'
                     )}
                   >
-                    {engineReady ? '本地发信引擎就绪' : '本地发信引擎异常'}
+                    {!engineReady
+                      ? '本地发信引擎异常'
+                      : ntpWarning
+                        ? '引擎就绪 · 时钟异常'
+                        : '本地发信引擎就绪'}
                   </span>
                   <span className="ml-auto inline-flex shrink-0 items-center gap-1">
                     {wakeActive ? (
@@ -396,18 +410,27 @@ export function SidebarRail({
                     ) : (
                       <ShieldOff className="h-3.5 w-3.5 text-muted-foreground/50" />
                     )}
+                    <ChevronRight
+                      className={cn(
+                        'h-3.5 w-3.5 transition-transform duration-150',
+                        diagnosticsActive
+                          ? 'text-foreground'
+                          : 'text-muted-foreground/55 group-hover:translate-x-0.5 group-hover:text-foreground'
+                      )}
+                    />
                   </span>
                 </div>
-                {!engineReady && engineStatus.errorReason ? (
-                  <div className="mt-0.5 truncate text-[10px] text-red-600/90 dark:text-red-400/90">
+
+                {!engineReady && engineStatus.errorReason && (
+                  <div className="mt-1 truncate text-[11px] text-danger-foreground">
                     {engineStatus.errorReason}
                   </div>
-                ) : (
-                  <div className="mt-1 flex items-center justify-between tabular-mono text-[11px] text-muted-foreground">
-                    <span>{formatClockHMS(nowMs)}</span>
-                    <span className="text-[10px]">{offsetLabel}</span>
-                  </div>
                 )}
+
+                <div className="mt-1 flex items-center justify-between tabular-mono text-[11px] text-muted-foreground">
+                  <span>{formatClockHMS(localNowMs)}</span>
+                  <span className="text-muted-foreground/80">{offsetLabel}</span>
+                </div>
               </>
             )}
           </button>
@@ -417,17 +440,27 @@ export function SidebarRail({
             {engineReady ? '本地发信调度引擎就绪' : '本地发信调度引擎异常'}
           </div>
           {!engineReady && engineStatus.errorReason && (
-            <div className="text-[11px] text-red-500 dark:text-red-400">
+            <div className="text-[11px] text-danger-foreground">
               {engineStatus.errorReason}
             </div>
           )}
-          <div className="text-[11px] opacity-85">
+          {ntpWarning && (
+            <div className="text-[11px] text-warning-foreground">
+              {ntpStatus.status === 'error'
+                ? `NTP 校对失败：${ntpStatus.errorReason || '无法连接校时服务器'}`
+                : '检测到系统时钟存在偏移，建议排查'}
+            </div>
+          )}
+          <div className="text-[11px] text-muted-foreground">
             {pendingSummary} ·{' '}
             {wakeActive
               ? '防休眠锁已激活'
               : wakeLockEnabled
                 ? '防休眠已开启（待命）'
                 : '防休眠已关闭'}
+          </div>
+          <div className="pt-0.5 text-[11px] font-medium text-cobalt">
+            点击查看运行环境体检与直投诊断
           </div>
         </TooltipContent>
       </Tooltip>
