@@ -95,6 +95,9 @@ jobs:
           RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
           KEEP_DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.release_draft }}
         run: |
-          $publishArgs = if ($env:KEEP_DRAFT -eq 'true') { @() } else { @('--publish') }
-          node scripts/upload-extra-assets.mjs @publishArgs "src-tauri/target/release/dmail.exe:DMail_${{ steps.meta.outputs.version }}_x64_portable.exe" "src-tauri/target/release/dmail-imap-viewer.exe:dmail-imap-viewer_${{ steps.meta.outputs.version }}_x64.exe"
+          if ($env:KEEP_DRAFT -eq 'true') {
+            node scripts/upload-extra-assets.mjs "src-tauri/target/release/dmail.exe:DMail_${{ steps.meta.outputs.version }}_x64_portable.exe" "src-tauri/target/release/dmail-imap-viewer.exe:dmail-imap-viewer_${{ steps.meta.outputs.version }}_x64.exe"
+          } else {
+            node scripts/upload-extra-assets.mjs --publish "src-tauri/target/release/dmail.exe:DMail_${{ steps.meta.outputs.version }}_x64_portable.exe" "src-tauri/target/release/dmail-imap-viewer.exe:dmail-imap-viewer_${{ steps.meta.outputs.version }}_x64.exe"
+          }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
