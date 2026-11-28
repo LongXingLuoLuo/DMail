@@ -122,6 +122,10 @@ export function cancelMailTask(id: string): Promise<MailTask> {
   return invoke<MailTask>('cancel_mail_task', { id })
 }
 
+export function deleteMailTask(id: string): Promise<void> {
+  return invoke<void>('delete_mail_task', { id })
+}
+
 export function recheckTaskImap(id: string): Promise<MailTask> {
   return invoke<MailTask>('recheck_task_imap', { id })
 }

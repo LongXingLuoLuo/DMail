@@ -84,7 +84,7 @@ pub fn run() {
             commands::update_settings, commands::upsert_sender, commands::delete_sender, commands::set_default_sender,
             commands::upsert_recipient, commands::delete_recipient, commands::test_imap_connection,
             commands::probe_smtp_connection, commands::test_sender_smtp, commands::create_mail_task, commands::update_mail_task,
-            commands::cancel_mail_task, commands::recheck_task_imap, commands::confirm_force_exit
+            commands::cancel_mail_task, commands::delete_mail_task, commands::recheck_task_imap, commands::confirm_force_exit
         ])
         .run(tauri::generate_context!())
         .expect("运行 DMail 失败");

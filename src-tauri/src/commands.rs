@@ -205,6 +205,12 @@ pub fn cancel_mail_task(state: State<'_, AppState>, id: String) -> Result<MailTa
     changed(&state, &id)
 }
 #[tauri::command]
+pub fn delete_mail_task(state: State<'_, AppState>, id: String) -> Result<()> {
+    state.db.delete_terminal_task(&id)?;
+    let _ = state.refresh_engine();
+    Ok(())
+}
+#[tauri::command]
 pub async fn recheck_task_imap(state: State<'_, AppState>, id: String) -> Result<MailTask> {
     let original = task(&state, &id)?;
     let recipient = state.db.find_recipient_by_email(&original.recipient_email)?.filter(|r| r.imap_enabled).ok_or("未启用 IMAP 实到时间追踪")?;

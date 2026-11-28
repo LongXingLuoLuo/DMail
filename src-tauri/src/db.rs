@@ -61,6 +61,20 @@ impl Database {
     pub fn find_recipient_by_email(&self, email: &str) -> Result<Option<RecipientRecord>> { self.get("SELECT data FROM recipients WHERE email=?1 COLLATE NOCASE", email) }
     pub fn get_recipient_by_id(&self, id: &str) -> Result<Option<RecipientRecord>> { self.get("SELECT data FROM recipients WHERE id=?1", id) }
     pub fn get_task(&self, id: &str) -> Result<Option<MailTask>> { self.get("SELECT data FROM mail_tasks WHERE id=?1", id) }
+    pub fn delete_terminal_task(&self, id: &str) -> Result<()> {
+        let mut c = self.conn()?;
+        let tx = sql(c.transaction())?;
+        let deleted = sql(tx.execute("DELETE FROM mail_tasks WHERE id=?1 AND status IN ('accepted','missed','uncertain','failed','cancelled')", [id]))?;
+        if deleted == 0 {
+            let status: Option<String> = sql(tx.query_row("SELECT status FROM mail_tasks WHERE id=?1", [id], |r| r.get(0)).optional())?;
+            return Err(if status.is_some() {
+                "待发送或发送中的任务无法直接删除，请先取消预约"
+            } else {
+                "该邮件记录不存在或已被删除"
+            }.into());
+        }
+        sql(tx.commit())
+    }
     pub fn upsert_sender(&self, sender: &SenderRecord) -> Result<()> {
         let mut c = self.conn()?;
         let tx = sql(c.transaction())?;
@@ -319,6 +333,28 @@ mod tests {
             imap_reason: None, clock_jump_detected: false, clock_jump_note: None, failure_stage: None,
             failure_reason: None, smtp_transcript: vec![], created_at: 1, updated_at: 1,
         }
+    }
+    #[test]
+    fn delete_terminal_tasks_only() {
+        let db = Database::open_in_memory().unwrap();
+        for (id, status) in [
+            ("accepted", TaskStatus::Accepted),
+            ("failed", TaskStatus::Failed),
+            ("missed", TaskStatus::Missed),
+            ("uncertain", TaskStatus::Uncertain),
+            ("cancelled", TaskStatus::Cancelled),
+        ] {
+            db.insert_task(&task(id, status, Some(100))).unwrap();
+            db.delete_terminal_task(id).unwrap();
+            assert!(db.get_task(id).unwrap().is_none());
+        }
+        for (id, status) in [("scheduled", TaskStatus::Scheduled), ("sending", TaskStatus::Sending)] {
+            let original = task(id, status, Some(100));
+            db.insert_task(&original).unwrap();
+            assert_eq!(db.delete_terminal_task(id).unwrap_err(), "待发送或发送中的任务无法直接删除，请先取消预约");
+            assert_eq!(db.get_task(id).unwrap(), Some(original));
+        }
+        assert_eq!(db.delete_terminal_task("missing").unwrap_err(), "该邮件记录不存在或已被删除");
     }
     #[test]
     fn crud_and_snapshots() {
