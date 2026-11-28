@@ -1,7 +1,7 @@
 use crate::models::{ImapSecurity, ImapTestResult};
 use chrono::DateTime;
 use std::{sync::Arc, time::{Duration, Instant}};
-use tokio::{io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader}, net::TcpStream, time::{timeout, sleep_until, Instant as TokioInstant}};
+use tokio::{io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader}, net::TcpStream, time::{timeout, sleep_until, Instant as TokioInstant}};
 use tokio_rustls::{rustls::{ClientConfig, RootCertStore, pki_types::ServerName}, TlsConnector};
 
 #[derive(Clone, Debug)]
@@ -39,6 +39,7 @@ fn supports_id(lines: &[String]) -> bool {
     })
 }
 struct Session<S> { io: BufReader<S>, tag: u32 }
+enum FetchItem { Line(String), Literal(String) }
 impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
     fn new(io: S, tag: u32) -> Self { Self { io: BufReader::new(io), tag } }
     async fn line(&mut self) -> Result<String, String> {
@@ -67,6 +68,26 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
     }
     async fn command(&mut self, cmd: &str) -> Result<Vec<String>, String> {
         let tag = self.next_tag(); self.write(&format!("{tag} {cmd}\r\n")).await?; self.response(&tag).await
+    }
+    async fn fetch_command(&mut self, cmd: &str) -> Result<Vec<FetchItem>, String> {
+        let tag = self.next_tag(); self.write(&format!("{tag} {cmd}\r\n")).await?;
+        let mut lines = Vec::new();
+        loop {
+            let line = self.line().await?;
+            let mut parts = line.split_whitespace();
+            if parts.next().is_some_and(|p| p.eq_ignore_ascii_case(&tag)) {
+                if parts.next().is_some_and(|p| p.eq_ignore_ascii_case("OK")) { return Ok(lines); }
+                return Err(format!("IMAP 命令失败: {}", line.trim()));
+            }
+            let len = line.trim_end().rsplit_once('{').and_then(|(_, n)| n.strip_suffix('}')).and_then(|n| n.parse::<usize>().ok());
+            lines.push(FetchItem::Line(line));
+            if let Some(len) = len {
+                if len > 16 * 1024 * 1024 { return Err("IMAP 邮件头过大".into()); }
+                let mut bytes = vec![0; len];
+                timeout(STEP, self.io.read_exact(&mut bytes)).await.map_err(|_| "IMAP 读取超时".to_string())?.map_err(|e| e.to_string())?;
+                lines.push(FetchItem::Literal(String::from_utf8_lossy(&bytes).into_owned()));
+            }
+        }
     }
     async fn identify(&mut self) -> Result<(), String> {
         let lines = match self.command("CAPABILITY").await {
@@ -145,7 +166,135 @@ fn list_mailboxes(lines: &[String]) -> Vec<(String, bool)> {
     }
     result
 }
-fn normalize_id(id: &str) -> &str { id.trim().trim_matches(|c| c == '<' || c == '>').trim() }
+pub fn normalize_message_id(id: &str) -> &str { id.trim().trim_matches(|c| c == '<' || c == '>').trim() }
+fn normalize_id(id: &str) -> &str { normalize_message_id(id) }
+
+fn target_folders(boxes: &[(String, bool)]) -> Vec<String> {
+    let mut folders = vec!["INBOX".to_string()];
+    for special in [true, false] { for (name, junk) in boxes {
+        let known = ["junk", "spam", "junk e-mail", "bulk mail", "[gmail]/spam", "垃圾邮件", "&V4NXPpCuTvY-"].iter().any(|x| name.eq_ignore_ascii_case(x));
+        if ((*junk && special) || (!*junk && !special && known)) && !folders.iter().any(|f| f.eq_ignore_ascii_case(name)) { folders.push(name.clone()); }
+    }}
+    folders
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentImapMail {
+    pub folder: String, pub uid: Option<u32>, pub sequence: u32, pub received_at_ms: i64,
+    pub message_id: Option<String>, pub dmail_id: Option<String>, pub oq_msg_id: Option<String>,
+    pub from: Option<String>, pub subject: Option<String>, pub date_header: Option<String>,
+}
+
+pub fn decode_mime_header(raw: &str) -> String {
+    use base64::Engine;
+    fn word(s: &str) -> Option<(String, usize)> {
+        let rest = s.strip_prefix("=?")?;
+        let (charset, rest) = rest.split_once('?')?;
+        let (encoding, rest) = rest.split_once('?')?;
+        let end = rest.find("?=")?;
+        if !charset.eq_ignore_ascii_case("utf-8") { return None; }
+        let data = &rest[..end];
+        let bytes = if encoding.eq_ignore_ascii_case("b") {
+            base64::engine::general_purpose::STANDARD.decode(data).ok()?
+        } else if encoding.eq_ignore_ascii_case("q") {
+            let b = data.as_bytes(); let mut out = Vec::new(); let mut i = 0;
+            while i < b.len() {
+                if b[i] == b'_' { out.push(b' '); i += 1; }
+                else if b[i] == b'=' {
+                    if i + 2 >= b.len() { return None; }
+                    let hex = |c: u8| (c as char).to_digit(16).map(|n| n as u8);
+                    out.push(hex(b[i+1])? * 16 + hex(b[i+2])?); i += 3;
+                } else { out.push(b[i]); i += 1; }
+            }
+            out
+        } else { return None };
+        Some((String::from_utf8(bytes).ok()?, s.len() - rest.len() + end + 2))
+    }
+    let mut result = String::new(); let mut rest = raw; let mut previous = false;
+    while !rest.is_empty() {
+        if let Some((decoded, n)) = word(rest) {
+            result.push_str(&decoded); rest = &rest[n..]; previous = true; continue;
+        }
+        if previous {
+            let len = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_whitespace()).len();
+            if len > 0 && word(&rest[len..]).is_some() { rest = &rest[len..]; continue; }
+        }
+        let c = rest.chars().next().unwrap(); result.push(c); rest = &rest[c.len_utf8()..]; previous = false;
+    }
+    result
+}
+
+fn parse_viewer_fetch(lines: &[FetchItem], folder: &str) -> Vec<RecentImapMail> {
+    let mut result = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let FetchItem::Line(line) = &lines[i] else { i += 1; continue };
+        let mut p = line.split_whitespace();
+        let seq = if p.next() == Some("*") { p.next().and_then(|v| v.parse::<u32>().ok()) } else { None };
+        if seq.is_none() || !p.next().is_some_and(|v| v.eq_ignore_ascii_case("FETCH")) { i += 1; continue; }
+        let mut metadata = line.clone();
+        i += 1;
+        let mut headers = Vec::<(String, String)>::new();
+        if let Some(FetchItem::Literal(text)) = lines.get(i) {
+            for line in text.lines() {
+                if line.starts_with(' ') || line.starts_with('\t') {
+                    if let Some((_, value)) = headers.last_mut() { value.push(' '); value.push_str(line.trim()); }
+                } else if let Some((name, value)) = line.split_once(':') {
+                    headers.push((name.to_owned(), value.trim().to_owned()));
+                }
+            }
+            i += 1;
+        }
+        while let Some(FetchItem::Line(line)) = lines.get(i) {
+            if line.starts_with("* ") { break; }
+            metadata.push_str(line); i += 1;
+        }
+        let upper = metadata.to_ascii_uppercase();
+        let uid = upper.match_indices("UID ").find(|(pos, _)| *pos == 0 || upper.as_bytes()[pos - 1].is_ascii_whitespace() || upper.as_bytes()[pos - 1] == b'(')
+            .and_then(|(pos, _)| upper[pos+4..].split(|c: char| !c.is_ascii_digit()).next()).and_then(|s| s.parse().ok());
+        let date = upper.find("INTERNALDATE").and_then(|pos| metadata[pos+12..].trim_start().strip_prefix('"')).and_then(|s| s.split_once('"')).and_then(|(s, _)| parse_imap_internaldate(s).ok());
+        let Some(received_at_ms) = date else { continue };
+        let header = |name: &str| headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone());
+        result.push(RecentImapMail { folder: folder.into(), uid, sequence: seq.unwrap(), received_at_ms,
+            message_id: header("Message-ID"), dmail_id: header("X-DMail-ID"), oq_msg_id: header("X-OQ-MSGID"),
+            from: header("From").map(|s| decode_mime_header(&s)), subject: header("Subject").map(|s| decode_mime_header(&s)), date_header: header("Date") });
+    }
+    result
+}
+
+async fn fetch_recent<S: AsyncRead + AsyncWrite + Unpin>(mut s: Session<S>, username: &str, password: &str, limit: usize) -> Result<Vec<RecentImapMail>, String> {
+    let result = async {
+        s.login(username, password).await?; s.identify().await?;
+        let folders = target_folders(&list_mailboxes(&s.command("LIST \"\" \"*\"").await?));
+        let mut messages = Vec::new();
+        for folder in folders {
+            let lines = match s.command(&format!("EXAMINE {}", quoted(&folder)?)).await {
+                Ok(lines) => lines,
+                Err(e) if !folder.eq_ignore_ascii_case("INBOX") && e.starts_with("IMAP 命令失败:") => continue,
+                Err(e) => return Err(e),
+            };
+            let exists = lines.iter().find_map(|line| { let mut p = line.split_whitespace(); if p.next()? != "*" { return None; } let n = p.next()?.parse::<u32>().ok()?; if p.next()?.eq_ignore_ascii_case("EXISTS") { Some(n) } else { None } }).unwrap_or(0);
+            if exists == 0 { continue; }
+            let count = u32::try_from(limit).unwrap_or(u32::MAX);
+            let start = exists.saturating_sub(count.saturating_sub(1)).max(1);
+            let lines = s.fetch_command(&format!("FETCH {start}:{exists} (UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID X-DMAIL-ID X-OQ-MSGID FROM SUBJECT DATE)])")).await?;
+            messages.extend(parse_viewer_fetch(&lines, &folder));
+        }
+        messages.sort_by(|a, b| b.received_at_ms.cmp(&a.received_at_ms).then_with(|| b.sequence.cmp(&a.sequence)));
+        messages.truncate(limit); Ok(messages)
+    }.await;
+    s.logout().await; result
+}
+
+pub async fn fetch_recent_messages_on_stream<S: AsyncRead + AsyncWrite + Unpin>(stream: S, username: &str, password: &str, limit: usize) -> Result<Vec<RecentImapMail>, String> {
+    if limit == 0 { return Ok(Vec::new()); }
+    let mut s = Session::new(stream, 1); s.greeting().await?; fetch_recent(s, username, password, limit).await
+}
+pub async fn fetch_recent_messages(creds: &ImapCredentials, limit: usize) -> Result<Vec<RecentImapMail>, String> {
+    if limit == 0 { return Ok(Vec::new()); }
+    fetch_recent(connect(creds).await?, &creds.username, &creds.password, limit).await
+}
 
 #[derive(Default)]
 struct RecentMessage { sequence: u32, date: Option<i64>, headers: Vec<(String, String)> }
@@ -193,11 +342,7 @@ async fn lookup<S: AsyncRead + AsyncWrite + Unpin>(mut s: Session<S>, username: 
         s.login(username, password).await?;
         s.identify().await?;
         let boxes = list_mailboxes(&s.command("LIST \"\" \"*\"").await?);
-        let mut folders = vec!["INBOX".to_string()];
-        for special in [true, false] { for (name, junk) in &boxes {
-            let known = ["junk", "spam", "junk e-mail", "bulk mail", "[gmail]/spam", "垃圾邮件", "&V4NXPpCuTvY-"].iter().any(|x| name.eq_ignore_ascii_case(x));
-            if ((*junk && special) || (!*junk && !special && known)) && !folders.iter().any(|f| f.eq_ignore_ascii_case(name)) { folders.push(name.clone()); }
-        }}
+        let folders = target_folders(&boxes);
         let id = normalize_id(message_id);
         if id.is_empty() { return Err("Message-ID 为空".into()); }
         let expected = id.to_string();

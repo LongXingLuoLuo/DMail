@@ -14,6 +14,13 @@ fn sql<T>(v: rusqlite::Result<T>) -> Result<T> { v.map_err(|e| e.to_string()) }
 pub struct Database { connection: Mutex<Connection> }
 impl Database {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> { Self::init(sql(Connection::open(path))?) }
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        if !path.exists() { return Err(format!("数据库文件不存在：{}", path.display())); }
+        let connection = sql(Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX))?;
+        sql(connection.execute_batch("PRAGMA query_only=ON; PRAGMA busy_timeout=3000;"))?;
+        Ok(Self { connection: Mutex::new(connection) })
+    }
     pub fn open_in_memory() -> Result<Self> { Self::init(sql(Connection::open_in_memory())?) }
     fn init(connection: Connection) -> Result<Self> {
         sql(connection.execute_batch(
@@ -316,6 +323,29 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
+    #[test]
+    fn read_only_database_never_creates_or_writes() {
+        let path = std::env::temp_dir().join(format!("dmail-readonly-{}.sqlite3", uuid::Uuid::new_v4()));
+        assert!(Database::open_read_only(&path).is_err());
+        assert!(!path.exists());
+        let recipient = RecipientRecord { id: "r".into(), email: "r@example.org".into(), label: None, direct_host: None, direct_port: None, allow_invalid_tls: false, imap_enabled: false, imap_host: None, imap_port: None, imap_security: ImapSecurity::Ssl, imap_username: None, has_imap_password: false, created_at: 1, updated_at: 1 };
+        {
+            let db = Database::open(&path).unwrap();
+            db.upsert_recipient(&recipient).unwrap();
+            db.insert_task(&task("t", TaskStatus::Scheduled, Some(100))).unwrap();
+        }
+        {
+            let db = Database::open_read_only(&path).unwrap();
+            assert_eq!(db.list_recipients().unwrap(), vec![recipient.clone()]);
+            assert_eq!(db.list_tasks().unwrap().len(), 1);
+            assert!(db.upsert_recipient(&recipient).is_err());
+        }
+        std::fs::remove_file(&path).unwrap();
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = path.as_os_str().to_os_string(); sidecar.push(suffix);
+            let _ = std::fs::remove_file(sidecar);
+        }
+    }
     fn sender(id: &str, email: &str) -> SenderRecord {
         SenderRecord { id: id.into(), email: email.into(), display_name: None, is_default: false, created_at: 1, updated_at: 1,
             delivery_mode: SenderDeliveryMode::DirectMx, smtp_host: None, smtp_port: None, smtp_security: SmtpSecurity::Ssl,

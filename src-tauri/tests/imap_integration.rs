@@ -1,5 +1,88 @@
-use dmail_lib::imap::{lookup_message_on_stream, parse_imap_internaldate, ImapLookupOutcome};
+use dmail_lib::imap::{fetch_recent_messages_on_stream, lookup_message_on_stream, parse_imap_internaldate, ImapLookupOutcome};
 use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, net::{TcpListener, TcpStream}};
+
+#[tokio::test]
+async fn viewer_reads_and_merges_folders_without_writing() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap(); let mut io = BufReader::new(socket); let mut commands = Vec::new(); let mut inbox = true;
+        io.get_mut().write_all(b"* OK ready\r\n").await.unwrap();
+        loop {
+            let mut line = String::new(); if io.read_line(&mut line).await.unwrap() == 0 { break; }
+            let (tag, cmd) = line.trim_end().split_once(' ').unwrap(); commands.push(cmd.to_owned());
+            let response = if cmd.starts_with("LOGIN ") || cmd == "CAPABILITY" { format!("{tag} OK done\r\n") }
+            else if cmd.starts_with("LIST ") { format!("* LIST (\\Junk) \"/\" \"Spam\"\r\n{tag} OK done\r\n") }
+            else if cmd.starts_with("EXAMINE ") { inbox = cmd.contains("INBOX"); format!("* 2 EXISTS\r\n{tag} OK done\r\n") }
+            else if cmd.starts_with("FETCH ") {
+                let headers = if inbox { "Message-ID: <one@example.org>\r\nX-DMail-ID: <task@example.org>\r\nFrom: =?UTF-8?B?5byg5LiJ?=\r\nSubject: =?UTF-8?Q?=E4=BD=A0=E5=A5=BD?=\r\n\r\n" } else { "Message-ID: <two@example.org>\r\n\r\n" };
+                let date = if inbox { "26-Nov-2026 15:00:01 +0800" } else { "26-Nov-2026 15:00:03 +0800" };
+                format!("* 1 FETCH (INTERNALDATE \"{date}\" BODY[HEADER.FIELDS (MESSAGE-ID)] {{{}}}\r\n{headers} UID 42)\r\n* 2 FETCH (INTERNALDATE \"26-Nov-2026 15:00:00 +0800\" BODY[HEADER.FIELDS (MESSAGE-ID)] {{0}}\r\n UID 43)\r\n{tag} OK done\r\n", headers.len())
+            }
+            else if cmd == "LOGOUT" { io.get_mut().write_all(format!("* BYE\r\n{tag} OK done\r\n").as_bytes()).await.unwrap(); break; }
+            else { panic!("unexpected {cmd}") };
+            io.get_mut().write_all(response.as_bytes()).await.unwrap();
+        }
+        commands
+    });
+    let mails = fetch_recent_messages_on_stream(TcpStream::connect(addr).await.unwrap(), "user", "pass", 3).await.unwrap();
+    let commands = server.await.unwrap();
+    assert_eq!(mails.len(), 3);
+    assert_eq!(mails[0].folder, "Spam"); assert_eq!(mails[0].uid, Some(42));
+    assert_eq!(mails[1].message_id.as_deref(), Some("<one@example.org>"));
+    assert_eq!(mails[1].dmail_id.as_deref(), Some("<task@example.org>"));
+    assert_eq!(mails[1].from.as_deref(), Some("张三")); assert_eq!(mails[1].subject.as_deref(), Some("你好"));
+    assert_eq!(mails[2].uid, Some(43)); assert!(mails[2].message_id.is_none());
+    assert_eq!(commands.iter().filter(|c| c.starts_with("EXAMINE ")).count(), 2);
+    assert!(commands.iter().filter(|c| c.starts_with("FETCH ")).all(|c| c.contains("BODY.PEEK[HEADER.FIELDS")));
+    assert!(!commands.iter().any(|c| c.starts_with("SELECT ")));
+}
+
+#[tokio::test]
+async fn viewer_keeps_non_utf8_literal_separate_and_skips_rejected_junk() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap(); let mut io = BufReader::new(socket);
+        io.get_mut().write_all(b"* OK ready\r\n").await.unwrap();
+        loop {
+            let mut line = String::new(); if io.read_line(&mut line).await.unwrap() == 0 { break; }
+            let (tag, cmd) = line.trim_end().split_once(' ').unwrap();
+            if cmd == "LOGOUT" {
+                io.get_mut().write_all(format!("* BYE\r\n{tag} OK done\r\n").as_bytes()).await.unwrap(); break;
+            }
+            if cmd.starts_with("FETCH ") {
+                let headers = b"Subject: \xff\xfe\r\n* UID 777 INTERNALDATE \"01-Jan-2020 00:00:00 +0000\"\r\nMessage-ID: <good@example.org>\r\n\r\n";
+                let prefix = format!("* 1 FETCH (BODY[HEADER.FIELDS (MESSAGE-ID SUBJECT)] {{{}}}\r\n", headers.len());
+                let suffix = format!(" X-UID 888 UID 42 INTERNALDATE \"26-Nov-2026 15:00:01 +0800\")\r\n{tag} OK done\r\n");
+                io.get_mut().write_all(prefix.as_bytes()).await.unwrap();
+                io.get_mut().write_all(headers).await.unwrap();
+                io.get_mut().write_all(suffix.as_bytes()).await.unwrap();
+                continue;
+            }
+            let response = if cmd.starts_with("LOGIN ") || cmd == "CAPABILITY" { format!("{tag} OK done\r\n") }
+            else if cmd.starts_with("LIST ") { format!("* LIST (\\Junk \\Noselect) \"/\" \"Spam\"\r\n{tag} OK done\r\n") }
+            else if cmd == "EXAMINE \"INBOX\"" { format!("* 1 EXISTS\r\n{tag} OK done\r\n") }
+            else if cmd == "EXAMINE \"Spam\"" { format!("{tag} NO permission denied\r\n") }
+            else { panic!("unexpected {cmd}") };
+            io.get_mut().write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    let mails = fetch_recent_messages_on_stream(TcpStream::connect(addr).await.unwrap(), "user", "pass", 10).await.unwrap();
+    server.await.unwrap();
+    assert_eq!(mails.len(), 1);
+    assert_eq!(mails[0].uid, Some(42));
+    assert_eq!(mails[0].received_at_ms, parse_imap_internaldate("26-Nov-2026 15:00:01 +0800").unwrap());
+    assert_eq!(mails[0].message_id.as_deref(), Some("<good@example.org>"));
+    assert_eq!(mails[0].subject.as_deref(), Some("��"));
+}
+
+#[test]
+fn viewer_decodes_headers_safely() {
+    use dmail_lib::imap::decode_mime_header;
+    assert_eq!(decode_mime_header("=?UTF-8?B?5byg5LiJ?=  =?UTF-8?Q?=E4=BD=A0=E5=A5=BD?="), "张三你好");
+    assert_eq!(decode_mime_header("=?GBK?B?bad?="), "=?GBK?B?bad?=");
+}
 
 #[test]
 fn internaldate_offsets_and_precision() {

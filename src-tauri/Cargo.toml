@@ -2,6 +2,15 @@
 name = "dmail"
 version = "0.1.0"
 edition = "2021"
+default-run = "dmail"
+
+[[bin]]
+name = "dmail"
+path = "src/main.rs"
+
+[[bin]]
+name = "dmail-imap-viewer"
+path = "src/bin/dmail-imap-viewer.rs"
 
 [lib]
 name = "dmail_lib"
@@ -26,4 +35,4 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
 thiserror = "2"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Power", "Win32_Media", "Win32_Security_Credentials", "Win32_NetworkManagement_Dns"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Power", "Win32_Media", "Win32_Security_Credentials", "Win32_NetworkManagement_Dns", "Win32_System_Console"] }
