@@ -1,6 +1,6 @@
 {
   "name": "dmail",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "DMail — 高精度本地定时发信桌面工作台（Tauri v2 + React + TypeScript + shadcn/ui）",
   "scripts": {
