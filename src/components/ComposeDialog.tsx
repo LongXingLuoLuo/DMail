@@ -10,9 +10,7 @@ import {
   Send,
   UserPlus,
   X,
-  Zap,
 } from 'lucide-react'
-import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -56,12 +54,6 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { RecipientCombobox } from '@/components/RecipientCombobox'
-import {
-  createRunningProbeSteps,
-  mapProbeStepsToDisplay,
-  ProbeStepsView,
-  type ProbeDisplayStep,
-} from '@/components/SmtpProbeRunner'
 import { useNow } from '@/hooks/useNow'
 import {
   formatCountdown,
@@ -81,8 +73,6 @@ import type {
   MailTask,
   RecipientRecord,
   SenderRecord,
-  SmtpProbeInput,
-  SmtpProbeRecord,
   TaskMode,
 } from '@/types/dmail'
 
@@ -94,9 +84,8 @@ interface ComposeDialogProps {
   tasks: MailTask[]
   nowMs?: number
   onClose: () => void
-  onQuickAddSender: (email: string, displayName: string) => Promise<SenderRecord | null>
+  onGoAddSender: () => void
   onQuickSaveRecipient: (email: string) => Promise<RecipientRecord | null>
-  onRunProbe: (input: SmtpProbeInput) => Promise<SmtpProbeRecord | null>
   onSubmitMail: (payload: {
     editTaskId?: string
     mode: TaskMode
@@ -116,9 +105,8 @@ export function ComposeDialog({
   recipients,
   tasks,
   onClose,
-  onQuickAddSender,
+  onGoAddSender,
   onQuickSaveRecipient,
-  onRunProbe,
   onSubmitMail,
 }: ComposeDialogProps) {
   const [fullscreen, setFullscreen] = React.useState(false)
@@ -130,22 +118,12 @@ export function ComposeDialog({
   const [dateStr, setDateStr] = React.useState('')
   const [timeMsStr, setTimeMsStr] = React.useState('')
   const [isDirty, setIsDirty] = React.useState(false)
-  const [discardDialogOpen, setDiscardDialogOpen] = React.useState(false)
+  const [discardAction, setDiscardAction] = React.useState<'close' | 'addSender' | null>(null)
+  const discardDialogOpen = discardAction !== null
   const [submitError, setSubmitError] = React.useState<string | null>(null)
   const [submitting, setSubmitting] = React.useState(false)
 
-  // 快捷添加发件人内联面板（已有发件人时可展开/收起）
-  const [inlineSenderOpen, setInlineSenderOpen] = React.useState(false)
-  const [inlineSenderEmail, setInlineSenderEmail] = React.useState('')
-  const [inlineSenderName, setInlineSenderName] = React.useState('')
-  const [savingInlineSender, setSavingInlineSender] = React.useState(false)
   const [savingQuickRecipient, setSavingQuickRecipient] = React.useState(false)
-
-  // 就地直投测通状态
-  const [probeOpen, setProbeOpen] = React.useState(false)
-  const [probeRunning, setProbeRunning] = React.useState(false)
-  const [probeSteps, setProbeSteps] = React.useState<ProbeDisplayStep[]>([])
-  const probeReqIdRef = React.useRef(0)
 
   // 快捷预设时间 Popover 开关
   const [presetOpen, setPresetOpen] = React.useState(false)
@@ -209,17 +187,10 @@ export function ComposeDialog({
 
     setFullscreen(false)
     setIsDirty(false)
-    setDiscardDialogOpen(false)
+    setDiscardAction(null)
     setSubmitError(null)
     setSubmitting(false)
-    setInlineSenderOpen(false)
-    setInlineSenderEmail('')
-    setInlineSenderName('')
-    setProbeOpen(false)
-    setProbeRunning(false)
-    setProbeSteps([])
     setPresetOpen(false)
-    probeReqIdRef.current += 1
   }, [open, request])
 
   // 当撰写器已打开且发件人列表本身发生增删变更时同步校验当前选中发件人
@@ -245,24 +216,6 @@ export function ComposeDialog({
       null,
     [senders, senderEmail]
   )
-
-  const isSmtpRelaySender = selectedSender?.deliveryMode === 'smtpRelay'
-  const selectedSenderEndpoint = isSmtpRelaySender
-    ? formatSmtpEndpoint(
-        selectedSender?.smtpHost,
-        selectedSender?.smtpPort,
-        selectedSender?.smtpSecurity
-      )
-    : null
-
-  // 切换到认证 SMTP 发件人时自动收起直投 MX 测通面板
-  React.useEffect(() => {
-    if (isSmtpRelaySender) {
-      probeReqIdRef.current += 1
-      setProbeRunning(false)
-      setProbeOpen(false)
-    }
-  }, [isSmtpRelaySender])
 
   const parsedScheduledAt = React.useMemo(
     () => parseDateAndTimeMs(dateStr, timeMsStr),
@@ -306,42 +259,28 @@ export function ComposeDialog({
   const handleRequestClose = () => {
     if (submitting) return
     if (isDirty) {
-      setDiscardDialogOpen(true)
+      setDiscardAction('close')
     } else {
-      probeReqIdRef.current += 1
       onClose()
     }
   }
 
-  const handleConfirmDiscard = () => {
-    setDiscardDialogOpen(false)
-    setIsDirty(false)
-    probeReqIdRef.current += 1
-    onClose()
+  const handleRequestAddSender = () => {
+    if (submitting) return
+    if (isDirty) {
+      setDiscardAction('addSender')
+    } else {
+      onGoAddSender()
+    }
   }
 
-  const handleInlineAddSender = async () => {
-    if (!isValidEmail(inlineSenderEmail)) {
-      toast.error('请输入有效的发件人邮箱地址')
-      return
-    }
-    setSavingInlineSender(true)
-    try {
-      const created = await onQuickAddSender(
-        inlineSenderEmail.trim(),
-        inlineSenderName.trim()
-      )
-      if (created) {
-        setSenderEmail(created.email)
-        setSenderFallbackNotice(null)
-        setInlineSenderOpen(false)
-        setInlineSenderEmail('')
-        setInlineSenderName('')
-        setIsDirty(true)
-        setSubmitError(null)
-      }
-    } finally {
-      setSavingInlineSender(false)
+  const handleConfirmDiscard = () => {
+    setDiscardAction(null)
+    setIsDirty(false)
+    if (discardAction === 'addSender') {
+      onGoAddSender()
+    } else {
+      onClose()
     }
   }
 
@@ -355,48 +294,20 @@ export function ComposeDialog({
     }
   }
 
-  const handleInlineProbe = async () => {
-    const cleaned = recipientEmail.trim()
-    if (!isValidEmail(cleaned)) {
-      toast.error('请先填写有效的收件邮箱再执行直投测通')
-      return
-    }
-    const matched = recipients.find(
-      (r) => normalizeEmail(r.email) === normalizeEmail(cleaned)
-    )
-    const reqId = ++probeReqIdRef.current
-    setProbeOpen(true)
-    setProbeRunning(true)
-    setProbeSteps(
-      createRunningProbeSteps(cleaned, matched?.directHost, matched?.directPort)
-    )
-
-    try {
-      const record = await onRunProbe({
-        targetEmail: cleaned,
-        directHost: matched?.directHost || undefined,
-        directPort: matched?.directPort || undefined,
-        allowInvalidTls: matched?.allowInvalidTls,
-      })
-      if (probeReqIdRef.current !== reqId) return
-      if (record) {
-        setProbeSteps(mapProbeStepsToDisplay(record.steps))
-      } else {
-        setProbeOpen(false)
-      }
-    } finally {
-      if (probeReqIdRef.current === reqId) {
-        setProbeRunning(false)
-      }
-    }
-  }
-
   const handleSubmit = React.useCallback(
     async (forceCreateNew = false) => {
       if (submitting) return
       setSubmitError(null)
-      if (!senderEmail) {
-        setSubmitError('请先选择或添加一个发件人')
+      if (!selectedSender) {
+        setSubmitError('请先配置并选择一个认证 SMTP 发件人')
+        return
+      }
+      if (!selectedSender.hasSmtpPassword) {
+        setSubmitError('当前发件人尚未保存 SMTP 授权码，请前往「设置 → 发件人」补充')
+        return
+      }
+      if (!selectedSender.smtpHost.trim() || !selectedSender.smtpPort || !selectedSender.smtpUsername.trim()) {
+        setSubmitError('当前发件人的 SMTP 配置不完整，请前往「设置 → 发件人」补充')
         return
       }
       if (!isValidEmail(recipientEmail)) {
@@ -435,7 +346,7 @@ export function ComposeDialog({
         const res = await onSubmitMail({
           editTaskId: editingId,
           mode: effectiveMode,
-          senderEmail,
+          senderEmail: selectedSender.email,
           recipientEmail: recipientEmail.trim(),
           subject: subject.trim(),
           body,
@@ -451,7 +362,6 @@ export function ComposeDialog({
           return
         }
         setIsDirty(false)
-        probeReqIdRef.current += 1
         onClose()
       } finally {
         setSubmitting(false)
@@ -459,7 +369,7 @@ export function ComposeDialog({
     },
     [
       submitting,
-      senderEmail,
+      selectedSender,
       recipientEmail,
       subject,
       body,
@@ -494,11 +404,7 @@ export function ComposeDialog({
     !isEditing ||
     tasks.find((t) => t.id === request?.task?.id)?.status === 'scheduled'
 
-  const headerModeBadge = isEditing
-    ? '更新原预约'
-    : isSmtpRelaySender
-      ? '认证 SMTP'
-      : '本机直投'
+  const headerModeBadge = isEditing ? '更新原预约' : '认证 SMTP'
 
   return (
     <>
@@ -513,13 +419,13 @@ export function ComposeDialog({
           onEscapeKeyDown={(e) => {
             if (isDirty) {
               e.preventDefault()
-              setDiscardDialogOpen(true)
+              handleRequestClose()
             }
           }}
           onPointerDownOutside={(e) => {
             if (isDirty) {
               e.preventDefault()
-              setDiscardDialogOpen(true)
+              handleRequestClose()
             }
           }}
           className={cn(
@@ -616,7 +522,7 @@ export function ComposeDialog({
               <div className="grid grid-cols-[56px_1fr] items-start gap-x-3 gap-y-2.5">
                 {/* Sender Row */}
                 <Label
-                  htmlFor="compose-sender"
+                  htmlFor={senders.length > 0 ? 'compose-sender' : undefined}
                   className="pt-2 text-xs text-muted-foreground"
                 >
                   发件人
@@ -637,34 +543,26 @@ export function ComposeDialog({
                           <SelectValue placeholder="请选择发件人" />
                         </SelectTrigger>
                         <SelectContent>
-                          {senders.map((s) => {
-                            const modeTag =
-                              s.deliveryMode === 'smtpRelay'
-                                ? s.smtpHost
-                                  ? `${s.smtpHost}:${s.smtpPort ?? 465}`
-                                  : '认证 SMTP'
-                                : '本机直投'
-                            return (
-                              <SelectItem key={s.id} value={s.email}>
-                                <span className="font-medium">
-                                  {s.displayName || s.email}
+                          {senders.map((s) => (
+                            <SelectItem key={s.id} value={s.email}>
+                              <span className="font-medium">
+                                {s.displayName || s.email}
+                              </span>
+                              {s.displayName && (
+                                <span className="ml-1.5 tabular-mono text-muted-foreground">
+                                  &lt;{s.email}&gt;
                                 </span>
-                                {s.displayName && (
-                                  <span className="ml-1.5 tabular-mono text-muted-foreground">
-                                    &lt;{s.email}&gt;
-                                  </span>
-                                )}
-                                <span className="ml-1.5 tabular-mono text-[11px] text-muted-foreground">
-                                  · {modeTag}
+                              )}
+                              <span className="ml-1.5 tabular-mono text-[11px] text-muted-foreground">
+                                · {formatSmtpEndpoint(s.smtpHost, s.smtpPort, s.smtpSecurity) || '未配置 SMTP 服务器'}
+                              </span>
+                              {s.isDefault && (
+                                <span className="ml-1.5 text-[11px] font-medium text-cobalt">
+                                  [默认]
                                 </span>
-                                {s.isDefault && (
-                                  <span className="ml-1.5 text-[11px] font-medium text-cobalt">
-                                    [默认]
-                                  </span>
-                                )}
-                              </SelectItem>
-                            )
-                          })}
+                              )}
+                            </SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                       <Tooltip>
@@ -673,119 +571,45 @@ export function ComposeDialog({
                             type="button"
                             variant="outline"
                             size="icon"
-                            aria-pressed={inlineSenderOpen}
-                            onClick={() => setInlineSenderOpen((v) => !v)}
-                            aria-label="快捷添加发件人"
+                            disabled={submitting}
+                            onClick={handleRequestAddSender}
+                            aria-label="新增认证 SMTP 发件人"
                           >
                             <Plus className="h-3.5 w-3.5" />
                           </Button>
                         </TooltipTrigger>
-                        <TooltipContent>
-                          {inlineSenderOpen ? '收起快捷添加' : '快捷添加发件人'}
-                        </TooltipContent>
+                        <TooltipContent>新增认证 SMTP 发件人</TooltipContent>
                       </Tooltip>
                     </div>
                   ) : (
-                    /* 无发件人态：单层融合引导与快速添加表单 */
                     <div className="space-y-2.5 rounded-md border border-border bg-panel/80 p-3">
                       <div className="flex items-start gap-2 text-xs">
                         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
                         <span className="font-medium text-foreground">
-                          尚未配置发件人，请先快速添加后即可发信
+                          尚未配置发件人，请先配置认证 SMTP 发件人后即可发信
                         </span>
                       </div>
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_160px_auto]">
-                        <Input
-                          id="compose-sender"
-                          value={inlineSenderEmail}
-                          onChange={(e) => setInlineSenderEmail(e.target.value)}
-                          placeholder="发件邮箱（如 me@domain.com）"
-                          aria-label="发件邮箱"
-                        />
-                        <Input
-                          value={inlineSenderName}
-                          onChange={(e) => setInlineSenderName(e.target.value)}
-                          placeholder="显示名称（可选）"
-                          aria-label="显示名称"
-                        />
-                        <Button
-                          type="button"
-                          disabled={savingInlineSender}
-                          onClick={() => void handleInlineAddSender()}
-                        >
-                          {savingInlineSender ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : null}
-                          保存并选用
-                        </Button>
-                      </div>
-                      <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        快捷添加默认使用本机直投；如需配置认证 SMTP 授权码，请前往「设置 → 发件人」。
-                      </p>
+                      <Button type="button" disabled={submitting} onClick={handleRequestAddSender}>
+                        前往配置发件人 SMTP
+                      </Button>
                     </div>
                   )}
 
-                  {selectedSender &&
-                    isSmtpRelaySender &&
-                    !selectedSender.hasSmtpPassword && (
-                      <Alert variant="warning" className="py-2">
-                        <AlertTriangle className="h-4 w-4" />
-                        <AlertDescription>
-                          当前认证 SMTP 发件人（
-                          <span className="tabular-mono font-medium">
-                            {selectedSenderEndpoint || selectedSender.email}
-                          </span>
-                          ）尚未保存授权码，请先前往「设置 → 发件人」补充。
-                        </AlertDescription>
-                      </Alert>
-                    )}
+                  {selectedSender && !selectedSender.hasSmtpPassword && (
+                    <Alert variant="warning" className="py-2">
+                      <AlertTriangle className="h-4 w-4" />
+                      <AlertDescription>
+                        当前认证 SMTP 发件人（
+                        <span className="tabular-mono font-medium">{selectedSender.email}</span>
+                        ）尚未保存授权码，请先前往「设置 → 发件人」补充。
+                      </AlertDescription>
+                    </Alert>
+                  )}
 
                   {senderFallbackNotice && (
                     <p className="text-xs text-warning-foreground">
                       {senderFallbackNotice}
                     </p>
-                  )}
-
-                  {senders.length > 0 && inlineSenderOpen && (
-                    <div className="space-y-2.5 rounded-md border border-border/80 bg-panel/70 p-3">
-                      <div className="flex items-center justify-between text-xs font-medium text-foreground">
-                        <span>快捷添加发件人</span>
-                        <button
-                          type="button"
-                          onClick={() => setInlineSenderOpen(false)}
-                          className="text-xs font-normal text-muted-foreground transition-colors hover:text-foreground"
-                        >
-                          收起
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_160px_auto]">
-                        <Input
-                          value={inlineSenderEmail}
-                          onChange={(e) => setInlineSenderEmail(e.target.value)}
-                          placeholder="发件邮箱（如 me@domain.com）"
-                          aria-label="发件邮箱"
-                        />
-                        <Input
-                          value={inlineSenderName}
-                          onChange={(e) => setInlineSenderName(e.target.value)}
-                          placeholder="显示名称（可选）"
-                          aria-label="显示名称"
-                        />
-                        <Button
-                          type="button"
-                          disabled={savingInlineSender}
-                          onClick={() => void handleInlineAddSender()}
-                        >
-                          {savingInlineSender ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : null}
-                          保存并选用
-                        </Button>
-                      </div>
-                      <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        创建后自动选中，默认使用本机直投；如需配置认证 SMTP 授权码，请前往「设置 → 发件人」。
-                      </p>
-                    </div>
                   )}
                 </div>
 
@@ -833,57 +657,7 @@ export function ComposeDialog({
                         </TooltipContent>
                       </Tooltip>
                     )}
-                    {!isSmtpRelaySender && (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={probeRunning || !recipientEmail.trim()}
-                            onClick={() => void handleInlineProbe()}
-                            className="h-8 shrink-0 px-2.5 text-xs"
-                          >
-                            {probeRunning ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin text-cobalt" />
-                            ) : (
-                              <Zap className="h-3.5 w-3.5 text-cobalt" />
-                            )}
-                            测通
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          就地测试本机直投 MX → TCP → SMTP 握手，不发送邮件
-                        </TooltipContent>
-                      </Tooltip>
-                    )}
                   </div>
-
-                  {/* Inline SMTP Handshake Probe Bar (Direct MX mode) */}
-                  {!isSmtpRelaySender && probeOpen && (
-                    <div className="space-y-2 rounded-md border border-border/80 bg-panel/70 p-2.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-foreground">
-                          就地直投测通（不发信）·{' '}
-                          <span className="tabular-mono text-muted-foreground">
-                            {recipientEmail.trim()}
-                          </span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            probeReqIdRef.current += 1
-                            setProbeRunning(false)
-                            setProbeOpen(false)
-                          }}
-                          className="text-xs text-muted-foreground transition-colors hover:text-foreground"
-                        >
-                          收起
-                        </button>
-                      </div>
-                      <ProbeStepsView steps={probeSteps} compact />
-                    </div>
-                  )}
                 </div>
 
                 {/* Subject Row */}
@@ -1181,7 +955,12 @@ export function ComposeDialog({
       </Dialog>
 
       {/* No-draft discard confirmation */}
-      <AlertDialog open={discardDialogOpen} onOpenChange={setDiscardDialogOpen}>
+      <AlertDialog
+        open={discardDialogOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setDiscardAction(null)
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>

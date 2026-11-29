@@ -1,12 +1,15 @@
 use std::sync::{Arc, atomic::{AtomicI64, AtomicUsize, Ordering}};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use dmail_lib::{db::Database, models::*, scheduler::{self, AppState, EventSink}};
 use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, net::TcpListener, time::{sleep, timeout, Duration}};
 
 struct Sink;
+const SMTP_USERNAME: &str = "sender@example.com";
+const SMTP_PASSWORD: &str = "scheduler-test-password";
+
 impl EventSink for Sink {
     fn task_updated(&self, _: &MailTask) {}
     fn engine_updated(&self, _: &EngineStatus) {}
-    fn probe_added(&self, _: &SmtpProbeRecord) {}
     fn notify(&self, _: &str, _: &str) {}
 }
 async fn server() -> (u16, Arc<AtomicUsize>, Arc<AtomicI64>, tokio::task::JoinHandle<()>) {
@@ -25,30 +28,53 @@ async fn server() -> (u16, Arc<AtomicUsize>, Arc<AtomicI64>, tokio::task::JoinHa
                 let mut r = BufReader::new(r);
                 w.write_all(b"220 ready\r\n").await.unwrap();
                 let mut data = false;
+                let mut authenticated = false;
                 loop {
                     let mut line = String::new();
                     if r.read_line(&mut line).await.unwrap() == 0 { break; }
                     if data {
                         if line == ".\r\n" { w.write_all(b"250 accepted\r\n").await.unwrap(); data = false; }
-                    } else if line.starts_with("EHLO ") { w.write_all(b"250 localhost\r\n").await.unwrap(); }
+                    } else if line.starts_with("EHLO ") { w.write_all(b"250-localhost\r\n250 AUTH PLAIN\r\n").await.unwrap(); }
+                    else if let Some(payload) = line.strip_prefix("AUTH PLAIN ") {
+                        authenticated = STANDARD.decode(payload.trim_end()).unwrap() == format!("\0{SMTP_USERNAME}\0{SMTP_PASSWORD}").as_bytes();
+                        w.write_all(if authenticated { b"235 authenticated\r\n" } else { b"535 bad credentials\r\n" }).await.unwrap();
+                    }
+                    else if !authenticated { w.write_all(b"530 authentication required\r\n").await.unwrap(); }
                     else if line.starts_with("MAIL FROM:") || line.starts_with("RCPT TO:") { w.write_all(b"250 ok\r\n").await.unwrap(); }
                     else if line == "DATA\r\n" { w.write_all(b"354 go\r\n").await.unwrap(); data = true; }
                     else if line == "QUIT\r\n" { w.write_all(b"221 bye\r\n").await.unwrap(); break; }
+                    else { panic!("unexpected SMTP command: {line:?}"); }
                 }
             });
         }
     });
     (port, count, accepted_at, handle)
 }
-fn make_task(at: i64, port: u16) -> MailTask {
-    MailTask { id: "task".into(), mode: TaskMode::Scheduled, status: TaskStatus::Scheduled,
-        sender_id: None, delivery_mode: SenderDeliveryMode::DirectMx, smtp_host: None, smtp_port: None, smtp_security: SmtpSecurity::Ssl, smtp_username: None, smtp_allow_invalid_tls: false,
-        sender_email: "sender@example.com".into(), sender_display_name: None, recipient_email: "recipient@example.com".into(),
-        recipient_label: None, direct_host: Some("127.0.0.1".into()), direct_port: Some(port), allow_invalid_tls: false,
+fn insert_task(db: &Database, at: i64, port: u16) {
+    let now = scheduler::now_ms();
+    let sender = SenderRecord {
+        id: "sender".into(), email: SMTP_USERNAME.into(), display_name: None, is_default: true,
+        smtp_host: "127.0.0.1".into(), smtp_port: port, smtp_security: SmtpSecurity::None,
+        smtp_username: SMTP_USERNAME.into(), smtp_allow_invalid_tls: false, has_smtp_password: true,
+        created_at: now, updated_at: now,
+    };
+    db.upsert_sender(&sender).unwrap();
+    db.insert_task(&MailTask { id: "task".into(), mode: TaskMode::Scheduled, status: TaskStatus::Scheduled,
+        sender_id: Some(sender.id), smtp_host: sender.smtp_host, smtp_port: sender.smtp_port, smtp_security: sender.smtp_security,
+        smtp_username: sender.smtp_username, smtp_allow_invalid_tls: sender.smtp_allow_invalid_tls,
+        sender_email: sender.email, sender_display_name: sender.display_name, recipient_email: "recipient@example.com".into(),
+        recipient_label: None,
         subject: "test".into(), body: "test".into(), message_id: "<test@example.com>".into(), timezone: "UTC".into(),
         scheduled_at: Some(at), started_at: None, smtp_accepted_at: None, imap_received_at: None, imap_folder: None,
         imap_status: ImapTrackStatus::NotConfigured, imap_reason: None, clock_jump_detected: false, clock_jump_note: None,
-        failure_stage: None, failure_reason: None, smtp_transcript: vec![], created_at: scheduler::now_ms(), updated_at: scheduler::now_ms() }
+        failure_stage: None, failure_reason: None, smtp_transcript: vec![], created_at: now, updated_at: now,
+    }).unwrap();
+}
+fn state(db: Arc<Database>) -> AppState {
+    AppState::with_smtp_password_loader(db, Arc::new(Sink), Arc::new(|id| {
+        assert_eq!(id, "sender");
+        Ok(Some(SMTP_PASSWORD.into()))
+    }))
 }
 async fn wait_for(db: &Database, status: TaskStatus) -> MailTask {
     timeout(Duration::from_secs(5), async {
@@ -68,8 +94,8 @@ async fn scheduled_delivery_is_never_early_and_within_100ms() {
     let (port, count, accepted, server) = server().await;
     let db = Arc::new(Database::open_in_memory().unwrap());
     let at = scheduler::now_ms() + 450;
-    db.insert_task(&make_task(at, port)).unwrap();
-    let runner = tokio::spawn(scheduler::run_scheduler(AppState::new(db.clone(), Arc::new(Sink))));
+    insert_task(&db, at, port);
+    let runner = tokio::spawn(scheduler::run_scheduler(state(db.clone())));
     let task = wait_for(&db, TaskStatus::Accepted).await;
     assert_precision(&task, at);
     assert!((0..=100).contains(&(accepted.load(Ordering::SeqCst) - at)));
@@ -83,14 +109,14 @@ async fn future_task_survives_restart() {
     let at = scheduler::now_ms() + 600;
     {
         let db = Arc::new(Database::open(&path).unwrap());
-        db.insert_task(&make_task(at, port)).unwrap();
-        let runner = tokio::spawn(scheduler::run_scheduler(AppState::new(db, Arc::new(Sink))));
+        insert_task(&db, at, port);
+        let runner = tokio::spawn(scheduler::run_scheduler(state(db)));
         tokio::task::yield_now().await;
         runner.abort(); let _ = runner.await;
     }
     let db = Arc::new(Database::open(&path).unwrap());
     db.recover_on_startup(scheduler::now_ms(), 5).unwrap();
-    let runner = tokio::spawn(scheduler::run_scheduler(AppState::new(db.clone(), Arc::new(Sink))));
+    let runner = tokio::spawn(scheduler::run_scheduler(state(db.clone())));
     let task = wait_for(&db, TaskStatus::Accepted).await;
     assert_precision(&task, at);
     assert!((0..=100).contains(&(accepted.load(Ordering::SeqCst) - at)));
@@ -102,8 +128,8 @@ async fn future_task_survives_restart() {
 async fn late_task_is_missed_without_smtp_connection() {
     let (port, count, _accepted, server) = server().await;
     let db = Arc::new(Database::open_in_memory().unwrap());
-    db.insert_task(&make_task(scheduler::now_ms() - 10_000, port)).unwrap();
-    let runner = tokio::spawn(scheduler::run_scheduler(AppState::new(db.clone(), Arc::new(Sink))));
+    insert_task(&db, scheduler::now_ms() - 10_000, port);
+    let runner = tokio::spawn(scheduler::run_scheduler(state(db.clone())));
     let task = wait_for(&db, TaskStatus::Missed).await;
     assert_eq!(task.started_at, None);
     assert_eq!(count.load(Ordering::SeqCst), 0);

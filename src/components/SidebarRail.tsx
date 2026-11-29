@@ -2,7 +2,6 @@ import * as React from 'react'
 import {
   AlertCircle,
   CheckCircle2,
-  ChevronRight,
   Clock3,
   PanelLeftClose,
   PanelLeftOpen,
@@ -20,7 +19,7 @@ import {
 import { useNow } from '@/hooks/useNow'
 import { formatClockHMS, getShortOffsetLabel } from '@/lib/dmail-utils'
 import { cn } from '@/lib/utils'
-import type { EngineStatus, NavView, NtpStatus } from '@/types/dmail'
+import type { EngineStatus, NavView } from '@/types/dmail'
 
 interface SidebarRailProps {
   activeView: NavView
@@ -33,7 +32,6 @@ interface SidebarRailProps {
   issuesCount: number
   abnormalCount: number
   engineStatus: EngineStatus
-  ntpStatus: NtpStatus
   wakeLockEnabled: boolean
   nowMs?: number
 }
@@ -99,7 +97,6 @@ export function SidebarRail({
   issuesCount,
   abnormalCount,
   engineStatus,
-  ntpStatus,
   wakeLockEnabled,
 }: SidebarRailProps) {
   const localNowMs = useNow(1000, true)
@@ -142,18 +139,19 @@ export function SidebarRail({
 
   const offsetLabel = React.useMemo(() => getShortOffsetLabel(), [])
   const engineReady = engineStatus.ready
-  const ntpWarning = ntpStatus.status !== 'ok'
-  const diagnosticsActive = activeView === 'diagnostics'
   const wakeActive = engineStatus.wakeLockActive
-  const pendingSummary = `待发 ${engineStatus.scheduledCount} 条${
-    engineStatus.sendingCount > 0 ? ` · 发送中 ${engineStatus.sendingCount} 条` : ''
-  }`
-
-  const statusDotClass = !engineReady
-    ? 'bg-danger animate-pulse'
-    : ntpWarning
-      ? 'bg-warning'
-      : 'bg-success'
+  const pendingSummary = `待发 ${engineStatus.scheduledCount} 条 · 发送中 ${engineStatus.sendingCount} 条`
+  const statusDotClass = engineReady ? 'bg-success' : 'bg-danger animate-pulse'
+  const WakeIcon = wakeLockEnabled || wakeActive ? ShieldCheck : ShieldOff
+  const wakeIcon = (
+    <WakeIcon
+      aria-hidden="true"
+      className={cn(
+        'h-3.5 w-3.5',
+        wakeActive ? 'text-cobalt' : wakeLockEnabled ? 'text-muted-foreground/75' : 'text-muted-foreground/50'
+      )}
+    />
+  )
 
   return (
     <aside
@@ -355,29 +353,23 @@ export function SidebarRail({
         </Tooltip>
       </div>
 
-      {/* Engine Heartbeat Footer — Unique System Status & Diagnostics Entry */}
+      {/* Engine Heartbeat Footer */}
       <Tooltip>
         <TooltipTrigger asChild>
-          <button
-            type="button"
-            aria-current={diagnosticsActive ? 'page' : undefined}
-            onClick={() => onSelectView('diagnostics')}
-            aria-label="查看运行环境体检与直投诊断"
+          <div
+            role="group"
+            aria-label="本地发信引擎状态"
+            tabIndex={0}
             className={cn(
-              'group relative border-t border-border text-left transition-colors focus-visible:outline-none focus-visible:bg-accent/70',
-              diagnosticsActive ? 'bg-secondary/80' : 'hover:bg-accent/70',
+              'border-t border-border focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
               collapsed
                 ? 'flex flex-col items-center gap-1.5 px-1 py-3'
                 : 'px-3.5 py-2.5'
             )}
           >
-            {diagnosticsActive && (
-              <span className="absolute left-0 top-2 bottom-2 w-[2px] rounded-r bg-cobalt" />
-            )}
-
             {collapsed ? (
               <>
-                <span className={cn('h-2 w-2 rounded-full', statusDotClass)} />
+                <span aria-hidden="true" className={cn('h-2 w-2 rounded-full', statusDotClass)} />
                 <span className="tabular-mono text-[11px] leading-none text-muted-foreground">
                   {formatClockHMS(localNowMs).slice(0, 5)}
                 </span>
@@ -389,43 +381,15 @@ export function SidebarRail({
                   <span
                     className={cn(
                       'truncate font-medium',
-                      !engineReady
-                        ? 'text-danger-foreground'
-                        : ntpWarning
-                          ? 'text-warning-foreground'
-                          : 'text-foreground'
+                      engineReady ? 'text-foreground' : 'text-danger-foreground'
                     )}
                   >
-                    {!engineReady
-                      ? '本地发信引擎异常'
-                      : ntpWarning
-                        ? '引擎就绪 · 时钟异常'
-                        : '本地发信引擎就绪'}
+                    {engineReady ? '本地发信引擎就绪' : '本地发信引擎异常'}
                   </span>
-                  <span className="ml-auto inline-flex shrink-0 items-center gap-1">
-                    {wakeActive ? (
-                      <ShieldCheck className="h-3.5 w-3.5 text-cobalt" />
-                    ) : wakeLockEnabled ? (
-                      <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground/75" />
-                    ) : (
-                      <ShieldOff className="h-3.5 w-3.5 text-muted-foreground/50" />
-                    )}
-                    <ChevronRight
-                      className={cn(
-                        'h-3.5 w-3.5 transition-transform duration-150',
-                        diagnosticsActive
-                          ? 'text-foreground'
-                          : 'text-muted-foreground/55 group-hover:translate-x-0.5 group-hover:text-foreground'
-                      )}
-                    />
+                  <span className="ml-auto shrink-0">
+                    {wakeIcon}
                   </span>
                 </div>
-
-                {!engineReady && engineStatus.errorReason && (
-                  <div className="mt-1 truncate text-[11px] text-danger-foreground">
-                    {engineStatus.errorReason}
-                  </div>
-                )}
 
                 <div className="mt-1 flex items-center justify-between tabular-mono text-[11px] text-muted-foreground">
                   <span>{formatClockHMS(localNowMs)}</span>
@@ -433,7 +397,7 @@ export function SidebarRail({
                 </div>
               </>
             )}
-          </button>
+          </div>
         </TooltipTrigger>
         <TooltipContent side="right" className="max-w-xs space-y-1">
           <div className="font-medium">
@@ -444,13 +408,6 @@ export function SidebarRail({
               {engineStatus.errorReason}
             </div>
           )}
-          {ntpWarning && (
-            <div className="text-[11px] text-warning-foreground">
-              {ntpStatus.status === 'error'
-                ? `NTP 校对失败：${ntpStatus.errorReason || '无法连接校时服务器'}`
-                : '检测到系统时钟存在偏移，建议排查'}
-            </div>
-          )}
           <div className="text-[11px] text-muted-foreground">
             {pendingSummary} ·{' '}
             {wakeActive
@@ -458,9 +415,6 @@ export function SidebarRail({
               : wakeLockEnabled
                 ? '防休眠已开启（待命）'
                 : '防休眠已关闭'}
-          </div>
-          <div className="pt-0.5 text-[11px] font-medium text-cobalt">
-            点击查看运行环境体检与直投诊断
           </div>
         </TooltipContent>
       </Tooltip>

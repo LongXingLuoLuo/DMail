@@ -1,14 +1,12 @@
 import * as React from 'react'
 import {
   AlertTriangle,
-  ArrowUpCircle,
   CheckCircle2,
   ChevronRight,
   Edit3,
   Eye,
   EyeOff,
   KeyRound,
-  Keyboard,
   Loader2,
   Mail,
   Monitor,
@@ -26,6 +24,8 @@ import {
   XCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { SettingsShortcutsTab } from '@/components/SettingsShortcutsTab'
+import { SettingsUpdatesTab } from '@/components/SettingsUpdatesTab'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -67,7 +67,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
-  formatDirectOverride,
+  formatDateTimeSec,
   formatImapSecurityLabel,
   formatSmtpEndpoint,
   getDefaultSmtpPort,
@@ -81,15 +81,17 @@ import {
 import { cn } from '@/lib/utils'
 import type {
   AppSettings,
+  AvailableUpdateSummary,
+  EngineStatus,
   ImapSecurity,
   ImapTestInput,
   ImapTestResult,
   RecipientInput,
   RecipientRecord,
   RecipientSheetIntent,
-  SenderDeliveryMode,
   SenderInput,
   SenderRecord,
+  SenderSheetIntent,
   SenderSmtpTestInput,
   SenderSmtpTestResult,
   SettingsTab,
@@ -103,6 +105,11 @@ interface SettingsPanelProps {
   senders: SenderRecord[]
   recipients: RecipientRecord[]
   settings: AppSettings
+  engineStatus: EngineStatus
+  engineChecking: boolean
+  onRecheckEngine: () => Promise<void>
+  senderSheetIntent: SenderSheetIntent | null
+  onConsumeSenderSheetIntent: () => void
   onSaveSender: (input: SenderInput) => Promise<boolean>
   onSetDefaultSender: (id: string) => Promise<void>
   onDeleteSender: (id: string) => Promise<{ ok: boolean; error?: string }>
@@ -119,6 +126,7 @@ interface SettingsPanelProps {
   updateBusy: boolean
   updateStatusText: string | null
   hasAvailableUpdate: boolean
+  availableUpdateSummary?: AvailableUpdateSummary | null
   onCheckUpdate: () => void
   onOpenUpdateDialog: () => void
 }
@@ -128,7 +136,6 @@ interface SenderFormState {
   email: string
   displayName: string
   isDefault: boolean
-  deliveryMode: SenderDeliveryMode
   smtpHost: string
   smtpPort: string
   smtpSecurity: SmtpSecurity
@@ -142,9 +149,6 @@ interface RecipientFormState {
   id?: string
   email: string
   label: string
-  directHost: string
-  directPort: string
-  allowInvalidTls: boolean
   imapEnabled: boolean
   imapHost: string
   imapPort: string
@@ -161,6 +165,11 @@ export function SettingsPanel({
   senders,
   recipients,
   settings,
+  engineStatus,
+  engineChecking,
+  onRecheckEngine,
+  senderSheetIntent,
+  onConsumeSenderSheetIntent,
   onSaveSender,
   onSetDefaultSender,
   onDeleteSender,
@@ -177,6 +186,7 @@ export function SettingsPanel({
   updateBusy,
   updateStatusText,
   hasAvailableUpdate,
+  availableUpdateSummary = null,
   onCheckUpdate,
   onOpenUpdateDialog,
 }: SettingsPanelProps) {
@@ -195,7 +205,6 @@ export function SettingsPanel({
     email: '',
     displayName: '',
     isDefault: false,
-    deliveryMode: 'smtpRelay',
     smtpHost: '',
     smtpPort: '465',
     smtpSecurity: 'ssl',
@@ -208,20 +217,15 @@ export function SettingsPanel({
     React.useState<SenderRecord | null>(null)
   const [deletingSender, setDeletingSender] = React.useState(false)
   const [deleteSenderError, setDeleteSenderError] = React.useState<string | null>(null)
-  const deliveryModeRefs = React.useRef<Array<HTMLButtonElement | null>>([])
   const smtpTestReqIdRef = React.useRef(0)
 
   // Recipient Sheet & Delete state
   const [recipientSheetOpen, setRecipientSheetOpen] = React.useState(false)
   const [savingRecipient, setSavingRecipient] = React.useState(false)
-  const [advancedDirectOpen, setAdvancedDirectOpen] = React.useState(false)
   const [showImapPassword, setShowImapPassword] = React.useState(false)
   const [recipientForm, setRecipientForm] = React.useState<RecipientFormState>({
     email: '',
     label: '',
-    directHost: '',
-    directPort: '',
-    allowInvalidTls: false,
     imapEnabled: false,
     imapHost: '',
     imapPort: '993',
@@ -289,9 +293,6 @@ export function SettingsPanel({
       id: existing?.id,
       email: targetEmail,
       label: existing?.label ?? '',
-      directHost: existing?.directHost ?? '',
-      directPort: existing?.directPort ? String(existing.directPort) : '',
-      allowInvalidTls: existing?.allowInvalidTls ?? false,
       imapEnabled: shouldEnable,
       imapHost: existing?.imapHost || preset?.host || '',
       imapPort: String(existing?.imapPort ?? preset?.port ?? 993),
@@ -301,30 +302,24 @@ export function SettingsPanel({
       newPassword: '',
       returnToTaskId: recipientSheetIntent.returnToTaskId,
     })
-    setAdvancedDirectOpen(false)
     setShowImapPassword(false)
     invalidateImapTest()
     setRecipientSheetOpen(true)
     onConsumeRecipientSheetIntent()
   }, [recipientSheetIntent, recipients, onConsumeRecipientSheetIntent, invalidateImapTest])
 
-  const openSenderSheet = (existing?: SenderRecord) => {
+  const openSenderSheet = React.useCallback((existing?: SenderRecord) => {
     if (existing) {
       const security: SmtpSecurity = existing.smtpSecurity ?? 'ssl'
-      const preset = getSmtpPresetForEmail(existing.email)
-      const isRelay = existing.deliveryMode === 'smtpRelay'
       setSenderForm({
         id: existing.id,
         email: existing.email,
         displayName: existing.displayName ?? '',
         isDefault: existing.isDefault,
-        deliveryMode: existing.deliveryMode,
-        smtpHost: existing.smtpHost ?? (isRelay ? (preset?.host ?? '') : ''),
-        smtpPort: String(
-          existing.smtpPort ?? (isRelay ? (preset?.port ?? getDefaultSmtpPort(security)) : getDefaultSmtpPort(security))
-        ),
+        smtpHost: existing.smtpHost,
+        smtpPort: String(existing.smtpPort || getDefaultSmtpPort(security)),
         smtpSecurity: security,
-        smtpUsername: existing.smtpUsername ?? (isRelay ? existing.email : ''),
+        smtpUsername: existing.smtpUsername || existing.email,
         smtpAllowInvalidTls: existing.smtpAllowInvalidTls ?? false,
         hasSmtpPassword: existing.hasSmtpPassword ?? false,
         newPassword: '',
@@ -335,7 +330,6 @@ export function SettingsPanel({
         email: '',
         displayName: '',
         isDefault: senders.length === 0,
-        deliveryMode: 'smtpRelay',
         smtpHost: '',
         smtpPort: '465',
         smtpSecurity: 'ssl',
@@ -349,7 +343,13 @@ export function SettingsPanel({
     setShowSmtpPassword(false)
     invalidateSmtpTest()
     setSenderSheetOpen(true)
-  }
+  }, [senders.length, invalidateSmtpTest])
+
+  React.useEffect(() => {
+    if (activeTab !== 'senders' || !senderSheetIntent?.openCreate) return
+    openSenderSheet()
+    onConsumeSenderSheetIntent()
+  }, [activeTab, senderSheetIntent, openSenderSheet, onConsumeSenderSheetIntent])
 
   const handleSenderEmailChange = (nextEmail: string) => {
     const preset = getSmtpPresetForEmail(nextEmail)
@@ -369,29 +369,6 @@ export function SettingsPanel({
         smtpSecurity:
           preset && shouldAutoHost ? preset.security : prev.smtpSecurity,
         smtpUsername: shouldAutoUser ? nextEmail.trim() : prev.smtpUsername,
-      }
-    })
-    invalidateSmtpTest()
-  }
-
-  const handleSenderDeliveryModeChange = (mode: SenderDeliveryMode) => {
-    setSenderForm((prev) => {
-      if (mode === 'directMx') {
-        return { ...prev, deliveryMode: mode }
-      }
-      const preset = getSmtpPresetForEmail(prev.email)
-      const nextSecurity = prev.smtpHost.trim()
-        ? prev.smtpSecurity
-        : (preset?.security ?? prev.smtpSecurity ?? 'ssl')
-      return {
-        ...prev,
-        deliveryMode: mode,
-        smtpHost: prev.smtpHost.trim() || preset?.host || '',
-        smtpPort:
-          prev.smtpPort.trim() ||
-          String(preset?.port ?? getDefaultSmtpPort(nextSecurity)),
-        smtpSecurity: nextSecurity,
-        smtpUsername: prev.smtpUsername.trim() || prev.email.trim(),
       }
     })
     invalidateSmtpTest()
@@ -535,34 +512,29 @@ export function SettingsPanel({
       return
     }
 
-    let parsedSmtpPort: number | undefined
-    if (senderForm.deliveryMode === 'smtpRelay') {
-      if (!senderForm.smtpHost.trim()) {
-        toast.error('认证 SMTP 模式需填写 SMTP 服务器主机')
-        return
-      }
-      const p = parseOptionalPort(senderForm.smtpPort, 'SMTP 端口')
-      if (p === null || p === undefined) {
-        toast.error('请输入有效的 SMTP 端口号（1–65535）')
-        return
-      }
-      parsedSmtpPort = p
-      if (!senderForm.smtpUsername.trim()) {
-        toast.error('认证 SMTP 模式需填写 SMTP 登录账号')
-        return
-      }
-      if (needsPasswordAfterEndpointChange) {
-        toast.error('已修改服务器、端口、加密方式或登录账号，请重新输入密码/授权码后再保存')
-        return
-      }
-      if (!senderForm.hasSmtpPassword && !senderForm.newPassword.trim()) {
-        toast.error('请填写 SMTP 密码或邮箱授权码（将存入 Windows 凭据）')
-        return
-      }
-    } else if (senderForm.smtpPort.trim()) {
-      const p = parseOptionalPort(senderForm.smtpPort, 'SMTP 端口')
-      if (p === null) return
-      parsedSmtpPort = p
+    const smtpHost = senderForm.smtpHost.trim()
+    const smtpUsername = senderForm.smtpUsername.trim()
+    if (!smtpHost) {
+      toast.error('请填写 SMTP 服务器主机')
+      return
+    }
+    const smtpPort = parseOptionalPort(senderForm.smtpPort, 'SMTP 端口')
+    if (smtpPort === null) return
+    if (smtpPort === undefined) {
+      toast.error('请填写 SMTP 端口')
+      return
+    }
+    if (!smtpUsername) {
+      toast.error('请填写 SMTP 登录账号')
+      return
+    }
+    if (needsPasswordAfterEndpointChange) {
+      toast.error('已修改 SMTP 连接设置，请重新输入密码/授权码后再保存')
+      return
+    }
+    if (!senderForm.hasSmtpPassword && !senderForm.newPassword.trim()) {
+      toast.error('请填写 SMTP 密码或邮箱授权码（将存入 Windows 凭据）')
+      return
     }
 
     setSavingSender(true)
@@ -572,11 +544,10 @@ export function SettingsPanel({
         email: senderForm.email.trim(),
         displayName: senderForm.displayName.trim() || undefined,
         isDefault: senderForm.isDefault,
-        deliveryMode: senderForm.deliveryMode,
-        smtpHost: senderForm.smtpHost.trim() || undefined,
-        smtpPort: parsedSmtpPort,
+        smtpHost,
+        smtpPort,
         smtpSecurity: senderForm.smtpSecurity,
-        smtpUsername: senderForm.smtpUsername.trim() || undefined,
+        smtpUsername,
         smtpAllowInvalidTls: senderForm.smtpAllowInvalidTls,
         smtpPassword: senderForm.newPassword.trim() || undefined,
       })
@@ -596,9 +567,6 @@ export function SettingsPanel({
         id: existing.id,
         email: existing.email,
         label: existing.label ?? '',
-        directHost: existing.directHost ?? '',
-        directPort: existing.directPort ? String(existing.directPort) : '',
-        allowInvalidTls: existing.allowInvalidTls,
         imapEnabled: existing.imapEnabled,
         imapHost: existing.imapHost || preset?.host || '',
         imapPort: String(existing.imapPort ?? preset?.port ?? 993),
@@ -611,9 +579,6 @@ export function SettingsPanel({
       setRecipientForm({
         email: '',
         label: '',
-        directHost: '',
-        directPort: '',
-        allowInvalidTls: false,
         imapEnabled: false,
         imapHost: '',
         imapPort: '993',
@@ -623,7 +588,6 @@ export function SettingsPanel({
         newPassword: '',
       })
     }
-    setAdvancedDirectOpen(false)
     setShowImapPassword(false)
     invalidateImapTest()
     setRecipientSheetOpen(true)
@@ -748,12 +712,6 @@ export function SettingsPanel({
       return
     }
 
-    const parsedDirectPort = parseOptionalPort(
-      recipientForm.directPort,
-      '自定义目标端口'
-    )
-    if (parsedDirectPort === null) return
-
     let parsedImapPort: number | undefined
     if (recipientForm.imapEnabled) {
       if (!recipientForm.imapHost.trim()) {
@@ -783,9 +741,6 @@ export function SettingsPanel({
           id: recipientForm.id,
           email: recipientForm.email.trim(),
           label: recipientForm.label.trim() || undefined,
-          directHost: recipientForm.directHost.trim() || undefined,
-          directPort: parsedDirectPort,
-          allowInvalidTls: recipientForm.allowInvalidTls,
           imapEnabled: recipientForm.imapEnabled,
           imapHost: recipientForm.imapHost.trim() || undefined,
           imapPort: parsedImapPort ?? (recipientForm.imapSecurity === 'ssl' ? 993 : 143),
@@ -836,11 +791,6 @@ export function SettingsPanel({
   }
 
   const matchedPreset = getImapPresetForEmail(recipientForm.email)
-  const hasDirectOverrideConfigured = Boolean(
-    recipientForm.directHost.trim() ||
-      recipientForm.directPort.trim() ||
-      recipientForm.allowInvalidTls
-  )
 
   const editingSender = React.useMemo(
     () => (senderForm.id ? senders.find((s) => s.id === senderForm.id) : undefined),
@@ -848,20 +798,12 @@ export function SettingsPanel({
   )
 
   const smtpEndpointChanged = React.useMemo(() => {
-    if (
-      !editingSender ||
-      editingSender.deliveryMode !== 'smtpRelay' ||
-      senderForm.deliveryMode !== 'smtpRelay'
-    ) {
-      return false
-    }
+    if (!editingSender) return false
     const origSecurity = editingSender.smtpSecurity ?? 'ssl'
-    const origHost = (editingSender.smtpHost ?? '').trim().toLowerCase()
-    const origPort = String(
-      editingSender.smtpPort ?? getDefaultSmtpPort(origSecurity)
-    )
-    const origUser = (editingSender.smtpUsername ?? editingSender.email).trim()
-    const origAllowInvalidTls = editingSender.smtpAllowInvalidTls ?? false
+    const origHost = editingSender.smtpHost.trim().toLowerCase()
+    const origPort = String(editingSender.smtpPort)
+    const origUser = editingSender.smtpUsername.trim()
+    const origAllowInvalidTls = editingSender.smtpAllowInvalidTls
     return (
       senderForm.smtpHost.trim().toLowerCase() !== origHost ||
       senderForm.smtpPort.trim() !== origPort ||
@@ -920,7 +862,7 @@ export function SettingsPanel({
             发件人与设置
           </h1>
           <span className="truncate text-xs text-muted-foreground">
-            发件人身份、常用收件人与外观运行设置
+            发件人身份、常用收件人、外观运行、软件更新与快捷键
           </span>
         </div>
       </header>
@@ -931,7 +873,7 @@ export function SettingsPanel({
             value={activeTab}
             onValueChange={(v) => onTabChange(v as SettingsTab)}
           >
-            <TabsList>
+            <TabsList className="h-auto max-w-full flex-wrap justify-start gap-0.5">
               <TabsTrigger value="senders">
                 发件人
                 <span className="tabular-mono text-[11px] text-muted-foreground">
@@ -945,6 +887,16 @@ export function SettingsPanel({
                 </span>
               </TabsTrigger>
               <TabsTrigger value="appearance">运行与外观</TabsTrigger>
+              <TabsTrigger value="updates">
+                软件更新
+                {hasAvailableUpdate && (
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-cobalt"
+                    aria-label="发现可用更新"
+                  />
+                )}
+              </TabsTrigger>
+              <TabsTrigger value="shortcuts">快捷键</TabsTrigger>
             </TabsList>
 
             {/* Tab 1: Senders */}
@@ -953,7 +905,7 @@ export function SettingsPanel({
                 <div className="min-w-0 flex-1">
                   <h2 className="text-sm font-semibold text-foreground">发件人配置</h2>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    管理认证 SMTP 与本机直投账号，授权码由 Windows 凭据加密保存
+                    管理认证 SMTP 发件账号，授权码由 Windows 凭据加密保存
                   </p>
                 </div>
                 <Button size="sm" className="shrink-0" onClick={() => openSenderSheet()}>
@@ -970,22 +922,16 @@ export function SettingsPanel({
                       尚未配置发件人
                     </p>
                     <p className="mt-1 text-[11px] text-muted-foreground">
-                      在撰写器内联快捷添加仅创建本机直投发件人；如需认证 SMTP 请点击右上角新增
+                      点击「新增发件人」配置 SMTP 服务器和授权码
                     </p>
                   </div>
                 ) : (
                   senders.map((sender) => {
-                    const isRelay = sender.deliveryMode === 'smtpRelay'
-                    const smtpEndpoint = isRelay
-                      ? formatSmtpEndpoint(
-                          sender.smtpHost,
-                          sender.smtpPort,
-                          sender.smtpSecurity
-                        )
-                      : null
-                    const canQuickTest =
-                      isRelay &&
-                      Boolean(sender.smtpHost && sender.smtpPort && sender.smtpUsername)
+                    const smtpEndpoint = formatSmtpEndpoint(
+                      sender.smtpHost,
+                      sender.smtpPort,
+                      sender.smtpSecurity
+                    )
                     return (
                       <div
                         key={sender.id}
@@ -993,12 +939,7 @@ export function SettingsPanel({
                       >
                         <div className="flex min-w-0 items-center gap-3">
                           <div
-                            className={cn(
-                              'flex h-8 w-8 shrink-0 items-center justify-center rounded-md border text-xs font-semibold',
-                              isRelay
-                                ? 'border-info/25 bg-info-subtle text-info-foreground'
-                                : 'border-border bg-muted/60 text-muted-foreground'
-                            )}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-info/25 bg-info-subtle text-xs font-semibold text-info-foreground"
                           >
                             {(sender.displayName || sender.email).slice(0, 1).toUpperCase()}
                           </div>
@@ -1010,18 +951,7 @@ export function SettingsPanel({
                               {sender.isDefault && (
                                 <Badge variant="cobalt">默认发件人</Badge>
                               )}
-                              {isRelay ? (
-                                <Badge variant="success" className="gap-1">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                                  认证 SMTP
-                                </Badge>
-                              ) : (
-                                <Badge variant="secondary" className="gap-1">
-                                  <span className="h-1.5 w-1.5 rounded-full border border-muted-foreground" />
-                                  本机直投
-                                </Badge>
-                              )}
-                              {isRelay && !sender.hasSmtpPassword && (
+                              {!sender.hasSmtpPassword && (
                                 <Badge variant="warning">待填授权码</Badge>
                               )}
                             </div>
@@ -1029,40 +959,28 @@ export function SettingsPanel({
                               <span className="truncate select-text tabular-mono">
                                 {sender.email}
                               </span>
-                              {isRelay ? (
-                                smtpEndpoint && (
-                                  <span className="tabular-mono text-[11px] text-muted-foreground/80">
-                                    · {smtpEndpoint}
-                                    {sender.smtpAllowInvalidTls
-                                      ? ' · 忽略自签名 TLS'
-                                      : ''}
-                                  </span>
-                                )
-                              ) : (
-                                <span className="text-[11px] text-muted-foreground/80">
-                                  · Direct MX 直连投递
-                                </span>
-                              )}
+                              <span className="tabular-mono text-[11px] text-muted-foreground/80">
+                                · {smtpEndpoint || '未配置 SMTP 服务器'}
+                                {sender.smtpAllowInvalidTls ? ' · 忽略自签名 TLS' : ''}
+                              </span>
                             </div>
                           </div>
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1">
-                          {canQuickTest && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={quickTestingSenderId === sender.id}
-                              onClick={() => void runQuickListSenderSmtpTest(sender)}
-                            >
-                              {quickTestingSenderId === sender.id ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <Wifi className="h-3.5 w-3.5" />
-                              )}
-                              测试连接
-                            </Button>
-                          )}
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={quickTestingSenderId !== null}
+                            onClick={() => void runQuickListSenderSmtpTest(sender)}
+                          >
+                            {quickTestingSenderId === sender.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Wifi className="h-3.5 w-3.5" />
+                            )}
+                            测试连接
+                          </Button>
                           {!sender.isDefault && (
                             <Button
                               variant="ghost"
@@ -1129,10 +1047,6 @@ export function SettingsPanel({
                   </div>
                 ) : (
                   recipients.map((rec) => {
-                    const directOverrideText = formatDirectOverride(
-                      rec.directHost,
-                      rec.directPort
-                    )
                     return (
                       <div
                         key={rec.id}
@@ -1163,14 +1077,6 @@ export function SettingsPanel({
                                 <Badge variant="secondary" className="gap-1">
                                   <span className="h-1.5 w-1.5 rounded-full border border-muted-foreground" />
                                   仅发信
-                                </Badge>
-                              )}
-                              {directOverrideText && (
-                                <Badge
-                                  variant="outline"
-                                  className="tabular-mono font-normal text-muted-foreground"
-                                >
-                                  直投 {directOverrideText}
                                 </Badge>
                               )}
                             </div>
@@ -1271,6 +1177,37 @@ export function SettingsPanel({
 
               {/* Windows Runtime Protection */}
               <Card className="divide-y divide-border">
+                <div className="px-5 py-3">
+                  <h2 className="mb-2 text-sm font-semibold text-foreground">Windows 运行保护</h2>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                      <span className="font-medium text-foreground">本地发信引擎</span>
+                      <Badge variant={engineStatus.ready ? 'success' : 'destructive'}>
+                        {engineStatus.ready ? '就绪' : '异常'}
+                      </Badge>
+                      <span className="tabular-mono text-muted-foreground">
+                        待发 {engineStatus.scheduledCount} 条 · 发送中 {engineStatus.sendingCount} 条
+                      </span>
+                      <span className="tabular-mono text-muted-foreground">
+                        上次检查：{formatDateTimeSec(engineStatus.lastCheckedAt)}
+                      </span>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={engineChecking}
+                      onClick={() => void onRecheckEngine()}
+                    >
+                      <RefreshCw className={cn('h-3.5 w-3.5', engineChecking && 'animate-spin')} />
+                      {engineChecking ? '检查中…' : '重新检查'}
+                    </Button>
+                  </div>
+                  {!engineStatus.ready && engineStatus.errorReason && (
+                    <p className="mt-1 break-words text-xs text-danger-foreground">
+                      {engineStatus.errorReason}
+                    </p>
+                  )}
+                </div>
                 <div className="flex items-center justify-between gap-4 px-5 py-4">
                   <div className="min-w-0 flex-1">
                     <div className="text-[13px] font-medium text-foreground">
@@ -1297,7 +1234,7 @@ export function SettingsPanel({
                       </Badge>
                     </div>
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                      队列存在待发任务时阻止系统休眠，与连接诊断状态实时同步
+                      队列存在待发任务时阻止系统休眠
                     </p>
                   </div>
                   <Switch
@@ -1360,134 +1297,29 @@ export function SettingsPanel({
                   </div>
                 </div>
               </Card>
+            </TabsContent>
 
-              {/* Software Update & About */}
-              <Card className="divide-y divide-border">
-                <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-sm font-semibold text-foreground">
-                        软件更新与关于
-                      </h2>
-                      <span className="text-xs font-medium text-muted-foreground">
-                        DMail
-                      </span>
-                      <Badge variant="secondary" className="tabular-mono">
-                        v{appVersion}
-                      </Badge>
-                      {hasAvailableUpdate ? (
-                        <Badge variant="cobalt" className="gap-1">
-                          <span className="h-1.5 w-1.5 rounded-full bg-info" />
-                          {updateStatusText || '发现新版本'}
-                        </Badge>
-                      ) : updateStatusText ? (
-                        <Badge
-                          variant={
-                            updateStatusText.includes('失败')
-                              ? 'destructive'
-                              : 'neutral'
-                          }
-                        >
-                          {updateStatusText}
-                        </Badge>
-                      ) : null}
-                    </div>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      检查 GitHub Releases 最新正式版并在应用内安全下载安装
-                    </p>
-                  </div>
+            {/* Tab 4: Software Updates & Changelog */}
+            <TabsContent value="updates" className="mt-6">
+              <SettingsUpdatesTab
+                appVersion={appVersion}
+                autoCheckUpdates={settings.autoCheckUpdates}
+                checkingUpdate={checkingUpdate}
+                updateBusy={updateBusy}
+                updateStatusText={updateStatusText}
+                hasAvailableUpdate={hasAvailableUpdate}
+                availableUpdateSummary={availableUpdateSummary}
+                onToggleAutoCheckUpdates={(checked) =>
+                  void onUpdateSettings({ autoCheckUpdates: checked })
+                }
+                onCheckUpdate={onCheckUpdate}
+                onOpenUpdateDialog={onOpenUpdateDialog}
+              />
+            </TabsContent>
 
-                  <div className="flex shrink-0 items-center gap-2">
-                    {hasAvailableUpdate ? (
-                      <>
-                        <Button
-                          type="button"
-                          variant="cobalt"
-                          size="sm"
-                          onClick={onOpenUpdateDialog}
-                        >
-                          <ArrowUpCircle className="h-3.5 w-3.5" />
-                          查看新版本并更新
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={updateBusy}
-                          onClick={onCheckUpdate}
-                        >
-                          {checkingUpdate ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <RefreshCw className="h-3.5 w-3.5" />
-                          )}
-                          重新检查
-                        </Button>
-                      </>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={updateBusy}
-                        onClick={onCheckUpdate}
-                      >
-                        {checkingUpdate ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <RefreshCw className="h-3.5 w-3.5" />
-                        )}
-                        {checkingUpdate ? '检查中…' : '检查更新'}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-4 px-5 py-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[13px] font-medium text-foreground">
-                      启动时自动检查更新
-                    </div>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      打开 DMail 时静默检查 GitHub Releases 是否有新版本，发现后弹窗提醒
-                    </p>
-                  </div>
-                  <Switch
-                    checked={settings.autoCheckUpdates}
-                    onCheckedChange={(checked) =>
-                      void onUpdateSettings({ autoCheckUpdates: checked })
-                    }
-                  />
-                </div>
-              </Card>
-
-              {/* Shortcuts Cheat Sheet */}
-              <Card className="p-5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                  <Keyboard className="h-4 w-4 text-muted-foreground" />
-                  键盘快捷键
-                </div>
-                <div className="mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-                  {[
-                    ['Ctrl + N', '打开专注撰写器'],
-                    ['Ctrl + 1 ~ 4', '切换待发队列 / 已发送 / 异常与取消 / 设置'],
-                    ['↑ / ↓', '在任务列表中上下切换选中记录'],
-                    ['E', '编辑当前选中的待发送预约'],
-                    ['Ctrl + Enter', '在撰写器中提交当前发送模式'],
-                    ['Esc', '逐层关闭浮层'],
-                  ].map(([keys, desc]) => (
-                    <div
-                      key={keys}
-                      className="flex items-center justify-between gap-3 rounded border border-border/70 bg-muted/25 px-3 py-2"
-                    >
-                      <span className="text-muted-foreground">{desc}</span>
-                      <kbd className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 tabular-mono text-[11px] font-medium text-foreground">
-                        {keys}
-                      </kbd>
-                    </div>
-                  ))}
-                </div>
-              </Card>
+            {/* Tab 5: Keyboard Shortcuts */}
+            <TabsContent value="shortcuts" className="mt-6">
+              <SettingsShortcutsTab />
             </TabsContent>
           </Tabs>
         </div>
@@ -1505,7 +1337,7 @@ export function SettingsPanel({
           <SheetHeader>
             <SheetTitle>{senderForm.id ? '编辑发件人' : '新增发件人'}</SheetTitle>
             <SheetDescription>
-              配置认证 SMTP 或本机直投，授权码由 Windows 凭据加密保存
+              配置认证 SMTP 发件账号，授权码由 Windows 凭据加密保存
             </SheetDescription>
           </SheetHeader>
 
@@ -1545,107 +1377,9 @@ export function SettingsPanel({
                 </div>
               </div>
 
-              {/* Delivery Mode Selector (compact 2-column radio cards with full WAI-ARIA keyboard support) */}
-              <div className="space-y-1.5">
-                <Label id="sender-delivery-mode-label">投递方式</Label>
-                <div
-                  role="radiogroup"
-                  aria-labelledby="sender-delivery-mode-label"
-                  className="grid grid-cols-2 gap-2"
-                >
-                  {(
-                    [
-                      {
-                        value: 'smtpRelay',
-                        title: '认证 SMTP',
-                        desc: '推荐，送达率高',
-                      },
-                      {
-                        value: 'directMx',
-                        title: '本机直投',
-                        desc: 'Direct MX 自建测试',
-                      },
-                    ] as Array<{
-                      value: SenderDeliveryMode
-                      title: string
-                      desc: string
-                    }>
-                  ).map((opt, idx, list) => {
-                    const active = senderForm.deliveryMode === opt.value
-                    return (
-                      <button
-                        key={opt.value}
-                        ref={(el) => {
-                          deliveryModeRefs.current[idx] = el
-                        }}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        tabIndex={active ? 0 : -1}
-                        onClick={() => handleSenderDeliveryModeChange(opt.value)}
-                        onKeyDown={(e) => {
-                          if (
-                            e.key === 'ArrowRight' ||
-                            e.key === 'ArrowDown' ||
-                            e.key === 'ArrowLeft' ||
-                            e.key === 'ArrowUp'
-                          ) {
-                            e.preventDefault()
-                            const delta =
-                              e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1
-                            const nextIdx = (idx + delta + list.length) % list.length
-                            handleSenderDeliveryModeChange(list[nextIdx].value)
-                            deliveryModeRefs.current[nextIdx]?.focus()
-                          }
-                        }}
-                        className={cn(
-                          'flex items-start gap-2 rounded-md border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
-                          active
-                            ? 'border-info/55 bg-info-subtle/75'
-                            : 'border-border bg-surface hover:bg-muted/40'
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            'mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border',
-                            active
-                              ? 'border-cobalt bg-cobalt'
-                              : 'border-muted-foreground/50 bg-surface'
-                          )}
-                        >
-                          {active && (
-                            <span className="h-1.5 w-1.5 rounded-full bg-cobalt-foreground" />
-                          )}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-medium text-foreground">
-                            {opt.title}
-                          </div>
-                          <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                            {opt.desc}
-                          </p>
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
+              <Separator />
 
-              {senderForm.deliveryMode === 'directMx' && (
-                <Alert variant="warning">
-                  <AlertTriangle />
-                  <AlertDescription>
-                    本机直投跳过发件邮局认证，适合自建或测试接收端；发往 QQ / 163 / Gmail 时容易被拒收或进垃圾箱。
-                  </AlertDescription>
-                </Alert>
-              )}
-
-              {/* Authenticated SMTP Configuration */}
-              {senderForm.deliveryMode === 'smtpRelay' && (
-                <>
-                  <Separator />
-
-                  <div className="space-y-3">
+              <div className="space-y-3">
                     {/* Section Title + Compact Provider Preset Pills */}
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
@@ -1915,9 +1649,7 @@ export function SettingsPanel({
                         </AlertDescription>
                       </Alert>
                     )}
-                  </div>
-                </>
-              )}
+              </div>
 
               <Separator />
 
@@ -1959,7 +1691,7 @@ export function SettingsPanel({
         </SheetContent>
       </Sheet>
 
-      {/* Single-layer Sheet: Add / Edit Recipient + Direct Override + Full IMAP Config */}
+      {/* Recipient and IMAP settings */}
       <Sheet
         open={recipientSheetOpen}
         onOpenChange={(open) => {
@@ -1973,7 +1705,7 @@ export function SettingsPanel({
               {recipientForm.id ? '编辑常用收件人' : '新增常用收件人'}
             </SheetTitle>
             <SheetDescription>
-              保存常用收件邮箱，按需配置直投覆盖或启用 IMAP 实到追踪
+              保存常用收件邮箱，按需启用 IMAP 实到追踪
             </SheetDescription>
           </SheetHeader>
 
@@ -2007,95 +1739,6 @@ export function SettingsPanel({
                   className="text-xs"
                 />
               </div>
-
-              <Separator />
-
-              {/* Advanced Collapsible: Custom Direct Target Override (collapsed by default) */}
-              <Collapsible
-                open={advancedDirectOpen}
-                onOpenChange={setAdvancedDirectOpen}
-              >
-                <CollapsibleTrigger asChild>
-                  <button
-                    type="button"
-                    className="flex w-full items-center justify-between gap-2 rounded-md py-1 text-left text-xs font-medium text-foreground transition-colors hover:text-foreground/80"
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <ServerCog className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate">自建 / 测试端直投覆盖（可选）</span>
-                      {hasDirectOverrideConfigured && (
-                        <Badge variant="outline" className="shrink-0">
-                          已配置
-                        </Badge>
-                      )}
-                    </span>
-                    <ChevronRight
-                      className={cn(
-                        'h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
-                        advancedDirectOpen && 'rotate-90'
-                      )}
-                    />
-                  </button>
-                </CollapsibleTrigger>
-
-                <CollapsibleContent>
-                  <div className="space-y-3 pt-3">
-                    <div className="grid grid-cols-[1fr_88px] gap-2.5">
-                      <div className="space-y-1.5">
-                        <Label htmlFor="direct-host">自定义目标主机</Label>
-                        <Input
-                          id="direct-host"
-                          value={recipientForm.directHost}
-                          onChange={(e) =>
-                            setRecipientForm((prev) => ({
-                              ...prev,
-                              directHost: e.target.value,
-                            }))
-                          }
-                          placeholder="留空按 MX 解析"
-                          className="tabular-mono text-xs"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="direct-port">自定义端口</Label>
-                        <Input
-                          id="direct-port"
-                          inputMode="numeric"
-                          value={recipientForm.directPort}
-                          onChange={(e) =>
-                            setRecipientForm((prev) => ({
-                              ...prev,
-                              directPort: e.target.value,
-                            }))
-                          }
-                          placeholder="默认 25"
-                          className="tabular-mono text-xs"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3 rounded-md border border-border/80 px-3 py-2.5">
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-foreground">
-                          忽略测试端自签名 TLS 证书
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-muted-foreground">
-                          仅用于内网或自建测试接收端 STARTTLS 证书校验豁免
-                        </div>
-                      </div>
-                      <Switch
-                        checked={recipientForm.allowInvalidTls}
-                        onCheckedChange={(checked) =>
-                          setRecipientForm((prev) => ({
-                            ...prev,
-                            allowInvalidTls: checked,
-                          }))
-                        }
-                      />
-                    </div>
-                  </div>
-                </CollapsibleContent>
-              </Collapsible>
 
               <Separator />
 
@@ -2344,20 +1987,17 @@ export function SettingsPanel({
                   <span className="tabular-mono font-medium text-foreground">
                     {deleteSenderTarget?.email}
                   </span>
-                  {deleteSenderTarget?.deliveryMode === 'smtpRelay' &&
-                  deleteSenderTarget?.hasSmtpPassword
+                  {deleteSenderTarget?.hasSmtpPassword
                     ? ' 及其保存的 SMTP 认证凭据'
                     : ''}
                   。删除后历史记录仍保留发件人快照。
                 </p>
-                {deleteSenderTarget?.deliveryMode === 'smtpRelay' && (
-                  <Alert variant="warning">
-                    <AlertTriangle />
-                    <AlertDescription>
-                      若该认证 SMTP 发件人当前存在待发送或发送中的预约，系统会阻止删除以保护凭据；请先取消或修改对应预约后再删除。
-                    </AlertDescription>
-                  </Alert>
-                )}
+                <Alert variant="warning">
+                  <AlertTriangle />
+                  <AlertDescription>
+                    若该发件人当前存在待发送或发送中的预约，系统会阻止删除；请先取消或修改对应预约后再删除。
+                  </AlertDescription>
+                </Alert>
                 {deleteSenderError && (
                   <Alert variant="destructive">
                     <XCircle />

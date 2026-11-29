@@ -68,6 +68,3 @@ pub use platform::{delete_imap_password, get_imap_password, set_imap_password, d
 pub fn has_imap_password(id: &str) -> Result<bool, String> {
     get_imap_password(id).map(|value| value.is_some_and(|s| !s.is_empty()))
 }
-pub fn has_smtp_password(id: &str) -> Result<bool, String> {
-    get_smtp_password(id).map(|value| value.is_some_and(|s| !s.is_empty()))
-}

@@ -1,9 +1,19 @@
-export type NavView = 'queue' | 'sent' | 'issues' | 'diagnostics' | 'settings'
-export type SettingsTab = 'senders' | 'recipients' | 'appearance'
+export type NavView = 'queue' | 'sent' | 'issues' | 'settings'
+export type SettingsTab =
+  | 'senders'
+  | 'recipients'
+  | 'appearance'
+  | 'updates'
+  | 'shortcuts'
+
+export interface AvailableUpdateSummary {
+  version: string
+  date?: string
+  body?: string
+}
 
 export interface WorkbenchFilter {
   issueStatus: 'all' | 'failed' | 'missed' | 'uncertain' | 'cancelled'
-  deliveryMode: 'all' | SenderDeliveryMode
   imapFilter: 'all' | 'found' | 'unverified'
 }
 
@@ -17,7 +27,6 @@ export type TaskStatus =
   | 'failed'
   | 'cancelled'
 
-export type SenderDeliveryMode = 'directMx' | 'smtpRelay'
 export type SmtpSecurity = 'ssl' | 'starttls' | 'none'
 
 export type ImapSecurity = 'ssl' | 'starttls'
@@ -35,11 +44,10 @@ export interface SenderRecord {
   email: string
   displayName?: string
   isDefault: boolean
-  deliveryMode: SenderDeliveryMode
-  smtpHost?: string
-  smtpPort?: number
+  smtpHost: string
+  smtpPort: number
   smtpSecurity: SmtpSecurity
-  smtpUsername?: string
+  smtpUsername: string
   smtpAllowInvalidTls: boolean
   hasSmtpPassword: boolean
   createdAt: number
@@ -51,11 +59,10 @@ export interface SenderInput {
   email: string
   displayName?: string
   isDefault: boolean
-  deliveryMode: SenderDeliveryMode
-  smtpHost?: string
-  smtpPort?: number
+  smtpHost: string
+  smtpPort: number
   smtpSecurity: SmtpSecurity
-  smtpUsername?: string
+  smtpUsername: string
   smtpAllowInvalidTls: boolean
   smtpPassword?: string
 }
@@ -81,9 +88,6 @@ export interface RecipientRecord {
   id: string
   email: string
   label?: string
-  directHost?: string
-  directPort?: number
-  allowInvalidTls: boolean
   imapEnabled: boolean
   imapHost?: string
   imapPort?: number
@@ -98,9 +102,6 @@ export interface RecipientInput {
   id?: string
   email: string
   label?: string
-  directHost?: string
-  directPort?: number
-  allowInvalidTls: boolean
   imapEnabled: boolean
   imapHost?: string
   imapPort?: number
@@ -124,17 +125,13 @@ export interface MailTask {
   senderId?: string
   senderEmail: string
   senderDisplayName?: string
-  deliveryMode: SenderDeliveryMode
-  smtpHost?: string
-  smtpPort?: number
+  smtpHost: string
+  smtpPort: number
   smtpSecurity: SmtpSecurity
-  smtpUsername?: string
+  smtpUsername: string
   smtpAllowInvalidTls: boolean
   recipientEmail: string
   recipientLabel?: string
-  directHost?: string
-  directPort?: number
-  allowInvalidTls: boolean
   subject: string
   body: string
   messageId: string
@@ -166,47 +163,12 @@ export interface AppSettings {
 
 export interface EngineStatus {
   ready: boolean
-  mode: 'direct_mx'
+  mode: 'smtp_relay'
   wakeLockActive: boolean
   scheduledCount: number
   sendingCount: number
   lastCheckedAt: number
   errorReason?: string
-}
-
-export interface NtpStatus {
-  status: 'ok' | 'warning' | 'error'
-  offsetMs?: number
-  server?: string
-  checkedAt: number
-  errorReason?: string
-}
-
-export interface SmtpProbeStep {
-  stage: 'mx' | 'tcp' | 'smtp'
-  status: 'ok' | 'failed' | 'skipped'
-  detail: string
-  durationMs?: number
-}
-
-export interface SmtpProbeRecord {
-  id: string
-  targetEmail: string
-  directHost?: string
-  directPort?: number
-  ok: boolean
-  failedStage?: string
-  summary: string
-  totalMs: number
-  steps: SmtpProbeStep[]
-  checkedAt: number
-}
-
-export interface SmtpProbeInput {
-  targetEmail: string
-  directHost?: string
-  directPort?: number
-  allowInvalidTls?: boolean
 }
 
 export interface ImapTestInput {
@@ -246,12 +208,10 @@ export interface UpdateTaskInput {
 
 export interface BootstrapState {
   engineStatus: EngineStatus
-  ntpStatus: NtpStatus
   settings: AppSettings
   senders: SenderRecord[]
   recipients: RecipientRecord[]
   tasks: MailTask[]
-  probeHistory: SmtpProbeRecord[]
 }
 
 export interface ExitConfirmPayload {
@@ -269,4 +229,8 @@ export interface RecipientSheetIntent {
   prefillEmail?: string
   forceEnableImap?: boolean
   returnToTaskId?: string
+}
+
+export interface SenderSheetIntent {
+  openCreate?: boolean
 }

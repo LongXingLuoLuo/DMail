@@ -8,6 +8,18 @@ const EDIT_ERROR: &str = "原预约已开始执行或状态已变更，无法修
 const CANCEL_ERROR: &str = "原预约已开始执行或状态已变更，无法取消";
 fn json<T: Serialize>(v: &T) -> Result<String> { serde_json::to_string(v).map_err(|e| e.to_string()) }
 fn parse<T: DeserializeOwned>(v: String) -> Result<T> { serde_json::from_str(&v).map_err(|e| e.to_string()) }
+fn parse_saved_relay<T: DeserializeOwned>(data: String) -> Result<T> {
+    if let Ok(record) = serde_json::from_str(&data) { return Ok(record); }
+    // Older rows may lack SMTP settings. Keep them readable without enabling delivery.
+    let mut value: serde_json::Value = parse(data)?;
+    if let Some(fields) = value.as_object_mut() {
+        for (key, default) in [("smtpHost", "".into()), ("smtpPort", 0.into()), ("smtpUsername", "".into())] {
+            let field = fields.entry(key).or_insert(serde_json::Value::Null);
+            if field.is_null() { *field = default; }
+        }
+    }
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
 fn now() -> i64 { chrono::Utc::now().timestamp_millis() }
 fn sql<T>(v: rusqlite::Result<T>) -> Result<T> { v.map_err(|e| e.to_string()) }
 
@@ -29,7 +41,7 @@ impl Database {
              CREATE TABLE IF NOT EXISTS recipients (id TEXT PRIMARY KEY, email TEXT NOT NULL COLLATE NOCASE UNIQUE, data TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS mail_tasks (id TEXT PRIMARY KEY, status TEXT NOT NULL, scheduled_at INTEGER, smtp_accepted_at INTEGER, failure_stage TEXT, failure_reason TEXT, smtp_transcript_json TEXT NOT NULL, imap_status TEXT NOT NULL, imap_reason TEXT, data TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS app_settings (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS smtp_probe_history (id TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, data TEXT NOT NULL);"
+             DROP TABLE IF EXISTS smtp_probe_history;"
         ))?;
         Ok(Self { connection: Mutex::new(connection) })
     }
@@ -43,31 +55,29 @@ impl Database {
         sql(self.conn()?.execute("INSERT INTO app_settings(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data", [json(settings)?]))?;
         Ok(())
     }
-    fn list<T: DeserializeOwned>(&self, query: &str) -> Result<Vec<T>> {
+    fn list<T>(&self, query: &str, decode: fn(String) -> Result<T>) -> Result<Vec<T>> {
         let c = self.conn()?;
         let mut stmt = sql(c.prepare(query))?;
         let rows = sql(stmt.query_map([], |row| row.get::<_, String>(0)))?;
-        rows.map(|v| parse(sql(v)?)).collect()
+        rows.map(|v| decode(sql(v)?)).collect()
     }
-    pub fn list_senders(&self) -> Result<Vec<SenderRecord>> { self.list("SELECT data FROM senders ORDER BY rowid") }
-    pub fn list_recipients(&self) -> Result<Vec<RecipientRecord>> { self.list("SELECT data FROM recipients ORDER BY rowid") }
-    pub fn list_tasks(&self) -> Result<Vec<MailTask>> { self.list("SELECT data FROM mail_tasks ORDER BY rowid DESC") }
-    pub fn list_probes(&self) -> Result<Vec<SmtpProbeRecord>> { self.list("SELECT data FROM smtp_probe_history ORDER BY checked_at DESC, rowid DESC") }
-    fn get<T: DeserializeOwned>(&self, query: &str, key: &str) -> Result<Option<T>> {
+    pub fn list_senders(&self) -> Result<Vec<SenderRecord>> { self.list("SELECT data FROM senders ORDER BY rowid", parse_saved_relay) }
+    pub fn list_recipients(&self) -> Result<Vec<RecipientRecord>> { self.list("SELECT data FROM recipients ORDER BY rowid", parse) }
+    pub fn list_tasks(&self) -> Result<Vec<MailTask>> { self.list("SELECT data FROM mail_tasks ORDER BY rowid DESC", parse_saved_relay) }
+    fn get<T>(&self, query: &str, key: &str, decode: fn(String) -> Result<T>) -> Result<Option<T>> {
         let c = self.conn()?;
         let data: Option<String> = sql(c.query_row(query, [key], |r| r.get(0)).optional())?;
-        data.map(parse).transpose()
+        data.map(decode).transpose()
     }
-    pub fn find_sender_by_email(&self, email: &str) -> Result<Option<SenderRecord>> { self.get("SELECT data FROM senders WHERE email=?1 COLLATE NOCASE", email) }
-    pub fn get_sender_by_id(&self, id: &str) -> Result<Option<SenderRecord>> { self.get("SELECT data FROM senders WHERE id=?1", id) }
+    pub fn find_sender_by_email(&self, email: &str) -> Result<Option<SenderRecord>> { self.get("SELECT data FROM senders WHERE email=?1 COLLATE NOCASE", email, parse_saved_relay) }
+    pub fn get_sender_by_id(&self, id: &str) -> Result<Option<SenderRecord>> { self.get("SELECT data FROM senders WHERE id=?1", id, parse_saved_relay) }
     pub fn has_active_relay_tasks_for_sender(&self, sender_id: &str, sender_email: &str) -> Result<bool> {
-        let tasks: Vec<MailTask> = self.list("SELECT data FROM mail_tasks WHERE status IN ('scheduled', 'sending')")?;
-        Ok(tasks.iter().any(|task| task.delivery_mode == SenderDeliveryMode::SmtpRelay &&
-            (task.sender_id.as_deref() == Some(sender_id) || (task.sender_id.is_none() && task.sender_email.eq_ignore_ascii_case(sender_email)))))
+        let connection = self.conn()?;
+        has_active_tasks_for_sender(&connection, sender_id, sender_email)
     }
-    pub fn find_recipient_by_email(&self, email: &str) -> Result<Option<RecipientRecord>> { self.get("SELECT data FROM recipients WHERE email=?1 COLLATE NOCASE", email) }
-    pub fn get_recipient_by_id(&self, id: &str) -> Result<Option<RecipientRecord>> { self.get("SELECT data FROM recipients WHERE id=?1", id) }
-    pub fn get_task(&self, id: &str) -> Result<Option<MailTask>> { self.get("SELECT data FROM mail_tasks WHERE id=?1", id) }
+    pub fn find_recipient_by_email(&self, email: &str) -> Result<Option<RecipientRecord>> { self.get("SELECT data FROM recipients WHERE email=?1 COLLATE NOCASE", email, parse) }
+    pub fn get_recipient_by_id(&self, id: &str) -> Result<Option<RecipientRecord>> { self.get("SELECT data FROM recipients WHERE id=?1", id, parse) }
+    pub fn get_task(&self, id: &str) -> Result<Option<MailTask>> { self.get("SELECT data FROM mail_tasks WHERE id=?1", id, parse_saved_relay) }
     pub fn delete_terminal_task(&self, id: &str) -> Result<()> {
         let mut c = self.conn()?;
         let tx = sql(c.transaction())?;
@@ -93,29 +103,21 @@ impl Database {
         let mut c = self.conn()?;
         let tx = sql(c.transaction())?;
         let data: Option<String> = sql(tx.query_row("SELECT data FROM senders WHERE id=?1", [id], |r| r.get(0)).optional())?;
-        let mut sender: SenderRecord = parse(data.ok_or("发件人不存在")?)?;
+        let mut sender: SenderRecord = parse_saved_relay(data.ok_or("发件人不存在")?)?;
         clear_default(&tx)?;
         sender.is_default = true;
         sql(tx.execute("UPDATE senders SET data=?1 WHERE id=?2", params![json(&sender)?, id]))?;
         sql(tx.commit())
     }
-    pub fn delete_sender(&self, id: &str) -> Result<()> { sql(self.conn()?.execute("DELETE FROM senders WHERE id=?1", [id]))?; Ok(()) }
+    pub fn delete_sender(&self, id: &str) -> Result<()> { self.delete_sender_if_no_active_relay(id).map(|_| ()) }
     pub fn delete_sender_if_no_active_relay(&self, id: &str) -> Result<Option<SenderRecord>> {
         let mut c = self.conn()?;
         let tx = sql(c.transaction())?;
         let data: Option<String> = sql(tx.query_row("SELECT data FROM senders WHERE id=?1", [id], |r| r.get(0)).optional())?;
         let Some(data) = data else { return Ok(None); };
-        let sender: SenderRecord = parse(data)?;
-        {
-            let mut stmt = sql(tx.prepare("SELECT data FROM mail_tasks WHERE status IN ('scheduled', 'sending')"))?;
-            let rows = sql(stmt.query_map([], |r| r.get::<_, String>(0)))?;
-            for row in rows {
-                let task: MailTask = parse(sql(row)?)?;
-                if task.delivery_mode == SenderDeliveryMode::SmtpRelay &&
-                    (task.sender_id.as_deref() == Some(id) || (task.sender_id.is_none() && task.sender_email.eq_ignore_ascii_case(&sender.email))) {
-                    return Err("存在使用该发件人认证 SMTP 的待发送或发送中任务，请先取消或修改预约后再删除".into());
-                }
-            }
+        let sender: SenderRecord = parse_saved_relay(data)?;
+        if has_active_tasks_for_sender(&tx, id, &sender.email)? {
+            return Err("存在使用该发件人认证 SMTP 的待发送或发送中任务，请先取消或修改预约后再删除".into());
         }
         sql(tx.execute("DELETE FROM senders WHERE id=?1", [id]))?;
         sql(tx.commit())?;
@@ -129,11 +131,9 @@ impl Database {
     pub fn insert_task(&self, task: &MailTask) -> Result<()> {
         let mut c = self.conn()?;
         let tx = sql(c.transaction())?;
-        if task.delivery_mode == SenderDeliveryMode::SmtpRelay {
-            if let Some(id) = &task.sender_id {
-                let exists: bool = sql(tx.query_row("SELECT EXISTS(SELECT 1 FROM senders WHERE id=?1)", [id], |r| r.get(0)))?;
-                if !exists { return Err("发件人不存在，无法创建 SMTP 任务".into()); }
-            }
+        if let Some(id) = &task.sender_id {
+            let exists: bool = sql(tx.query_row("SELECT EXISTS(SELECT 1 FROM senders WHERE id=?1)", [id], |r| r.get(0)))?;
+            if !exists { return Err("发件人不存在，无法创建 SMTP 任务".into()); }
         }
         sql(tx.execute("INSERT INTO mail_tasks(id,status,scheduled_at,smtp_accepted_at,failure_stage,failure_reason,smtp_transcript_json,imap_status,imap_reason,data) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)", params![task.id, status(task.status)?, task.scheduled_at, task.smtp_accepted_at, task.failure_stage, task.failure_reason, json(&task.smtp_transcript)?, imap(task.imap_status)?, task.imap_reason, json(task)?]))?;
         sql(tx.commit())
@@ -142,36 +142,24 @@ impl Database {
         let mut c = self.conn()?;
         let tx = sql(c.transaction())?;
         let data: Option<String> = sql(tx.query_row("SELECT data FROM mail_tasks WHERE id=?1 AND status='scheduled'", [id], |r| r.get(0)).optional())?;
-        let mut task: MailTask = parse(data.ok_or(EDIT_ERROR)?)?;
-        if !task.sender_email.eq_ignore_ascii_case(&input.sender_email) {
-        let value: Option<String> = sql(tx.query_row("SELECT data FROM senders WHERE email=?1 COLLATE NOCASE", [&input.sender_email], |r| r.get(0)).optional())?;
-        if let Some(sender) = value.map(parse::<SenderRecord>).transpose()? {
+        let mut task: MailTask = parse_saved_relay(data.ok_or(EDIT_ERROR)?)?;
+        // A saved task without a relay snapshot can be repaired without changing its sender address.
+        if !task.sender_email.eq_ignore_ascii_case(&input.sender_email)
+            || task.smtp_host.trim().is_empty() || task.smtp_port == 0 || task.smtp_username.trim().is_empty() {
+            let value: Option<String> = sql(tx.query_row("SELECT data FROM senders WHERE email=?1 COLLATE NOCASE", [&input.sender_email], |r| r.get(0)).optional())?;
+            let sender: SenderRecord = parse_saved_relay(value.ok_or("找不到对应的认证 SMTP 发件人")?)?;
             task.sender_id = Some(sender.id);
             task.sender_display_name = sender.display_name;
-            task.delivery_mode = sender.delivery_mode;
             task.smtp_host = sender.smtp_host;
             task.smtp_port = sender.smtp_port;
             task.smtp_security = sender.smtp_security;
             task.smtp_username = sender.smtp_username;
             task.smtp_allow_invalid_tls = sender.smtp_allow_invalid_tls;
-        } else {
-            task.sender_id = None;
-            task.sender_display_name = None;
-            task.delivery_mode = SenderDeliveryMode::DirectMx;
-            task.smtp_host = None;
-            task.smtp_port = None;
-            task.smtp_security = SmtpSecurity::Ssl;
-            task.smtp_username = None;
-            task.smtp_allow_invalid_tls = false;
-        }
         }
         if task.recipient_email != input.recipient_email {
             let value: Option<String> = sql(tx.query_row("SELECT data FROM recipients WHERE email=?1 COLLATE NOCASE", [&input.recipient_email], |r| r.get(0)).optional())?;
             let recipient = value.map(parse::<RecipientRecord>).transpose()?;
-            task.recipient_label = recipient.as_ref().and_then(|r| r.label.clone());
-            task.direct_host = recipient.as_ref().and_then(|r| r.direct_host.clone());
-            task.direct_port = recipient.as_ref().and_then(|r| r.direct_port);
-            task.allow_invalid_tls = recipient.as_ref().is_some_and(|r| r.allow_invalid_tls);
+            task.recipient_label = recipient.and_then(|r| r.label);
         }
         task.sender_email = input.sender_email.clone();
         task.recipient_email = input.recipient_email.clone();
@@ -198,7 +186,7 @@ impl Database {
         let tx = sql(c.transaction())?;
         let data: Option<String> = sql(tx.query_row("SELECT data FROM mail_tasks WHERE id=?1 AND status='scheduled' AND scheduled_at=?2", params![id, expected_scheduled_at], |r| r.get(0)).optional())?;
         let Some(data) = data else { return Ok(None); };
-        let mut task: MailTask = parse(data)?;
+        let mut task: MailTask = parse_saved_relay(data)?;
         task.status = TaskStatus::Sending;
         task.started_at = Some(started_at);
         task.updated_at = now();
@@ -220,7 +208,7 @@ impl Database {
         let tx = sql(c.transaction())?;
         let mut stmt = sql(tx.prepare("SELECT data FROM mail_tasks WHERE status='scheduled'"))?;
         let rows = sql(stmt.query_map([], |r| r.get::<_, String>(0)))?;
-        let mut tasks: Vec<MailTask> = rows.map(|v| parse(sql(v)?)).collect::<Result<_>>()?;
+        let mut tasks: Vec<MailTask> = rows.map(|v| parse_saved_relay(sql(v)?)).collect::<Result<_>>()?;
         drop(stmt);
         for task in &mut tasks {
             task.clock_jump_detected = true;
@@ -250,7 +238,7 @@ impl Database {
         let tx = sql(c.transaction())?;
         let data: Option<String> = sql(tx.query_row("SELECT data FROM mail_tasks WHERE id=?1 AND (?2 IS NULL OR status=?2) AND (?3 IS NULL OR scheduled_at=?3)", params![id, expected, expected_at], |r| r.get(0)).optional())?;
         let Some(data) = data else { return Ok(false); };
-        let mut task: MailTask = parse(data)?;
+        let mut task: MailTask = parse_saved_relay(data)?;
         update(&mut task);
         task.updated_at = now();
         let changed = sql(tx.execute("UPDATE mail_tasks SET status=?1,scheduled_at=?2,smtp_accepted_at=?3,failure_stage=?4,failure_reason=?5,smtp_transcript_json=?6,imap_status=?7,imap_reason=?8,data=?9 WHERE id=?10 AND (?11 IS NULL OR status=?11) AND (?12 IS NULL OR scheduled_at=?12)", params![status(task.status)?, task.scheduled_at, task.smtp_accepted_at, task.failure_stage, task.failure_reason, json(&task.smtp_transcript)?, imap(task.imap_status)?, task.imap_reason, json(&task)?, id, expected, expected_at]))? != 0;
@@ -260,16 +248,28 @@ impl Database {
     pub fn recover_on_startup(&self, now_ms: i64, missed_grace_seconds: i64) -> Result<(Vec<MailTask>, Vec<MailTask>)> {
         let mut c = self.conn()?;
         let tx = sql(c.transaction())?;
-        let mut stmt = sql(tx.prepare("SELECT data FROM mail_tasks"))?;
-        let rows = sql(stmt.query_map([], |r| r.get::<_, String>(0)))?;
-        let tasks: Vec<MailTask> = rows.map(|v| parse(sql(v)?)).collect::<Result<_>>()?;
+        let mut stmt = sql(tx.prepare("SELECT status, data FROM mail_tasks"))?;
+        let rows = sql(stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))))?;
+        let tasks = sql(rows.collect::<rusqlite::Result<Vec<_>>>())?;
         drop(stmt);
         let cutoff = now_ms.saturating_sub(missed_grace_seconds.max(0).saturating_mul(1000));
         let mut pending = Vec::new();
         let mut recovered = Vec::new();
-        for mut task in tasks {
+        for (saved_status, data) in tasks {
+            let legacy_direct_mx = if saved_status == "scheduled" {
+                let raw = serde_json::from_str::<serde_json::Value>(&data).map_err(|e| e.to_string())?;
+                raw.get("deliveryMode").and_then(|v| v.as_str()) == Some("directMx")
+            } else {
+                false
+            };
+            let mut task: MailTask = parse_saved_relay(data)?;
             let mut changed = false;
-            if task.status == TaskStatus::Sending {
+            if legacy_direct_mx {
+                task.status = TaskStatus::Failed;
+                task.failure_stage = Some("config".into());
+                task.failure_reason = Some("本机直投模式已移除，请改用认证 SMTP 重新发送".into());
+                changed = true;
+            } else if task.status == TaskStatus::Sending {
                 task.status = TaskStatus::Uncertain;
                 task.failure_reason = Some("应用在提交过程中异常退出，无法确认收件服务器是否已接受，不自动重发".into());
                 changed = true;
@@ -285,7 +285,7 @@ impl Database {
             }
             if changed {
                 task.updated_at = now_ms;
-                sql(tx.execute("UPDATE mail_tasks SET status=?1,failure_reason=?2,imap_status=?3,imap_reason=?4,data=?5 WHERE id=?6", params![status(task.status)?, task.failure_reason, imap(task.imap_status)?, task.imap_reason, json(&task)?, task.id]))?;
+                sql(tx.execute("UPDATE mail_tasks SET status=?1,failure_stage=?2,failure_reason=?3,imap_status=?4,imap_reason=?5,data=?6 WHERE id=?7", params![status(task.status)?, task.failure_stage, task.failure_reason, imap(task.imap_status)?, task.imap_reason, json(&task)?, task.id]))?;
                 recovered.push(task.clone());
             }
             if task.status == TaskStatus::Scheduled { pending.push(task); }
@@ -293,13 +293,18 @@ impl Database {
         sql(tx.commit())?;
         Ok((pending, recovered))
     }
-    pub fn insert_probe(&self, probe: &SmtpProbeRecord) -> Result<()> {
-        let mut c = self.conn()?;
-        let tx = sql(c.transaction())?;
-        sql(tx.execute("INSERT INTO smtp_probe_history(id,checked_at,data) VALUES(?1,?2,?3)", params![probe.id, probe.checked_at, json(probe)?]))?;
-        sql(tx.execute("DELETE FROM smtp_probe_history WHERE id NOT IN (SELECT id FROM smtp_probe_history ORDER BY checked_at DESC, rowid DESC LIMIT 20)", []))?;
-        sql(tx.commit())
+}
+fn has_active_tasks_for_sender(connection: &Connection, sender_id: &str, sender_email: &str) -> Result<bool> {
+    let mut stmt = sql(connection.prepare("SELECT data FROM mail_tasks WHERE status IN ('scheduled', 'sending')"))?;
+    let rows = sql(stmt.query_map([], |r| r.get::<_, String>(0)))?;
+    for row in rows {
+        let task: MailTask = parse_saved_relay(sql(row)?)?;
+        if task.sender_id.as_deref() == Some(sender_id)
+            || (task.sender_id.is_none() && task.sender_email.eq_ignore_ascii_case(sender_email)) {
+            return Ok(true);
+        }
     }
+    Ok(false)
 }
 fn status(value: TaskStatus) -> Result<String> { parse(json(&value)?) }
 fn imap(value: ImapTrackStatus) -> Result<String> { parse(json(&value)?) }
@@ -309,7 +314,7 @@ fn clear_default(tx: &Transaction<'_>) -> Result<()> {
     let entries = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())?;
     drop(stmt);
     for (id, data) in entries {
-        let mut sender: SenderRecord = parse(data)?;
+        let mut sender: SenderRecord = parse_saved_relay(data)?;
         if sender.is_default {
             sender.is_default = false;
             sql(tx.execute("UPDATE senders SET data=?1 WHERE id=?2", params![json(&sender)?, id]))?;
@@ -328,7 +333,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("dmail-readonly-{}.sqlite3", uuid::Uuid::new_v4()));
         assert!(Database::open_read_only(&path).is_err());
         assert!(!path.exists());
-        let recipient = RecipientRecord { id: "r".into(), email: "r@example.org".into(), label: None, direct_host: None, direct_port: None, allow_invalid_tls: false, imap_enabled: false, imap_host: None, imap_port: None, imap_security: ImapSecurity::Ssl, imap_username: None, has_imap_password: false, created_at: 1, updated_at: 1 };
+        let recipient = RecipientRecord { id: "r".into(), email: "r@example.org".into(), label: None, imap_enabled: false, imap_host: None, imap_port: None, imap_security: ImapSecurity::Ssl, imap_username: None, has_imap_password: false, created_at: 1, updated_at: 1 };
         {
             let db = Database::open(&path).unwrap();
             db.upsert_recipient(&recipient).unwrap();
@@ -348,16 +353,16 @@ mod tests {
     }
     fn sender(id: &str, email: &str) -> SenderRecord {
         SenderRecord { id: id.into(), email: email.into(), display_name: None, is_default: false, created_at: 1, updated_at: 1,
-            delivery_mode: SenderDeliveryMode::DirectMx, smtp_host: None, smtp_port: None, smtp_security: SmtpSecurity::Ssl,
-            smtp_username: None, smtp_allow_invalid_tls: false, has_smtp_password: false }
+            smtp_host: "smtp.example.com".into(), smtp_port: 465, smtp_security: SmtpSecurity::Ssl,
+            smtp_username: email.into(), smtp_allow_invalid_tls: false, has_smtp_password: true }
     }
     fn task(id: &str, status: TaskStatus, at: Option<i64>) -> MailTask {
         MailTask {
             id: id.into(), mode: TaskMode::Scheduled, status, sender_email: "sender@example.com".into(),
-            sender_id: None, delivery_mode: SenderDeliveryMode::DirectMx, smtp_host: None, smtp_port: None, smtp_security: SmtpSecurity::Ssl, smtp_username: None, smtp_allow_invalid_tls: false,
+            sender_id: None, smtp_host: "smtp.example.com".into(), smtp_port: 465, smtp_security: SmtpSecurity::Ssl,
+            smtp_username: "sender@example.com".into(), smtp_allow_invalid_tls: false,
             sender_display_name: Some("Original".into()), recipient_email: "recipient@example.com".into(),
-            recipient_label: None, direct_host: Some("mx.example.com".into()), direct_port: Some(25),
-            allow_invalid_tls: false, subject: "subject".into(), body: "body".into(), message_id: "<id@example.com>".into(),
+            recipient_label: None, subject: "subject".into(), body: "body".into(), message_id: "<id@example.com>".into(),
             timezone: "UTC".into(), scheduled_at: at, started_at: None, smtp_accepted_at: None,
             imap_received_at: None, imap_folder: None, imap_status: ImapTrackStatus::NotConfigured,
             imap_reason: None, clock_jump_detected: false, clock_jump_note: None, failure_stage: None,
@@ -393,9 +398,9 @@ mod tests {
         let settings = AppSettings { close_to_tray: false, ..AppSettings::default() };
         db.save_settings(&settings).unwrap();
         assert_eq!(db.get_settings().unwrap(), settings);
-        let mut sender = SenderRecord { id: "s".into(), email: "sender@example.com".into(), display_name: Some("Original".into()), is_default: true, created_at: 1, updated_at: 1, delivery_mode: SenderDeliveryMode::DirectMx, smtp_host: None, smtp_port: None, smtp_security: SmtpSecurity::Ssl, smtp_username: None, smtp_allow_invalid_tls: false, has_smtp_password: false };
+        let mut sender = SenderRecord { display_name: Some("Original".into()), is_default: true, ..sender("s", "sender@example.com") };
         db.upsert_sender(&sender).unwrap();
-        let recipient = RecipientRecord { id: "r".into(), email: "recipient@example.com".into(), label: None, direct_host: Some("mx.example.com".into()), direct_port: Some(25), allow_invalid_tls: false, imap_enabled: false, imap_host: None, imap_port: None, imap_security: ImapSecurity::Ssl, imap_username: None, has_imap_password: false, created_at: 1, updated_at: 1 };
+        let recipient = RecipientRecord { id: "r".into(), email: "recipient@example.com".into(), label: None, imap_enabled: false, imap_host: None, imap_port: None, imap_security: ImapSecurity::Ssl, imap_username: None, has_imap_password: false, created_at: 1, updated_at: 1 };
         db.upsert_recipient(&recipient).unwrap();
         let snapshot = task("t", TaskStatus::Scheduled, Some(100));
         db.insert_task(&snapshot).unwrap();
@@ -405,6 +410,7 @@ mod tests {
         assert_eq!(db.get_task("t").unwrap().unwrap(), snapshot);
         assert_eq!(db.find_sender_by_email("SENDER@example.com").unwrap(), Some(sender));
         assert!(db.find_recipient_by_email("recipient@example.com").unwrap().is_none());
+        db.cancel_scheduled_task("t").unwrap();
         db.delete_sender("s").unwrap();
         assert!(db.list_senders().unwrap().is_empty());
     }
@@ -412,24 +418,37 @@ mod tests {
     fn edit_refreshes_only_changed_addresses() {
         let db = Database::open_in_memory().unwrap();
         db.insert_task(&task("t", TaskStatus::Scheduled, Some(100))).unwrap();
-        db.upsert_sender(&SenderRecord { id: "s".into(), email: "new@example.com".into(), display_name: Some("New".into()), is_default: false, created_at: 1, updated_at: 1, delivery_mode: SenderDeliveryMode::DirectMx, smtp_host: None, smtp_port: None, smtp_security: SmtpSecurity::Ssl, smtp_username: None, smtp_allow_invalid_tls: false, has_smtp_password: false }).unwrap();
-        db.upsert_recipient(&RecipientRecord { id: "r".into(), email: "new-recipient@example.com".into(), label: Some("New recipient".into()), direct_host: Some("new.mx".into()), direct_port: Some(2525), allow_invalid_tls: true, imap_enabled: false, imap_host: None, imap_port: None, imap_security: ImapSecurity::Ssl, imap_username: None, has_imap_password: false, created_at: 1, updated_at: 1 }).unwrap();
+        let replacement = SenderRecord {
+            display_name: Some("New".into()), smtp_host: "new.smtp.example.com".into(),
+            smtp_port: 587, smtp_security: SmtpSecurity::Starttls, smtp_allow_invalid_tls: true,
+            ..sender("s", "new@example.com")
+        };
+        db.upsert_sender(&replacement).unwrap();
+        db.upsert_recipient(&RecipientRecord { id: "r".into(), email: "new-recipient@example.com".into(), label: Some("New recipient".into()), imap_enabled: false, imap_host: None, imap_port: None, imap_security: ImapSecurity::Ssl, imap_username: None, has_imap_password: false, created_at: 1, updated_at: 1 }).unwrap();
         let mut input = UpdateTaskInput { sender_email: "sender@example.com".into(), recipient_email: "recipient@example.com".into(), subject: "x".into(), body: "x".into(), timezone: "UTC".into(), scheduled_at: 200 };
         db.update_scheduled_task("t", &input).unwrap();
         let same = db.get_task("t").unwrap().unwrap();
         assert_eq!(same.sender_display_name.as_deref(), Some("Original"));
-        assert_eq!(same.direct_host.as_deref(), Some("mx.example.com"));
+        assert_eq!(same.smtp_host, "smtp.example.com");
         input.sender_email = "new@example.com".into(); input.recipient_email = "new-recipient@example.com".into();
         db.update_scheduled_task("t", &input).unwrap();
         let changed = db.get_task("t").unwrap().unwrap();
         assert_eq!(changed.sender_display_name.as_deref(), Some("New"));
         assert_eq!(changed.recipient_label.as_deref(), Some("New recipient"));
-        assert_eq!(changed.direct_host.as_deref(), Some("new.mx"));
-        assert_eq!(changed.direct_port, Some(2525)); assert!(changed.allow_invalid_tls);
+        assert_eq!(changed.sender_id.as_deref(), Some(replacement.id.as_str()));
+        assert_eq!(changed.smtp_host, replacement.smtp_host);
+        assert_eq!(changed.smtp_port, replacement.smtp_port);
+        assert_eq!(changed.smtp_security, replacement.smtp_security);
+        assert_eq!(changed.smtp_username, replacement.smtp_username);
+        assert!(changed.smtp_allow_invalid_tls);
         input.sender_email = "missing@example.com".into(); input.recipient_email = "missing@example.com".into();
+        assert_eq!(db.update_scheduled_task("t", &input).unwrap_err(), "找不到对应的认证 SMTP 发件人");
+        assert_eq!(db.get_task("t").unwrap(), Some(changed));
+        input.sender_email = replacement.email;
         db.update_scheduled_task("t", &input).unwrap();
         let cleared = db.get_task("t").unwrap().unwrap();
-        assert!(cleared.sender_display_name.is_none() && cleared.recipient_label.is_none() && cleared.direct_host.is_none() && cleared.direct_port.is_none() && !cleared.allow_invalid_tls);
+        assert!(cleared.recipient_label.is_none());
+        assert_eq!(cleared.smtp_host, replacement.smtp_host);
     }
     #[test]
     fn clock_jump_survives_edit_and_claim() {
@@ -437,7 +456,7 @@ mod tests {
         db.insert_task(&task("a", TaskStatus::Scheduled, Some(100))).unwrap();
         db.insert_task(&task("b", TaskStatus::Scheduled, Some(200))).unwrap();
         assert_eq!(db.mark_scheduled_clock_jump("jump").unwrap().len(), 2);
-        let edit = UpdateTaskInput { sender_email: "a".into(), recipient_email: "b".into(), subject: "c".into(), body: "d".into(), timezone: "UTC".into(), scheduled_at: 300 };
+        let edit = UpdateTaskInput { sender_email: "sender@example.com".into(), recipient_email: "b".into(), subject: "c".into(), body: "d".into(), timezone: "UTC".into(), scheduled_at: 300 };
         db.update_scheduled_task("a", &edit).unwrap();
         let claimed = db.claim_task_snapshot("a", 300, 300).unwrap().unwrap();
         assert!(claimed.clock_jump_detected);
@@ -453,22 +472,30 @@ mod tests {
         assert_eq!(serde_json::from_value::<MailTask>(value).unwrap(), task);
     }
     #[test]
-    fn legacy_sender_and_task_default_relay_fields() {
-        let sender: SenderRecord = serde_json::from_value(serde_json::json!({
+    fn legacy_rows_keep_history_without_usable_smtp_settings() {
+        let db = Database::open_in_memory().unwrap();
+        let sender = serde_json::json!({
             "id": "s", "email": "sender@example.com", "isDefault": false,
             "createdAt": 1, "updatedAt": 1
-        })).unwrap();
-        assert_eq!(sender.delivery_mode, SenderDeliveryMode::DirectMx);
-        assert_eq!(sender.smtp_security, SmtpSecurity::Ssl);
-        assert!(!sender.has_smtp_password);
-        let mut value = serde_json::to_value(task("legacy", TaskStatus::Scheduled, Some(100))).unwrap();
-        let object = value.as_object_mut().unwrap();
-        for field in ["senderId", "deliveryMode", "smtpHost", "smtpPort", "smtpSecurity", "smtpUsername", "smtpAllowInvalidTls"] {
-            object.remove(field);
+        });
+        let task = task("legacy", TaskStatus::Accepted, Some(100));
+        db.insert_task(&task).unwrap();
+        let mut data = serde_json::to_value(task).unwrap();
+        data.as_object_mut().unwrap().remove("smtpHost");
+        data["smtpPort"] = serde_json::Value::Null;
+        data.as_object_mut().unwrap().remove("smtpUsername");
+        assert!(serde_json::from_value::<SenderRecord>(sender.clone()).is_err());
+        assert!(serde_json::from_value::<MailTask>(data.clone()).is_err());
+        {
+            let connection = db.conn().unwrap();
+            connection.execute("INSERT INTO senders VALUES ('s', 'sender@example.com', ?1)", [sender.to_string()]).unwrap();
+            connection.execute("UPDATE mail_tasks SET data=?1 WHERE id='legacy'", [data.to_string()]).unwrap();
         }
-        let legacy: MailTask = serde_json::from_value(value).unwrap();
-        assert_eq!(legacy.delivery_mode, SenderDeliveryMode::DirectMx);
-        assert_eq!(legacy.smtp_security, SmtpSecurity::Ssl);
+        let sender = db.list_senders().unwrap().pop().unwrap();
+        assert!(sender.smtp_host.is_empty() && sender.smtp_username.is_empty() && sender.smtp_port == 0);
+        let history = db.list_tasks().unwrap().pop().unwrap();
+        assert_eq!(history.status, TaskStatus::Accepted);
+        assert!(history.smtp_host.is_empty() && history.smtp_username.is_empty() && history.smtp_port == 0);
     }
     #[test]
     fn delete_sender_atomically_checks_active_relay_tasks() {
@@ -476,8 +503,8 @@ mod tests {
         let record = sender("s", "sender@example.com");
         db.upsert_sender(&record).unwrap();
         let mut entry = task("t", TaskStatus::Scheduled, Some(100));
-        entry.delivery_mode = SenderDeliveryMode::SmtpRelay;
         entry.sender_id = Some("s".into());
+        assert!(db.insert_task(&MailTask { sender_id: Some("missing".into()), ..entry.clone() }).is_err());
         db.insert_task(&entry).unwrap();
         assert!(db.delete_sender_if_no_active_relay("s").is_err());
         assert_eq!(db.get_sender_by_id("s").unwrap(), Some(record.clone()));
@@ -491,31 +518,25 @@ mod tests {
         db.upsert_sender(&sender("s", "sender@example.com")).unwrap();
         let mut entry = task("t", TaskStatus::Scheduled, Some(100));
         entry.sender_id = Some("s".into());
-        entry.delivery_mode = SenderDeliveryMode::SmtpRelay;
-        entry.smtp_host = Some("old.example".into());
+        entry.smtp_host = "old.example".into();
         db.insert_task(&entry).unwrap();
         let edit = UpdateTaskInput { sender_email: "SENDER@example.com".into(), recipient_email: entry.recipient_email.clone(), subject: "x".into(), body: "x".into(), timezone: "UTC".into(), scheduled_at: 200 };
         db.update_scheduled_task("t", &edit).unwrap();
         let updated = db.get_task("t").unwrap().unwrap();
-        assert_eq!(updated.delivery_mode, SenderDeliveryMode::SmtpRelay);
-        assert_eq!(updated.smtp_host.as_deref(), Some("old.example"));
+        assert_eq!(updated.smtp_host, "old.example");
         assert_eq!(updated.sender_id.as_deref(), Some("s"));
     }
     #[test]
     fn active_relay_sender_tasks_match_id_or_legacy_email() {
         for status in [TaskStatus::Scheduled, TaskStatus::Sending, TaskStatus::Accepted, TaskStatus::Cancelled] {
-            for mode in [SenderDeliveryMode::SmtpRelay, SenderDeliveryMode::DirectMx] {
-                for sender_id in [Some("s"), None, Some("other")] {
-                    let db = Database::open_in_memory().unwrap();
-                    if let Some(id) = sender_id { db.upsert_sender(&sender(id, "sender@example.com")).unwrap(); }
-                    let mut entry = task("t", status, Some(100));
-                    entry.delivery_mode = mode;
-                    entry.sender_id = sender_id.map(str::to_owned);
-                    db.insert_task(&entry).unwrap();
-                    let expected = matches!(status, TaskStatus::Scheduled | TaskStatus::Sending)
-                        && mode == SenderDeliveryMode::SmtpRelay && sender_id != Some("other");
-                    assert_eq!(db.has_active_relay_tasks_for_sender("s", "SENDER@example.com").unwrap(), expected);
-                }
+            for sender_id in [Some("s"), None, Some("other")] {
+                let db = Database::open_in_memory().unwrap();
+                if let Some(id) = sender_id { db.upsert_sender(&sender(id, "sender@example.com")).unwrap(); }
+                let mut entry = task("t", status, Some(100));
+                entry.sender_id = sender_id.map(str::to_owned);
+                db.insert_task(&entry).unwrap();
+                let expected = matches!(status, TaskStatus::Scheduled | TaskStatus::Sending) && sender_id != Some("other");
+                assert_eq!(db.has_active_relay_tasks_for_sender("s", "SENDER@example.com").unwrap(), expected);
             }
         }
     }
@@ -536,7 +557,7 @@ mod tests {
     fn changed_schedule_cannot_be_claimed_or_missed_using_stale_time() {
         let db = Database::open_in_memory().unwrap();
         db.insert_task(&task("t", TaskStatus::Scheduled, Some(100))).unwrap();
-        let edit = UpdateTaskInput { sender_email: "a".into(), recipient_email: "b".into(), subject: "c".into(), body: "d".into(), timezone: "UTC".into(), scheduled_at: 200 };
+        let edit = UpdateTaskInput { sender_email: "sender@example.com".into(), recipient_email: "b".into(), subject: "c".into(), body: "d".into(), timezone: "UTC".into(), scheduled_at: 200 };
         db.update_scheduled_task("t", &edit).unwrap();
         assert!(!db.claim_task_for_sending("t", 100, 100, false, None).unwrap());
         assert!(!db.mark_task_missed("t", 100, "late", false, None).unwrap());
@@ -560,14 +581,34 @@ mod tests {
         assert_eq!(db.get_task("polling").unwrap().unwrap().imap_status, ImapTrackStatus::NotFound);
     }
     #[test]
-    fn probes_trim_to_latest_twenty() {
+    fn recovery_fails_legacy_direct_mx_even_with_a_relay_snapshot() {
         let db = Database::open_in_memory().unwrap();
-        for i in 0..25 {
-            db.insert_probe(&SmtpProbeRecord { id: i.to_string(), target_email: "x@y".into(), direct_host: None, direct_port: None, ok: true, failed_stage: None, summary: String::new(), total_ms: 0, steps: vec![], checked_at: i }).unwrap();
+        let sender = sender("s", "sender@example.com");
+        db.upsert_sender(&sender).unwrap();
+        let legacy = task("legacy", TaskStatus::Scheduled, Some(11_000));
+        db.insert_task(&legacy).unwrap();
+        let mut data = serde_json::to_value(&legacy).unwrap();
+        data["deliveryMode"] = "directMx".into();
+        {
+            let connection = db.conn().unwrap();
+            connection.execute("UPDATE mail_tasks SET data=?1 WHERE id='legacy'", [data.to_string()]).unwrap();
         }
-        let probes = db.list_probes().unwrap();
-        assert_eq!(probes.len(), 20);
-        assert_eq!(probes.first().unwrap().checked_at, 24);
-        assert_eq!(probes.last().unwrap().checked_at, 5);
+        assert!(db.has_active_relay_tasks_for_sender(&sender.id, &sender.email).unwrap());
+
+        let (pending, recovered) = db.recover_on_startup(10_000, 5).unwrap();
+        assert!(pending.is_empty());
+        assert_eq!(recovered.len(), 1);
+        let task = db.get_task("legacy").unwrap().unwrap();
+        assert_eq!(task, recovered[0]);
+        assert_eq!(task.status, TaskStatus::Failed);
+        assert_eq!(task.failure_stage.as_deref(), Some("config"));
+        let reason = "本机直投模式已移除，请改用认证 SMTP 重新发送";
+        assert_eq!(task.failure_reason.as_deref(), Some(reason));
+        assert!(!db.has_active_relay_tasks_for_sender(&sender.id, &sender.email).unwrap());
+        let columns: (String, String, String) = db.conn().unwrap().query_row(
+            "SELECT status, failure_stage, failure_reason FROM mail_tasks WHERE id='legacy'",
+            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(columns, ("failed".into(), "config".into(), reason.into()));
     }
 }

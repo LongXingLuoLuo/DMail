@@ -1,7 +1,6 @@
 import type {
   ImapSecurity,
   MailTask,
-  SmtpProbeStep,
   SmtpSecurity,
   SmtpTranscriptEntry,
   TaskStatus,
@@ -168,21 +167,11 @@ export function getTaskArrivalDriftSec(task: MailTask): number | undefined {
   return receivedSec - baseSec
 }
 
-export function formatDirectOverride(host?: string, port?: number): string | null {
-  const trimmed = host?.trim()
-  if (!trimmed && !port) return null
-  if (trimmed) {
-    return `${trimmed}:${port ?? 25}`
-  }
-  return `MX:${port}`
-}
-
 export function formatImapSecurityLabel(security: ImapSecurity): string {
   return security === 'ssl' ? 'SSL/TLS' : 'STARTTLS'
 }
 
 const SMTP_STAGE_LABELS: Record<string, string> = {
-  mx: 'MX 域名解析',
   tcp: 'TCP 建连',
   tls: 'TLS 加密握手',
   greeting: '服务器欢迎语',
@@ -239,7 +228,6 @@ export function summarizeSmtpTiming(
     const stage = entry.stage.trim().toLowerCase()
     const ms = Number.isFinite(entry.durationMs) ? Math.max(0, entry.durationMs) : 0
     if (
-      stage === 'mx' ||
       stage === 'tcp' ||
       stage === 'tls' ||
       stage === 'greeting' ||
@@ -493,12 +481,6 @@ export function getImapPresetForEmail(email: string): ImapPreset | null {
   if (at < 0) return null
   const domain = email.trim().toLowerCase().slice(at + 1)
   return DOMAIN_IMAP_PRESETS[domain] ?? null
-}
-
-export const PROBE_STAGE_TITLE: Record<SmtpProbeStep['stage'], string> = {
-  mx: '1. MX 解析',
-  tcp: '2. TCP 建连',
-  smtp: '3. SMTP 握手',
 }
 
 export const STATUS_META: Record<

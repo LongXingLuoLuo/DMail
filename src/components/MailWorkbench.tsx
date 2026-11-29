@@ -52,13 +52,11 @@ import {
   formatDatePart,
   formatDateTimeMs,
   formatDateTimeSec,
-  formatDirectOverride,
   formatImapFolderLabel,
   formatSignedMs,
   formatSignedSec,
   formatSmtpSecurityLabel,
   formatSmtpStageLabel,
-  getDefaultSmtpPort,
   getSmtpAckResponse,
   getTaskArrivalDriftSec,
   getTaskBaseTimestamp,
@@ -72,7 +70,6 @@ import { cn } from '@/lib/utils'
 import type {
   MailTask,
   RecipientRecord,
-  SenderDeliveryMode,
   WorkbenchFilter,
 } from '@/types/dmail'
 
@@ -140,15 +137,6 @@ const ISSUE_STATUS_OPTIONS: Array<{
   { value: 'missed', label: '已错过' },
   { value: 'uncertain', label: '待确认' },
   { value: 'cancelled', label: '已取消' },
-]
-
-const DELIVERY_MODE_OPTIONS: Array<{
-  value: 'all' | SenderDeliveryMode
-  label: string
-}> = [
-  { value: 'all', label: '全部' },
-  { value: 'smtpRelay', label: '认证 SMTP' },
-  { value: 'directMx', label: '本机直投' },
 ]
 
 const IMAP_FILTER_OPTIONS: Array<{
@@ -275,19 +263,14 @@ export function MailWorkbench({
     return counts
   }, [allTasks])
 
-  const activeFilterCount = React.useMemo(() => {
-    let count = 0
-    if (mode === 'issues' && filter.issueStatus !== 'all') count += 1
-    if (filter.deliveryMode !== 'all') count += 1
-    if (mode === 'sent' && filter.imapFilter !== 'all') count += 1
-    return count
-  }, [mode, filter])
+  const hasActiveFilter =
+    (mode === 'issues' && filter.issueStatus !== 'all') ||
+    (mode === 'sent' && filter.imapFilter !== 'all')
 
   const handleResetFilter = () => {
     onFilterChange({
       ...filter,
       issueStatus: mode === 'issues' ? 'all' : filter.issueStatus,
-      deliveryMode: 'all',
       imapFilter: mode === 'sent' ? 'all' : filter.imapFilter,
     })
   }
@@ -381,21 +364,15 @@ export function MailWorkbench({
     const triggerDriftMs = getTaskTriggerDriftMs(task)
     const smtpDurationMs = getTaskSmtpDurationMs(task)
     const arrivalDriftSec = getTaskArrivalDriftSec(task)
-    const isSmtpRelay = task.deliveryMode === 'smtpRelay'
-    const smtpPortResolved = task.smtpPort ?? getDefaultSmtpPort(task.smtpSecurity)
-    const smtpRouteText = isSmtpRelay
-      ? `认证 SMTP · ${task.smtpHost || '未配置主机'}:${smtpPortResolved}（${formatSmtpSecurityLabel(task.smtpSecurity)}）${
+    const smtpHost = task.smtpHost.trim()
+    const compactRouteText = smtpHost
+      ? `认证 SMTP · ${smtpHost}:${task.smtpPort}`
+      : '路由未记录'
+    const smtpRouteText = smtpHost
+      ? `${compactRouteText}（${formatSmtpSecurityLabel(task.smtpSecurity)}）${
           task.smtpAllowInvalidTls ? '（忽略自签名 TLS）' : ''
         }`
-      : null
-    const overrideText = !isSmtpRelay
-      ? formatDirectOverride(task.directHost, task.directPort)
-      : null
-    const compactRouteText = isSmtpRelay
-      ? `认证 SMTP · ${task.smtpHost || '中继'}:${smtpPortResolved}`
-      : overrideText
-        ? `直投 ${overrideText}`
-        : '本机直投'
+      : compactRouteText
     const shortTaskId =
       task.id.length > 12
         ? task.id.slice(0, 8).toUpperCase()
@@ -493,12 +470,10 @@ export function MailWorkbench({
       if (task.status === 'scheduled') {
         return currentlyEnabled
           ? `已启用 IMAP（${profile?.imapHost || '已配置'}），发信后将自动轮询实到时间`
-          : `该收件人未启用 IMAP 实到时间追踪，到点将照常${isSmtpRelay ? '经认证 SMTP 发信' : '直投发信'}`
+          : '该收件人未启用 IMAP 实到时间追踪，到点将照常经认证 SMTP 发信'
       }
       if (task.status === 'sending') {
-        return isSmtpRelay
-          ? '正在经认证 SMTP 提交发送，等待服务器最终回复后开始追踪'
-          : '正在直投发送，等待 SMTP 最终回复后开始追踪'
+        return '正在经认证 SMTP 提交发送，等待服务器最终回复后开始追踪'
       }
       if (task.status === 'accepted') {
         if (task.imapStatus === 'polling') {
@@ -536,10 +511,7 @@ export function MailWorkbench({
         const total =
           smtpDurationMs ??
           smtpTiming.connectMs + smtpTiming.authMs + smtpTiming.deliverMs
-        if (isSmtpRelay || smtpTiming.authMs > 0) {
-          return `总耗时 ${total} ms（连接/TLS ${smtpTiming.connectMs} ms · 认证 ${smtpTiming.authMs} ms · 提交 ${smtpTiming.deliverMs} ms）`
-        }
-        return `总耗时 ${total} ms（连接/握手 ${smtpTiming.connectMs} ms · 提交 ${smtpTiming.deliverMs} ms）`
+        return `总耗时 ${total} ms（连接/TLS ${smtpTiming.connectMs} ms · 认证 ${smtpTiming.authMs} ms · 提交 ${smtpTiming.deliverMs} ms）`
       }
       return `投递耗时 ${smtpDurationMs ?? 0} ms`
     })()
@@ -559,9 +531,7 @@ export function MailWorkbench({
         return '等待最终回复时连接中断（结果待确认，系统不会自动重发）'
       }
       if (task.status === 'sending') {
-        return isSmtpRelay
-          ? '正在等待中继 SMTP 服务器最终应答…'
-          : '正在等待目标 SMTP 服务器最终应答…'
+        return '正在等待发件 SMTP 服务器最终应答…'
       }
       return '尚无 SMTP 最终回复记录'
     })()
@@ -957,12 +927,7 @@ export function MailWorkbench({
                       </span>
                       <span
                         className="min-w-0 truncate tabular-mono text-muted-foreground"
-                        title={
-                          smtpRouteText ??
-                          (overrideText
-                            ? `直投覆盖 ${overrideText}`
-                            : '内置直投引擎（Direct MX）')
-                        }
+                        title={smtpRouteText}
                       >
                         {compactRouteText}
                       </span>
@@ -1252,7 +1217,7 @@ export function MailWorkbench({
                             },
                             {
                               num: '02',
-                              title: '本机开始调用 SMTP',
+                              title: '开始提交认证 SMTP',
                               titleTooltip: undefined as string | undefined,
                               time: task.startedAt
                                 ? formatDateTimeMs(task.startedAt)
@@ -1264,13 +1229,9 @@ export function MailWorkbench({
                                 typeof triggerDriftMs === 'number'
                                   ? `触发偏差 ${formatSignedMs(triggerDriftMs)}（计时基准点）`
                                   : task.startedAt
-                                    ? isSmtpRelay
-                                      ? '已启动认证 SMTP 提交连接'
-                                      : '已启动内置直投引擎连接目标服务器'
+                                    ? '已连接发件 SMTP 服务器或正在建连'
                                     : task.status === 'scheduled'
-                                      ? isSmtpRelay
-                                        ? '等待到点自动经认证 SMTP 提交'
-                                        : '等待到点自动调用内置直投引擎'
+                                      ? '等待到点自动经认证 SMTP 提交'
                                       : '未到达调用阶段',
                               subBadge: null as React.ReactNode,
                               subNote: null as string | null,
@@ -1279,9 +1240,7 @@ export function MailWorkbench({
                             },
                             {
                               num: '03',
-                              title: isSmtpRelay
-                                ? '中继 SMTP 已受理'
-                                : '目标服务器已接收',
+                              title: '发件 SMTP 已受理',
                               titleTooltip: undefined as string | undefined,
                               time: task.smtpAcceptedAt
                                 ? formatDateTimeMs(task.smtpAcceptedAt)
@@ -1294,8 +1253,8 @@ export function MailWorkbench({
                               sub: node03SubText,
                               subBadge: null as React.ReactNode,
                               subNote:
-                                task.smtpAcceptedAt && isSmtpRelay
-                                  ? '已交由上游服务器转发至收件箱'
+                                task.smtpAcceptedAt
+                                  ? '已交由发件服务器转发，收件箱实到以 IMAP 核验为准'
                                   : null,
                               subIcon: null as React.ReactNode,
                               extra: null as React.ReactNode,
@@ -1444,7 +1403,7 @@ export function MailWorkbench({
                             <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
                               <span className="inline-flex shrink-0 items-center gap-1.5">
                                 <Terminal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                                SMTP 投递简录
+                                认证 SMTP 投递简录
                               </span>
                               {task.smtpTranscript.length > 0 ? (
                                 <span className="min-w-0 break-all tabular-mono text-[11px] font-normal text-muted-foreground">
@@ -1480,15 +1439,7 @@ export function MailWorkbench({
                               <div className="grid grid-cols-[76px_minmax(0,1fr)] gap-x-2">
                                 <span className="text-muted-foreground">投递路由</span>
                                 <span className="min-w-0 break-words text-foreground">
-                                  {smtpRouteText
-                                    ? smtpRouteText
-                                    : overrideText
-                                      ? `直投覆盖 ${overrideText}${
-                                          task.allowInvalidTls
-                                            ? '（忽略自签名 TLS）'
-                                            : ''
-                                        }`
-                                      : '内置直投引擎（Direct MX）'}
+                                  {smtpRouteText}
                                 </span>
                               </div>
                             </div>
@@ -1631,7 +1582,7 @@ export function MailWorkbench({
                     )}
                   </div>
 
-                  <Popover>
+                  {mode !== 'queue' && <Popover>
                     <PopoverTrigger asChild>
                       <Button
                         variant="outline"
@@ -1639,15 +1590,15 @@ export function MailWorkbench({
                         aria-label="筛选条件"
                         className={cn(
                           'h-8 shrink-0 gap-1 px-2.5 text-xs',
-                          activeFilterCount > 0 &&
+                          hasActiveFilter &&
                             'border-cobalt/40 bg-info-subtle/60 text-cobalt hover:bg-info-subtle hover:text-cobalt'
                         )}
                       >
                         <SlidersHorizontal className="h-3.5 w-3.5" />
                         <span>筛选</span>
-                        {activeFilterCount > 0 && (
+                        {hasActiveFilter && (
                           <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-cobalt px-1 tabular-mono text-[11px] font-medium leading-none text-cobalt-foreground">
-                            {activeFilterCount}
+                            1
                           </span>
                         )}
                       </Button>
@@ -1700,38 +1651,6 @@ export function MailWorkbench({
                         </div>
                       )}
 
-                      <div className="space-y-1.5">
-                        <div className="text-[11px] font-medium text-muted-foreground">
-                          投递通道
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {DELIVERY_MODE_OPTIONS.map((opt) => {
-                            const active = filter.deliveryMode === opt.value
-                            return (
-                              <button
-                                key={opt.value}
-                                type="button"
-                                aria-pressed={active}
-                                onClick={() =>
-                                  onFilterChange({
-                                    ...filter,
-                                    deliveryMode: opt.value,
-                                  })
-                                }
-                                className={cn(
-                                  'rounded-md border px-2 py-1 text-[11px] font-medium transition-colors',
-                                  active
-                                    ? 'border-primary bg-primary text-primary-foreground'
-                                    : 'border-border bg-surface text-muted-foreground hover:bg-accent hover:text-foreground'
-                                )}
-                              >
-                                {opt.label}
-                              </button>
-                            )
-                          })}
-                        </div>
-                      </div>
-
                       {mode === 'sent' && (
                         <div className="space-y-1.5">
                           <div className="text-[11px] font-medium text-muted-foreground">
@@ -1766,7 +1685,7 @@ export function MailWorkbench({
                         </div>
                       )}
 
-                      {activeFilterCount > 0 && (
+                      {hasActiveFilter && (
                         <div className="border-t border-border pt-2">
                           <Button
                             variant="ghost"
@@ -1779,7 +1698,7 @@ export function MailWorkbench({
                         </div>
                       )}
                     </PopoverContent>
-                  </Popover>
+                  </Popover>}
                 </div>
               </div>
 

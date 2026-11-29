@@ -188,7 +188,8 @@ mod tests {
     #[test] fn matches_each_header_using_normalized_task_id() {
         let task: MailTask = serde_json::from_value(serde_json::json!({
             "id":"t", "mode":"scheduled", "status":"accepted", "senderEmail":"a@b", "recipientEmail":"c@d",
-            "allowInvalidTls":false, "subject":"s", "body":"b", "messageId":"<ID@Example.org>", "timezone":"UTC",
+            "smtpHost":"smtp.example.org", "smtpPort":465, "smtpUsername":"sender@example.org",
+            "subject":"s", "body":"b", "messageId":"<ID@Example.org>", "timezone":"UTC",
             "scheduledAt":100, "smtpAcceptedAt":200, "imapStatus":"not_configured", "clockJumpDetected":false,
             "smtpTranscript":[], "createdAt":1, "updatedAt":1
         })).unwrap();

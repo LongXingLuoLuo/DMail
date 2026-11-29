@@ -17,7 +17,6 @@ import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ComposeDialog } from '@/components/ComposeDialog'
-import { DiagnosticsPanel } from '@/components/DiagnosticsPanel'
 import { MailWorkbench } from '@/components/MailWorkbench'
 import { SettingsPanel } from '@/components/SettingsPanel'
 import { SidebarRail } from '@/components/SidebarRail'
@@ -25,7 +24,6 @@ import { UpdateDialog, type UpdateDialogPhase } from '@/components/UpdateDialog'
 import {
   cancelMailTask,
   checkEngineStatus,
-  checkNtpOffset,
   confirmForceExit,
   createMailTask,
   deleteMailTask,
@@ -34,7 +32,6 @@ import {
   extractErrorMessage,
   getBootstrapState,
   isTauriRuntime,
-  probeSmtpConnection,
   recheckTaskImap,
   setDefaultSender,
   subscribeDMailEvents,
@@ -47,7 +44,6 @@ import {
 } from '@/lib/backend'
 import {
   formatDateTimeSec,
-  formatSignedMs,
   formatSignedSec,
   getTaskArrivalDriftSec,
   getTaskBaseTimestamp,
@@ -63,6 +59,7 @@ import {
 } from '@/lib/updater'
 import type {
   AppSettings,
+  AvailableUpdateSummary,
   ComposeRequest,
   EngineStatus,
   ExitConfirmPayload,
@@ -70,17 +67,15 @@ import type {
   ImapTestResult,
   MailTask,
   NavView,
-  NtpStatus,
   RecipientInput,
   RecipientRecord,
   RecipientSheetIntent,
   SenderInput,
   SenderRecord,
+  SenderSheetIntent,
   SenderSmtpTestInput,
   SenderSmtpTestResult,
   SettingsTab,
-  SmtpProbeInput,
-  SmtpProbeRecord,
   TaskMode,
   TaskStatus,
   ThemeMode,
@@ -89,10 +84,8 @@ import type {
 
 const THEME_CACHE_KEY = 'dmail-theme-cache'
 const SIDEBAR_COLLAPSED_KEY = 'dmail-sidebar-collapsed'
-const MAX_PROBE_HISTORY = 20
 const DEFAULT_FILTER: WorkbenchFilter = {
   issueStatus: 'all',
-  deliveryMode: 'all',
   imapFilter: 'all',
 }
 const EMPTY_UPDATE_PROGRESS: UpdateDownloadProgress = {
@@ -133,18 +126,11 @@ function createDefaultSettings(): AppSettings {
 function createInitialEngineStatus(): EngineStatus {
   return {
     ready: true,
-    mode: 'direct_mx',
+    mode: 'smtp_relay',
     wakeLockActive: false,
     scheduledCount: 0,
     sendingCount: 0,
     lastCheckedAt: Date.now(),
-  }
-}
-
-function createInitialNtpStatus(): NtpStatus {
-  return {
-    status: 'ok',
-    checkedAt: Date.now(),
   }
 }
 
@@ -154,16 +140,6 @@ function upsertTaskById(list: MailTask[], incoming: MailTask): MailTask[] {
     return list.map((t) => (t.id === incoming.id ? incoming : t))
   }
   return [incoming, ...list]
-}
-
-function prependProbeDedup(
-  list: SmtpProbeRecord[],
-  incoming: SmtpProbeRecord
-): SmtpProbeRecord[] {
-  return [incoming, ...list.filter((item) => item.id !== incoming.id)].slice(
-    0,
-    MAX_PROBE_HISTORY
-  )
 }
 
 function BootstrapSkeleton() {
@@ -247,7 +223,6 @@ export function App() {
   const [senders, setSenders] = React.useState<SenderRecord[]>([])
   const [recipients, setRecipients] = React.useState<RecipientRecord[]>([])
   const [tasks, setTasks] = React.useState<MailTask[]>([])
-  const [probeHistory, setProbeHistory] = React.useState<SmtpProbeRecord[]>([])
 
   const [selectedTaskId, setSelectedTaskId] = React.useState<string | null>(null)
   const [searchQuery, setSearchQuery] = React.useState('')
@@ -261,11 +236,6 @@ export function App() {
     createInitialEngineStatus()
   )
   const [engineChecking, setEngineChecking] = React.useState(false)
-
-  const [ntpStatus, setNtpStatus] = React.useState<NtpStatus>(() =>
-    createInitialNtpStatus()
-  )
-  const [ntpChecking, setNtpChecking] = React.useState(false)
 
   const [settings, setSettings] = React.useState<AppSettings>(() =>
     createDefaultSettings()
@@ -289,6 +259,8 @@ export function App() {
   >({})
   const [recipientSheetIntent, setRecipientSheetIntent] =
     React.useState<RecipientSheetIntent | null>(null)
+  const [senderSheetIntent, setSenderSheetIntent] =
+    React.useState<SenderSheetIntent | null>(null)
 
   // In-app Auto-Updater State
   const [appVersion, setAppVersion] = React.useState('0.1.0')
@@ -404,7 +376,6 @@ export function App() {
         }
       }
       setEngineStatus(state.engineStatus)
-      setNtpStatus(state.ntpStatus)
       const hydratedSettings: AppSettings = {
         ...state.settings,
         autoCheckUpdates: state.settings.autoCheckUpdates ?? true,
@@ -416,7 +387,6 @@ export function App() {
       setSenders(state.senders)
       setRecipients(state.recipients)
       setTasks(state.tasks)
-      setProbeHistory(state.probeHistory.slice(0, MAX_PROBE_HISTORY))
       setSelectedTaskId((prev) => {
         if (prev && state.tasks.some((t) => t.id === prev)) return prev
         const firstScheduled = state.tasks.find(
@@ -447,9 +417,6 @@ export function App() {
       },
       onEngineUpdated: (status) => {
         setEngineStatus(status)
-      },
-      onProbeAdded: (record) => {
-        setProbeHistory((prev) => prependProbeDedup(prev, record))
       },
       onExitConfirmRequired: (payload) => {
         setExitConfirmPayload(payload)
@@ -519,6 +486,14 @@ export function App() {
   const dialogActiveTaskCount = dialogScheduledCount + dialogSendingCount
   const updateBusy =
     checkingUpdate || updatePhase === 'downloading' || updatePhase === 'installing'
+  const availableUpdateSummary = React.useMemo<AvailableUpdateSummary | null>(() => {
+    if (!pendingUpdate) return null
+    return {
+      version: pendingUpdate.version,
+      date: pendingUpdate.date,
+      body: pendingUpdate.body,
+    }
+  }, [pendingUpdate])
   const sentCount = React.useMemo(
     () => tasks.filter((t) => t.status === 'accepted').length,
     [tasks]
@@ -539,8 +514,6 @@ export function App() {
         if (getViewForTaskStatus(t.status) !== activeView) return false
         if (activeView === 'issues' && workbenchFilter.issueStatus !== 'all' &&
           t.status !== workbenchFilter.issueStatus) return false
-        if (workbenchFilter.deliveryMode !== 'all' &&
-          t.deliveryMode !== workbenchFilter.deliveryMode) return false
         if (activeView === 'sent' && workbenchFilter.imapFilter !== 'all' &&
           (t.imapStatus === 'found') !== (workbenchFilter.imapFilter === 'found')) return false
         if (!q) return true
@@ -675,32 +648,6 @@ export function App() {
     })
   }, [])
 
-  const handleQuickAddSender = async (
-    email: string,
-    displayName: string
-  ): Promise<SenderRecord | null> => {
-    try {
-      const created = await upsertSender({
-        email: email.trim(),
-        displayName: displayName.trim() || undefined,
-        isDefault: senders.length === 0,
-        deliveryMode: 'directMx',
-        smtpSecurity: 'ssl',
-        smtpAllowInvalidTls: false,
-      })
-      mergeSavedSender(created)
-      toast.success('已添加发件人并选中（本机直投）', {
-        description: `${created.email} · 如需认证 SMTP 请前往「设置 → 发件人」配置`,
-      })
-      return created
-    } catch (err) {
-      toast.error('添加发件人失败', {
-        description: extractErrorMessage(err),
-      })
-      return null
-    }
-  }
-
   const handleQuickSaveRecipient = async (
     email: string
   ): Promise<RecipientRecord | null> => {
@@ -711,7 +658,6 @@ export function App() {
     try {
       const created = await upsertRecipient({
         email: email.trim(),
-        allowInvalidTls: false,
         imapEnabled: false,
         imapSecurity: 'ssl',
         imapUsername: email.trim(),
@@ -773,12 +719,7 @@ export function App() {
       if (payload.mode === 'immediate') {
         setActiveView(getViewForTaskStatus(created.status))
         setWorkbenchFilter(DEFAULT_FILTER)
-        toast.info(
-          created.deliveryMode === 'smtpRelay'
-            ? '已提交立即发送（认证 SMTP）'
-            : '已提交立即直投发送',
-          { description: created.subject }
-        )
+        toast.info('已提交立即发送（认证 SMTP）', { description: created.subject })
       } else {
         setActiveView('queue')
         toast.success('定时预约已创建', {
@@ -891,12 +832,8 @@ export function App() {
     try {
       const saved = await upsertSender(input)
       mergeSavedSender(saved)
-      const modeDesc =
-        saved.deliveryMode === 'smtpRelay'
-          ? `认证 SMTP${saved.smtpHost ? ` (${saved.smtpHost}:${saved.smtpPort ?? 465})` : ''}`
-          : '本机直投'
       toast.success(input.id ? '发件人已更新' : '已新增发件人', {
-        description: `${saved.email} · ${modeDesc}`,
+        description: `${saved.email} · 认证 SMTP (${saved.smtpHost}:${saved.smtpPort})`,
       })
       return true
     } catch (err) {
@@ -928,13 +865,9 @@ export function App() {
 
   const handleSetDefaultSender = async (id: string) => {
     try {
-      const res = await setDefaultSender(id)
-      if (Array.isArray(res)) {
-        setSenders(res)
-      } else {
-        setSenders((prev) => prev.map((s) => ({ ...s, isDefault: s.id === id })))
-      }
-      const target = senders.find((s) => s.id === id)
+      const updatedSenders = await setDefaultSender(id)
+      setSenders(updatedSenders)
+      const target = updatedSenders.find((s) => s.id === id)
       toast.success('已设为默认发件人', { description: target?.email })
     } catch (err) {
       toast.error('设置默认发件人失败', {
@@ -1042,26 +975,6 @@ export function App() {
     }
   }
 
-  const handleRunProbe = async (
-    input: SmtpProbeInput
-  ): Promise<SmtpProbeRecord | null> => {
-    try {
-      const record = await probeSmtpConnection(input)
-      setProbeHistory((prev) => prependProbeDedup(prev, record))
-      if (record.ok) {
-        toast.success(`直投测通通过 (${record.totalMs} ms)`, {
-          description: `${record.targetEmail} · 仅握手未发送邮件`,
-        })
-      } else {
-        toast.error('直投测通未通过', { description: record.summary })
-      }
-      return record
-    } catch (err) {
-      toast.error('直投测通执行失败', { description: extractErrorMessage(err) })
-      return null
-    }
-  }
-
   const handleRecheckEngine = async () => {
     setEngineChecking(true)
     try {
@@ -1069,7 +982,7 @@ export function App() {
       setEngineStatus(status)
       if (status.ready) {
         toast.success('本地发信调度引擎已就绪', {
-          description: `支持认证 SMTP 与本机直投 · 待发 ${status.scheduledCount} 条`,
+          description: `待发 ${status.scheduledCount} 条 · 发送中 ${status.sendingCount} 条`,
         })
       } else {
         toast.error('本地发信调度引擎处于异常状态', {
@@ -1077,34 +990,17 @@ export function App() {
         })
       }
     } catch (err) {
-      toast.error('检查本地发信调度引擎状态失败', {
-        description: extractErrorMessage(err),
-      })
+      const errorReason = extractErrorMessage(err)
+      const lastCheckedAt = Date.now()
+      setEngineStatus((previous) => ({
+        ...previous,
+        ready: false,
+        lastCheckedAt,
+        errorReason,
+      }))
+      toast.error('检查本地发信调度引擎状态失败', { description: errorReason })
     } finally {
       setEngineChecking(false)
-    }
-  }
-
-  const handleRefreshNtp = async () => {
-    setNtpChecking(true)
-    try {
-      const next = await checkNtpOffset()
-      setNtpStatus(next)
-      if (next.status === 'error') {
-        toast.error('NTP 校对失败', {
-          description: next.errorReason || '无法连接 NTP 服务器',
-        })
-      } else if (typeof next.offsetMs === 'number') {
-        toast.success('NTP 只读校对已完成', {
-          description: `当前系统时钟偏移 ${formatSignedMs(next.offsetMs)}（未修改系统时间）`,
-        })
-      } else {
-        toast.success('NTP 校对已完成')
-      }
-    } catch (err) {
-      toast.error('NTP 校对失败', { description: extractErrorMessage(err) })
-    } finally {
-      setNtpChecking(false)
     }
   }
 
@@ -1325,7 +1221,7 @@ export function App() {
           </Alert>
 
           <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-            定时调度引擎、内置直投 SMTP、Windows 凭据库与 IMAP 追踪均由原生 Rust 后端托管，无法在纯浏览器标签页中运行。
+            定时调度引擎、认证 SMTP 发信、Windows 凭据库与 IMAP 追踪均由原生 Rust 后端托管，无法在纯浏览器标签页中运行。
           </p>
 
           <div className="mt-4 flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 tabular-mono text-[11px] text-foreground select-text">
@@ -1396,7 +1292,6 @@ export function App() {
           issuesCount={issuesCount}
           abnormalCount={abnormalCount}
           engineStatus={engineStatus}
-          ntpStatus={ntpStatus}
           wakeLockEnabled={settings.wakeLockEnabled}
         />
 
@@ -1427,28 +1322,6 @@ export function App() {
             />
           )}
 
-          {activeView === 'diagnostics' && (
-            <DiagnosticsPanel
-              engineStatus={engineStatus}
-              engineChecking={engineChecking}
-              onRecheckEngine={handleRecheckEngine}
-              ntpStatus={ntpStatus}
-              ntpChecking={ntpChecking}
-              onRefreshNtp={handleRefreshNtp}
-              wakeLockEnabled={settings.wakeLockEnabled}
-              onToggleWakeLock={(checked) =>
-                handleUpdateSettings({ wakeLockEnabled: checked })
-              }
-              recipients={recipients}
-              probeHistory={probeHistory}
-              onRunProbe={handleRunProbe}
-              onGoSenderSettings={() => {
-                setSettingsTab('senders')
-                setActiveView('settings')
-              }}
-            />
-          )}
-
           {activeView === 'settings' && (
             <SettingsPanel
               activeTab={settingsTab}
@@ -1456,6 +1329,11 @@ export function App() {
               senders={senders}
               recipients={recipients}
               settings={settings}
+              engineStatus={engineStatus}
+              engineChecking={engineChecking}
+              onRecheckEngine={handleRecheckEngine}
+              senderSheetIntent={senderSheetIntent}
+              onConsumeSenderSheetIntent={() => setSenderSheetIntent(null)}
               onSaveSender={handleSaveSender}
               onSetDefaultSender={handleSetDefaultSender}
               onDeleteSender={handleDeleteSender}
@@ -1472,6 +1350,7 @@ export function App() {
               updateBusy={updateBusy}
               updateStatusText={updateStatusText}
               hasAvailableUpdate={Boolean(pendingUpdate)}
+              availableUpdateSummary={availableUpdateSummary}
               onCheckUpdate={() => void handleCheckUpdate()}
               onOpenUpdateDialog={handleOpenUpdateDialog}
             />
@@ -1486,9 +1365,13 @@ export function App() {
           recipients={recipients}
           tasks={tasks}
           onClose={() => setComposeRequest(null)}
-          onQuickAddSender={handleQuickAddSender}
+          onGoAddSender={() => {
+            setComposeRequest(null)
+            setSettingsTab('senders')
+            setActiveView('settings')
+            setSenderSheetIntent({ openCreate: true })
+          }}
           onQuickSaveRecipient={handleQuickSaveRecipient}
-          onRunProbe={handleRunProbe}
           onSubmitMail={handleSubmitMail}
         />
 

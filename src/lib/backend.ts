@@ -9,15 +9,12 @@ import type {
   ImapTestInput,
   ImapTestResult,
   MailTask,
-  NtpStatus,
   RecipientInput,
   RecipientRecord,
   SenderInput,
   SenderRecord,
   SenderSmtpTestInput,
   SenderSmtpTestResult,
-  SmtpProbeInput,
-  SmtpProbeRecord,
   UpdateTaskInput,
 } from '@/types/dmail'
 
@@ -68,10 +65,6 @@ export function checkEngineStatus(): Promise<EngineStatus> {
   return invoke<EngineStatus>('check_engine_status')
 }
 
-export function checkNtpOffset(): Promise<NtpStatus> {
-  return invoke<NtpStatus>('check_ntp_offset')
-}
-
 export function updateSettings(settings: AppSettings): Promise<AppSettings> {
   return invoke<AppSettings>('update_settings', { settings })
 }
@@ -84,8 +77,8 @@ export function deleteSender(id: string): Promise<void> {
   return invoke<void>('delete_sender', { id })
 }
 
-export function setDefaultSender(id: string): Promise<SenderRecord[] | SenderRecord | void> {
-  return invoke<SenderRecord[] | SenderRecord | void>('set_default_sender', { id })
+export function setDefaultSender(id: string): Promise<SenderRecord[]> {
+  return invoke<SenderRecord[]>('set_default_sender', { id })
 }
 
 export function testSenderSmtp(
@@ -104,10 +97,6 @@ export function deleteRecipient(id: string): Promise<void> {
 
 export function testImapConnection(input: ImapTestInput): Promise<ImapTestResult> {
   return invoke<ImapTestResult>('test_imap_connection', { input })
-}
-
-export function probeSmtpConnection(input: SmtpProbeInput): Promise<SmtpProbeRecord> {
-  return invoke<SmtpProbeRecord>('probe_smtp_connection', { input })
 }
 
 export function createMailTask(input: CreateTaskInput): Promise<MailTask> {
@@ -145,7 +134,6 @@ export function prepareForUpdateInstall(allow: boolean): Promise<void> {
 export interface DMailEventHandlers {
   onTaskUpdated: (task: MailTask) => void
   onEngineUpdated: (status: EngineStatus) => void
-  onProbeAdded: (record: SmtpProbeRecord) => void
   onExitConfirmRequired: (payload: ExitConfirmPayload) => void
 }
 
@@ -160,9 +148,6 @@ export function subscribeDMailEvents(handlers: DMailEventHandlers): () => void {
       }),
       listen<EngineStatus>('dmail:engine-updated', (event) => {
         if (!disposed) handlers.onEngineUpdated(event.payload)
-      }),
-      listen<SmtpProbeRecord>('dmail:probe-added', (event) => {
-        if (!disposed) handlers.onProbeAdded(event.payload)
       }),
       listen<ExitConfirmPayload>('dmail:exit-confirm-required', (event) => {
         if (!disposed) handlers.onExitConfirmRequired(event.payload)

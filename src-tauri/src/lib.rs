@@ -3,7 +3,6 @@ pub mod commands;
 pub mod db;
 pub mod imap;
 pub mod models;
-pub mod ntp;
 pub mod smtp;
 pub mod scheduler;
 pub mod win32;
@@ -18,7 +17,6 @@ struct TauriEvents(tauri::AppHandle);
 impl EventSink for TauriEvents {
     fn task_updated(&self, task: &MailTask) { let _ = self.0.emit("dmail:task-updated", task); }
     fn engine_updated(&self, status: &EngineStatus) { let _ = self.0.emit("dmail:engine-updated", status); }
-    fn probe_added(&self, probe: &SmtpProbeRecord) { let _ = self.0.emit("dmail:probe-added", probe); }
     fn notify(&self, title: &str, body: &str) { let _ = self.0.notification().builder().title(title).body(body).show(); }
 }
 fn show_main(app: &tauri::AppHandle) {
@@ -82,10 +80,10 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            commands::get_bootstrap_state, commands::check_engine_status, commands::check_ntp_offset,
+            commands::get_bootstrap_state, commands::check_engine_status,
             commands::update_settings, commands::upsert_sender, commands::delete_sender, commands::set_default_sender,
             commands::upsert_recipient, commands::delete_recipient, commands::test_imap_connection,
-            commands::probe_smtp_connection, commands::test_sender_smtp, commands::create_mail_task, commands::update_mail_task,
+            commands::test_sender_smtp, commands::create_mail_task, commands::update_mail_task,
             commands::cancel_mail_task, commands::delete_mail_task, commands::recheck_task_imap, commands::confirm_force_exit,
             commands::prepare_for_update_install
         ])

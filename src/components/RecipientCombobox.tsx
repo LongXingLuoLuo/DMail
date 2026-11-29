@@ -3,7 +3,6 @@ import { Check, ChevronDown, MailPlus, Search, X } from 'lucide-react'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Badge } from '@/components/ui/badge'
 import {
-  formatDirectOverride,
   isValidEmail,
   normalizeEmail,
 } from '@/lib/dmail-utils'
@@ -237,7 +236,6 @@ export function RecipientCombobox({
           {filtered.map((item, idx) => {
             const isSelected = normalizeEmail(item.email) === normalizeEmail(value)
             const isHighlighted = idx === clampedActiveIndex
-            const overrideText = formatDirectOverride(item.directHost, item.directPort)
             return (
               <button
                 key={item.id}
@@ -272,11 +270,6 @@ export function RecipientCombobox({
                     ) : (
                       <Badge variant="secondary" className="shrink-0">
                         仅发信
-                      </Badge>
-                    )}
-                    {overrideText && (
-                      <Badge variant="outline" className="shrink-0 tabular-mono">
-                        直投 {overrideText}
                       </Badge>
                     )}
                   </div>

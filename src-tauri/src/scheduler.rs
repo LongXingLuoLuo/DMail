@@ -1,13 +1,14 @@
 use std::{sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
 use tokio::sync::Notify;
-use crate::{credentials, db::Database, imap::{self, ImapCredentials, ImapLookupOutcome}, models::*, smtp::{self, DeliveryOutcome, DirectMailRequest}, win32::{HighResTimerGuard, WakeLockManager}};
+use crate::{credentials, db::Database, imap::{self, ImapCredentials, ImapLookupOutcome}, models::*, smtp::{self, DeliveryOutcome, RelayMailRequest}, win32::{HighResTimerGuard, WakeLockManager}};
 
 pub trait EventSink: Send + Sync + 'static {
     fn task_updated(&self, task: &MailTask);
     fn engine_updated(&self, status: &EngineStatus);
-    fn probe_added(&self, probe: &SmtpProbeRecord);
     fn notify(&self, title: &str, body: &str);
 }
+
+type SmtpPasswordLoader = dyn Fn(&str) -> Result<Option<String>, String> + Send + Sync;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -17,17 +18,21 @@ pub struct AppState {
     pub force_exit_allowed: Arc<AtomicBool>,
     pub update_installing: Arc<AtomicBool>,
     pub events: Arc<dyn EventSink>,
+    pub(crate) smtp_password_loader: Arc<SmtpPasswordLoader>,
 }
 
 pub fn now_ms() -> i64 { chrono::Utc::now().timestamp_millis() }
 
 impl AppState {
     pub fn new(db: Arc<Database>, events: Arc<dyn EventSink>) -> Self {
-        Self { db, events, wake_lock: Arc::new(WakeLockManager::new()), wake_notify: Arc::new(Notify::new()), force_exit_allowed: Arc::new(AtomicBool::new(false)), update_installing: Arc::new(AtomicBool::new(false)) }
+        Self::with_smtp_password_loader(db, events, Arc::new(credentials::get_smtp_password))
+    }
+    pub fn with_smtp_password_loader(db: Arc<Database>, events: Arc<dyn EventSink>, smtp_password_loader: Arc<SmtpPasswordLoader>) -> Self {
+        Self { db, events, smtp_password_loader, wake_lock: Arc::new(WakeLockManager::new()), wake_notify: Arc::new(Notify::new()), force_exit_allowed: Arc::new(AtomicBool::new(false)), update_installing: Arc::new(AtomicBool::new(false)) }
     }
     pub fn engine_status(&self) -> Result<EngineStatus, String> {
         let tasks = self.db.list_tasks()?;
-        Ok(EngineStatus { ready: true, mode: "direct_mx".into(), wake_lock_active: self.wake_lock.is_active(), scheduled_count: tasks.iter().filter(|t| t.status == TaskStatus::Scheduled).count() as i64, sending_count: tasks.iter().filter(|t| t.status == TaskStatus::Sending).count() as i64, last_checked_at: now_ms(), error_reason: None })
+        Ok(EngineStatus { ready: true, mode: "smtp_relay".into(), wake_lock_active: self.wake_lock.is_active(), scheduled_count: tasks.iter().filter(|t| t.status == TaskStatus::Scheduled).count() as i64, sending_count: tasks.iter().filter(|t| t.status == TaskStatus::Sending).count() as i64, last_checked_at: now_ms(), error_reason: None })
     }
     pub fn refresh_engine(&self) -> Result<EngineStatus, String> {
         let mut status = self.engine_status()?;
@@ -65,29 +70,26 @@ pub fn save_imap_outcome(state: &AppState, id: &str, outcome: ImapLookupOutcome)
 
 pub fn spawn_delivery(state: AppState, task: MailTask) {
     tokio::spawn(async move {
-        let req = DirectMailRequest { sender_email: task.sender_email.clone(), sender_display_name: task.sender_display_name.clone(), recipient_email: task.recipient_email.clone(), direct_host: task.direct_host.clone(), direct_port: task.direct_port, allow_invalid_tls: task.allow_invalid_tls, subject: task.subject.clone(), body: task.body.clone(), message_id: task.message_id.clone(), ehlo_domain: None };
-        let relay = if task.delivery_mode == SenderDeliveryMode::SmtpRelay {
-            let relay_task = task.clone();
-            let relay_db = state.db.clone();
-            Some(tokio::task::spawn_blocking(move || -> Result<smtp::RelayMailRequest, String> {
-                let task = relay_task;
-                let sender_id = match &task.sender_id {
-                    Some(id) => id.clone(),
-                    None => relay_db.find_sender_by_email(&task.sender_email)?.map(|s| s.id).ok_or("找不到 SMTP 发件人")?,
-                };
-                let host = task.smtp_host.clone().filter(|s| !s.trim().is_empty()).ok_or("缺少 SMTP 服务器")?;
-                let port = task.smtp_port.filter(|p| *p > 0).ok_or("缺少有效的 SMTP 端口")?;
-                let username = task.smtp_username.clone().filter(|s| !s.trim().is_empty()).ok_or("缺少 SMTP 用户名")?;
-                let password = credentials::get_smtp_password(&sender_id)?.filter(|s| !s.is_empty()).ok_or("缺少 SMTP 密码或授权码")?;
-                Ok(smtp::RelayMailRequest {
-                    sender_email: task.sender_email.clone(), sender_display_name: task.sender_display_name.clone(),
-                    recipient_email: task.recipient_email.clone(), smtp_host: host, smtp_port: port,
-                    smtp_security: task.smtp_security, smtp_username: username, smtp_password: password,
-                    allow_invalid_tls: task.smtp_allow_invalid_tls, subject: task.subject.clone(),
-                    body: task.body.clone(), message_id: task.message_id.clone(), ehlo_domain: None,
-                })
-            }).await.unwrap_or_else(|e| Err(format!("准备 SMTP 凭据失败: {e}"))))
-        } else { None };
+        let relay_task = task.clone();
+        let db = state.db.clone();
+        let load_password = state.smtp_password_loader.clone();
+        let relay = tokio::task::spawn_blocking(move || -> Result<RelayMailRequest, String> {
+            if relay_task.smtp_host.trim().is_empty() { return Err("缺少 SMTP 服务器".into()); }
+            if relay_task.smtp_port == 0 { return Err("缺少有效的 SMTP 端口".into()); }
+            if relay_task.smtp_username.trim().is_empty() { return Err("缺少 SMTP 用户名".into()); }
+            let sender_id = match relay_task.sender_id {
+                Some(id) => id,
+                None => db.find_sender_by_email(&relay_task.sender_email)?.map(|s| s.id).ok_or("找不到对应的认证 SMTP 发件人")?,
+            };
+            let password = load_password(&sender_id)?.filter(|s| !s.is_empty()).ok_or("缺少 SMTP 密码或授权码")?;
+            Ok(RelayMailRequest {
+                sender_email: relay_task.sender_email, sender_display_name: relay_task.sender_display_name,
+                recipient_email: relay_task.recipient_email, smtp_host: relay_task.smtp_host, smtp_port: relay_task.smtp_port,
+                smtp_security: relay_task.smtp_security, smtp_username: relay_task.smtp_username, smtp_password: password,
+                allow_invalid_tls: relay_task.smtp_allow_invalid_tls, subject: relay_task.subject,
+                body: relay_task.body, message_id: relay_task.message_id, ehlo_domain: None,
+            })
+        }).await.unwrap_or_else(|e| Err(format!("准备 SMTP 凭据失败: {e}")));
         let started_at = now_ms();
         let update_state = state.clone();
         let update_id = task.id.clone();
@@ -96,12 +98,10 @@ pub fn spawn_delivery(state: AppState, task: MailTask) {
             update_state.emit_task(&update_id);
             let _ = update_state.refresh_engine();
         });
-        let outcome = if let Some(relay) = relay {
-            match relay {
-                Ok(req) => smtp::send_relay_mail(&req).await,
-                Err(err) => DeliveryOutcome::Failed { failure_stage: "auth".into(), failure_reason: err, transcript: vec![] },
-            }
-        } else { smtp::send_direct_mail(&req).await };
+        let outcome = match relay {
+            Ok(req) => smtp::send_relay_mail(&req).await,
+            Err(err) => DeliveryOutcome::Failed { failure_stage: "auth".into(), failure_reason: err, transcript: vec![] },
+        };
         if let Err(e) = update.await { eprintln!("发送状态更新失败: {e}"); }
         let (status, accepted, stage, reason, transcript) = match outcome {
             DeliveryOutcome::Accepted { smtp_accepted_at, transcript } => (TaskStatus::Accepted, Some(smtp_accepted_at), None, None, transcript),
