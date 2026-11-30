@@ -56,6 +56,15 @@ model!(RecipientInput {
     #[serde(skip_serializing_if = "Option::is_none")] imap_username: Option<String>, #[serde(skip_serializing_if = "Option::is_none")] imap_password: Option<String>
 });
 model!(SmtpTranscriptEntry { stage: String, #[serde(skip_serializing_if = "Option::is_none")] command: Option<String>, response: String, duration_ms: i64, ok: bool });
+model!(MailAttachment { id: String, file_name: String, original_file_name: String, mime_type: String, size_bytes: u64, original_size_bytes: u64, compressed: bool, storage_key: String });
+model!(AttachmentInspectItem { source_path: String, file_name: String, original_file_name: String, size_bytes: u64, original_size_bytes: u64, mime_type: String, compressible_image: bool, compressed: bool, #[serde(default, skip_serializing_if = "Option::is_none")] staged_token: Option<String> });
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AttachmentInput {
+    LocalPath { #[serde(rename = "sourcePath")] source_path: String },
+    Existing { #[serde(rename = "sourceTaskId")] source_task_id: String, #[serde(rename = "attachmentId")] attachment_id: String },
+    Staged { #[serde(rename = "stagedToken")] staged_token: String },
+}
 model!(MailTask {
     id: String, mode: TaskMode, status: TaskStatus, sender_email: String,
     #[serde(default, skip_serializing_if = "Option::is_none")] sender_id: Option<String>,
@@ -70,7 +79,8 @@ model!(MailTask {
     #[serde(skip_serializing_if = "Option::is_none")] imap_received_at: Option<i64>, #[serde(skip_serializing_if = "Option::is_none")] imap_folder: Option<String>, imap_status: ImapTrackStatus,
     #[serde(skip_serializing_if = "Option::is_none")] imap_reason: Option<String>, clock_jump_detected: bool, #[serde(skip_serializing_if = "Option::is_none")] clock_jump_note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] failure_stage: Option<String>, #[serde(skip_serializing_if = "Option::is_none")] failure_reason: Option<String>,
-    smtp_transcript: Vec<SmtpTranscriptEntry>, created_at: i64, updated_at: i64
+    smtp_transcript: Vec<SmtpTranscriptEntry>, created_at: i64, updated_at: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] attachments: Vec<MailAttachment>
 });
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -81,10 +91,13 @@ pub struct AppSettings {
     pub desktop_notifications: bool,
     pub missed_grace_seconds: i64,
     pub auto_check_updates: bool,
+    pub image_compress_enabled: bool,
+    pub image_max_dimension: u32,
+    pub image_quality: u8,
 }
 impl Default for AppSettings {
     fn default() -> Self {
-        Self { theme: ThemeMode::System, close_to_tray: true, wake_lock_enabled: true, desktop_notifications: true, missed_grace_seconds: 5, auto_check_updates: true }
+        Self { theme: ThemeMode::System, close_to_tray: true, wake_lock_enabled: true, desktop_notifications: true, missed_grace_seconds: 5, auto_check_updates: true, image_compress_enabled: true, image_max_dimension: 1920, image_quality: 78 }
     }
 }
 #[cfg(test)]
@@ -99,9 +112,18 @@ mod settings_tests {
         });
         let settings: AppSettings = serde_json::from_value(legacy.clone()).unwrap();
         assert!(settings.auto_check_updates);
+        assert!(settings.image_compress_enabled);
+        assert_eq!(settings.image_max_dimension, 1920);
+        assert_eq!(settings.image_quality, 78);
         legacy["autoCheckUpdates"] = false.into();
+        legacy["imageCompressEnabled"] = false.into();
+        legacy["imageMaxDimension"] = 800.into();
+        legacy["imageQuality"] = 50.into();
         let settings: AppSettings = serde_json::from_value(legacy).unwrap();
         assert!(!settings.auto_check_updates);
+        assert!(!settings.image_compress_enabled);
+        assert_eq!(settings.image_max_dimension, 800);
+        assert_eq!(settings.image_quality, 50);
     }
 }
 model!(EngineStatus { ready: bool, mode: String, wake_lock_active: bool, scheduled_count: i64, sending_count: i64, last_checked_at: i64, #[serde(skip_serializing_if = "Option::is_none")] error_reason: Option<String> });
@@ -109,7 +131,7 @@ model!(SenderSmtpTestInput { #[serde(default, skip_serializing_if = "Option::is_
 model!(SenderSmtpTestResult { ok: bool, message: String, duration_ms: i64, #[serde(skip_serializing_if = "Option::is_none")] auth_mechanism: Option<String> });
 model!(ImapTestInput { #[serde(skip_serializing_if = "Option::is_none")] recipient_id: Option<String>, host: String, port: u16, security: ImapSecurity, username: String, #[serde(skip_serializing_if = "Option::is_none")] password: Option<String> });
 model!(ImapTestResult { ok: bool, message: String, duration_ms: i64, mailboxes: Vec<String> });
-model!(CreateTaskInput { mode: TaskMode, sender_email: String, recipient_email: String, subject: String, body: String, timezone: String, #[serde(skip_serializing_if = "Option::is_none")] scheduled_at: Option<i64> });
-model!(UpdateTaskInput { sender_email: String, recipient_email: String, subject: String, body: String, timezone: String, scheduled_at: i64 });
+model!(CreateTaskInput { mode: TaskMode, sender_email: String, recipient_email: String, subject: String, body: String, timezone: String, #[serde(skip_serializing_if = "Option::is_none")] scheduled_at: Option<i64>, #[serde(default)] attachments: Vec<AttachmentInput>, #[serde(default, skip_serializing_if = "Option::is_none")] compress_images: Option<bool> });
+model!(UpdateTaskInput { sender_email: String, recipient_email: String, subject: String, body: String, timezone: String, scheduled_at: i64, #[serde(default)] attachments: Vec<AttachmentInput>, #[serde(default, skip_serializing_if = "Option::is_none")] compress_images: Option<bool> });
 model!(ExitConfirmPayload { scheduled_count: i64, sending_count: i64 });
 model!(BootstrapState { engine_status: EngineStatus, settings: AppSettings, senders: Vec<SenderRecord>, recipients: Vec<RecipientRecord>, tasks: Vec<MailTask> });

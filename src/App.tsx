@@ -32,6 +32,7 @@ import {
   extractErrorMessage,
   getBootstrapState,
   isTauriRuntime,
+  openTaskAttachment,
   recheckTaskImap,
   setDefaultSender,
   subscribeDMailEvents,
@@ -52,6 +53,7 @@ import {
 import {
   isPrivacyModeEnabled,
   maskEmail,
+  maskFileName,
   maskSubject,
   maskTextEmails,
   PrivacyProvider,
@@ -67,12 +69,14 @@ import {
 } from '@/lib/updater'
 import type {
   AppSettings,
+  AttachmentInput,
   AvailableUpdateSummary,
   ComposeRequest,
   EngineStatus,
   ExitConfirmPayload,
   ImapTestInput,
   ImapTestResult,
+  MailAttachment,
   MailTask,
   NavView,
   RecipientInput,
@@ -128,6 +132,9 @@ function createDefaultSettings(): AppSettings {
     desktopNotifications: true,
     missedGraceSeconds: 5,
     autoCheckUpdates: true,
+    imageCompressEnabled: true,
+    imageMaxDimension: 1920,
+    imageQuality: 78,
   }
 }
 
@@ -388,6 +395,9 @@ function AppContent() {
       const hydratedSettings: AppSettings = {
         ...state.settings,
         autoCheckUpdates: state.settings.autoCheckUpdates ?? true,
+        imageCompressEnabled: state.settings.imageCompressEnabled ?? true,
+        imageMaxDimension: state.settings.imageMaxDimension ?? 1920,
+        imageQuality: state.settings.imageQuality ?? 78,
       }
       if (startupAutoCheckEnabledRef.current === null) {
         startupAutoCheckEnabledRef.current = hydratedSettings.autoCheckUpdates
@@ -532,7 +542,12 @@ function AppContent() {
           t.subject.toLowerCase().includes(q) ||
           t.senderEmail.toLowerCase().includes(q) ||
           t.recipientEmail.toLowerCase().includes(q) ||
-          (t.recipientLabel ?? '').toLowerCase().includes(q)
+          (t.recipientLabel ?? '').toLowerCase().includes(q) ||
+          (t.attachments ?? []).some(
+            (att) =>
+              att.fileName.toLowerCase().includes(q) ||
+              att.originalFileName.toLowerCase().includes(q)
+          )
         )
       })
       .sort((a, b) => {
@@ -713,6 +728,8 @@ function AppContent() {
     body: string
     scheduledAt?: number
     timezone: string
+    attachments: AttachmentInput[]
+    compressImages: boolean
   }): Promise<{ ok: boolean; error?: string }> => {
     try {
       if (payload.editTaskId) {
@@ -723,6 +740,8 @@ function AppContent() {
           body: payload.body,
           timezone: payload.timezone,
           scheduledAt: payload.scheduledAt ?? Date.now() + 60_000,
+          attachments: payload.attachments,
+          compressImages: payload.compressImages,
         })
         setTasks((prev) => upsertTaskById(prev, updated))
         setSelectedTaskId(updated.id)
@@ -740,6 +759,8 @@ function AppContent() {
         body: payload.body,
         timezone: payload.timezone,
         scheduledAt: payload.mode === 'scheduled' ? payload.scheduledAt : undefined,
+        attachments: payload.attachments,
+        compressImages: payload.compressImages,
       })
       setTasks((prev) => upsertTaskById(prev, created))
       setSelectedTaskId(created.id)
@@ -870,6 +891,24 @@ function AppContent() {
       forceEnableImap: true,
       returnToTaskId: task.id,
     })
+  }
+
+  const handleOpenAttachment = async (
+    task: MailTask,
+    attachment: MailAttachment
+  ) => {
+    try {
+      await openTaskAttachment(task.id, attachment.id)
+    } catch (err) {
+      const privacy = isPrivacyModeEnabled()
+      const displayName = maskFileName(attachment.fileName, privacy)
+      toast.error(`无法打开附件「${displayName}」`, {
+        description: maskTextEmails(
+          extractErrorMessage(err, '本地附件快照不存在或无法使用默认程序打开'),
+          privacy
+        ),
+      })
+    }
   }
 
   const handleSaveSender = async (input: SenderInput): Promise<boolean> => {
@@ -1388,6 +1427,7 @@ function AppContent() {
               onRequeryImap={(task) => void handleRequeryImap(task)}
               requeryingTaskIds={requeryingTaskIds}
               onGoEnableImap={handleGoEnableImap}
+              onOpenAttachment={(task, att) => void handleOpenAttachment(task, att)}
               onOpenCompose={() => setComposeRequest({ mode: 'create' })}
             />
           )}
@@ -1433,6 +1473,7 @@ function AppContent() {
           senders={senders}
           recipients={recipients}
           tasks={tasks}
+          settings={settings}
           onClose={() => setComposeRequest(null)}
           onGoAddSender={() => {
             setComposeRequest(null)

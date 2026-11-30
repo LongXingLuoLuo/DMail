@@ -1,6 +1,6 @@
 use std::{sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
 use tokio::sync::Notify;
-use crate::{credentials, db::Database, imap::{self, ImapCredentials, ImapLookupOutcome}, models::*, smtp::{self, DeliveryOutcome, RelayMailRequest}, win32::{HighResTimerGuard, WakeLockManager}};
+use crate::{attachments::AttachmentStore, credentials, db::Database, imap::{self, ImapCredentials, ImapLookupOutcome}, models::*, smtp::{self, DeliveryOutcome, RelayAttachment, RelayMailRequest}, win32::{HighResTimerGuard, WakeLockManager}};
 
 pub trait EventSink: Send + Sync + 'static {
     fn task_updated(&self, task: &MailTask);
@@ -13,6 +13,7 @@ type SmtpPasswordLoader = dyn Fn(&str) -> Result<Option<String>, String> + Send 
 #[derive(Clone)]
 pub struct AppState {
     pub db: Arc<Database>,
+    pub attachments: Arc<AttachmentStore>,
     pub wake_lock: Arc<WakeLockManager>,
     pub wake_notify: Arc<Notify>,
     pub force_exit_allowed: Arc<AtomicBool>,
@@ -28,7 +29,13 @@ impl AppState {
         Self::with_smtp_password_loader(db, events, Arc::new(credentials::get_smtp_password))
     }
     pub fn with_smtp_password_loader(db: Arc<Database>, events: Arc<dyn EventSink>, smtp_password_loader: Arc<SmtpPasswordLoader>) -> Self {
-        Self { db, events, smtp_password_loader, wake_lock: Arc::new(WakeLockManager::new()), wake_notify: Arc::new(Notify::new()), force_exit_allowed: Arc::new(AtomicBool::new(false)), update_installing: Arc::new(AtomicBool::new(false)) }
+        Self::with_attachments_and_loader(db, Arc::new(AttachmentStore::new(std::env::temp_dir().join(format!("dmail-attachments-{}", uuid::Uuid::new_v4())))), events, smtp_password_loader)
+    }
+    pub fn with_attachments(db: Arc<Database>, attachments: Arc<AttachmentStore>, events: Arc<dyn EventSink>) -> Self {
+        Self::with_attachments_and_loader(db, attachments, events, Arc::new(credentials::get_smtp_password))
+    }
+    pub fn with_attachments_and_loader(db: Arc<Database>, attachments: Arc<AttachmentStore>, events: Arc<dyn EventSink>, smtp_password_loader: Arc<SmtpPasswordLoader>) -> Self {
+        Self { db, attachments, events, smtp_password_loader, wake_lock: Arc::new(WakeLockManager::new()), wake_notify: Arc::new(Notify::new()), force_exit_allowed: Arc::new(AtomicBool::new(false)), update_installing: Arc::new(AtomicBool::new(false)) }
     }
     pub fn engine_status(&self) -> Result<EngineStatus, String> {
         let tasks = self.db.list_tasks()?;
@@ -73,7 +80,13 @@ pub fn spawn_delivery(state: AppState, task: MailTask) {
         let relay_task = task.clone();
         let db = state.db.clone();
         let load_password = state.smtp_password_loader.clone();
-        let relay = tokio::task::spawn_blocking(move || -> Result<RelayMailRequest, String> {
+        let attachments_store = state.attachments.clone();
+        let relay = tokio::task::spawn_blocking(move || -> Result<RelayMailRequest, (String, String)> {
+            let attachments = relay_task.attachments.iter().map(|att| Ok(RelayAttachment {
+                file_name: att.file_name.clone(), mime_type: att.mime_type.clone(), size_bytes: att.size_bytes,
+                path: attachments_store.resolve_safe_path(&att.storage_key).map_err(|e| ("attachment".to_string(), e))?,
+            })).collect::<Result<Vec<_>, (String, String)>>()?;
+            let prepare = || -> Result<RelayMailRequest, String> {
             if relay_task.smtp_host.trim().is_empty() { return Err("缺少 SMTP 服务器".into()); }
             if relay_task.smtp_port == 0 { return Err("缺少有效的 SMTP 端口".into()); }
             if relay_task.smtp_username.trim().is_empty() { return Err("缺少 SMTP 用户名".into()); }
@@ -87,9 +100,11 @@ pub fn spawn_delivery(state: AppState, task: MailTask) {
                 recipient_email: relay_task.recipient_email, smtp_host: relay_task.smtp_host, smtp_port: relay_task.smtp_port,
                 smtp_security: relay_task.smtp_security, smtp_username: relay_task.smtp_username, smtp_password: password,
                 allow_invalid_tls: relay_task.smtp_allow_invalid_tls, subject: relay_task.subject,
-                body: relay_task.body, message_id: relay_task.message_id, ehlo_domain: None,
+                body: relay_task.body, message_id: relay_task.message_id, ehlo_domain: None, attachments,
             })
-        }).await.unwrap_or_else(|e| Err(format!("准备 SMTP 凭据失败: {e}")));
+            };
+            prepare().map_err(|e| ("auth".into(), e))
+        }).await.unwrap_or_else(|e| Err(("auth".into(), format!("准备 SMTP 凭据失败: {e}"))));
         let started_at = now_ms();
         let update_state = state.clone();
         let update_id = task.id.clone();
@@ -100,7 +115,7 @@ pub fn spawn_delivery(state: AppState, task: MailTask) {
         });
         let outcome = match relay {
             Ok(req) => smtp::send_relay_mail(&req).await,
-            Err(err) => DeliveryOutcome::Failed { failure_stage: "auth".into(), failure_reason: err, transcript: vec![] },
+            Err((stage, err)) => DeliveryOutcome::Failed { failure_stage: stage, failure_reason: err, transcript: vec![] },
         };
         if let Err(e) = update.await { eprintln!("发送状态更新失败: {e}"); }
         let (status, accepted, stage, reason, transcript) = match outcome {

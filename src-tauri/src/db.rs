@@ -138,7 +138,7 @@ impl Database {
         sql(tx.execute("INSERT INTO mail_tasks(id,status,scheduled_at,smtp_accepted_at,failure_stage,failure_reason,smtp_transcript_json,imap_status,imap_reason,data) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)", params![task.id, status(task.status)?, task.scheduled_at, task.smtp_accepted_at, task.failure_stage, task.failure_reason, json(&task.smtp_transcript)?, imap(task.imap_status)?, task.imap_reason, json(task)?]))?;
         sql(tx.commit())
     }
-    pub fn update_scheduled_task(&self, id: &str, input: &UpdateTaskInput) -> Result<()> {
+    pub fn update_scheduled_task(&self, id: &str, input: &UpdateTaskInput, attachments: Vec<MailAttachment>) -> Result<()> {
         let mut c = self.conn()?;
         let tx = sql(c.transaction())?;
         let data: Option<String> = sql(tx.query_row("SELECT data FROM mail_tasks WHERE id=?1 AND status='scheduled'", [id], |r| r.get(0)).optional())?;
@@ -166,6 +166,7 @@ impl Database {
         task.subject = input.subject.clone();
         task.body = input.body.clone();
         task.timezone = input.timezone.clone();
+        task.attachments = attachments;
         task.scheduled_at = Some(input.scheduled_at);
         task.updated_at = now();
         let changed = sql(tx.execute("UPDATE mail_tasks SET scheduled_at=?1,data=?2 WHERE id=?3 AND status='scheduled'", params![task.scheduled_at, json(&task)?, id]))?;
@@ -366,8 +367,22 @@ mod tests {
             timezone: "UTC".into(), scheduled_at: at, started_at: None, smtp_accepted_at: None,
             imap_received_at: None, imap_folder: None, imap_status: ImapTrackStatus::NotConfigured,
             imap_reason: None, clock_jump_detected: false, clock_jump_note: None, failure_stage: None,
-            failure_reason: None, smtp_transcript: vec![], created_at: 1, updated_at: 1,
+            failure_reason: None, attachments: vec![], smtp_transcript: vec![], created_at: 1, updated_at: 1,
         }
+    }
+    #[test]
+    fn legacy_task_and_attachment_update_round_trip() {
+        let original = task("legacy", TaskStatus::Scheduled, Some(100));
+        let json = serde_json::to_value(&original).unwrap();
+        assert!(json.get("attachments").is_none());
+        let restored: MailTask = serde_json::from_value(json).unwrap();
+        assert!(restored.attachments.is_empty());
+        let db = Database::open_in_memory().unwrap();
+        db.insert_task(&restored).unwrap();
+        let attachment = MailAttachment { id: "a".into(), file_name: "a.txt".into(), original_file_name: "a.txt".into(), mime_type: "text/plain".into(), size_bytes: 3, original_size_bytes: 3, compressed: false, storage_key: "abc.txt".into() };
+        let input = UpdateTaskInput { sender_email: original.sender_email, recipient_email: original.recipient_email, subject: "s".into(), body: "b".into(), timezone: "UTC".into(), scheduled_at: 200, attachments: vec![], compress_images: None };
+        db.update_scheduled_task("legacy", &input, vec![attachment.clone()]).unwrap();
+        assert_eq!(db.get_task("legacy").unwrap().unwrap().attachments, vec![attachment]);
     }
     #[test]
     fn delete_terminal_tasks_only() {
@@ -425,13 +440,13 @@ mod tests {
         };
         db.upsert_sender(&replacement).unwrap();
         db.upsert_recipient(&RecipientRecord { id: "r".into(), email: "new-recipient@example.com".into(), label: Some("New recipient".into()), imap_enabled: false, imap_host: None, imap_port: None, imap_security: ImapSecurity::Ssl, imap_username: None, has_imap_password: false, created_at: 1, updated_at: 1 }).unwrap();
-        let mut input = UpdateTaskInput { sender_email: "sender@example.com".into(), recipient_email: "recipient@example.com".into(), subject: "x".into(), body: "x".into(), timezone: "UTC".into(), scheduled_at: 200 };
-        db.update_scheduled_task("t", &input).unwrap();
+        let mut input = UpdateTaskInput { sender_email: "sender@example.com".into(), recipient_email: "recipient@example.com".into(), subject: "x".into(), body: "x".into(), timezone: "UTC".into(), scheduled_at: 200, attachments: vec![], compress_images: None };
+        db.update_scheduled_task("t", &input, vec![]).unwrap();
         let same = db.get_task("t").unwrap().unwrap();
         assert_eq!(same.sender_display_name.as_deref(), Some("Original"));
         assert_eq!(same.smtp_host, "smtp.example.com");
         input.sender_email = "new@example.com".into(); input.recipient_email = "new-recipient@example.com".into();
-        db.update_scheduled_task("t", &input).unwrap();
+        db.update_scheduled_task("t", &input, vec![]).unwrap();
         let changed = db.get_task("t").unwrap().unwrap();
         assert_eq!(changed.sender_display_name.as_deref(), Some("New"));
         assert_eq!(changed.recipient_label.as_deref(), Some("New recipient"));
@@ -442,10 +457,10 @@ mod tests {
         assert_eq!(changed.smtp_username, replacement.smtp_username);
         assert!(changed.smtp_allow_invalid_tls);
         input.sender_email = "missing@example.com".into(); input.recipient_email = "missing@example.com".into();
-        assert_eq!(db.update_scheduled_task("t", &input).unwrap_err(), "找不到对应的认证 SMTP 发件人");
+        assert_eq!(db.update_scheduled_task("t", &input, vec![]).unwrap_err(), "找不到对应的认证 SMTP 发件人");
         assert_eq!(db.get_task("t").unwrap(), Some(changed));
         input.sender_email = replacement.email;
-        db.update_scheduled_task("t", &input).unwrap();
+        db.update_scheduled_task("t", &input, vec![]).unwrap();
         let cleared = db.get_task("t").unwrap().unwrap();
         assert!(cleared.recipient_label.is_none());
         assert_eq!(cleared.smtp_host, replacement.smtp_host);
@@ -456,8 +471,8 @@ mod tests {
         db.insert_task(&task("a", TaskStatus::Scheduled, Some(100))).unwrap();
         db.insert_task(&task("b", TaskStatus::Scheduled, Some(200))).unwrap();
         assert_eq!(db.mark_scheduled_clock_jump("jump").unwrap().len(), 2);
-        let edit = UpdateTaskInput { sender_email: "sender@example.com".into(), recipient_email: "b".into(), subject: "c".into(), body: "d".into(), timezone: "UTC".into(), scheduled_at: 300 };
-        db.update_scheduled_task("a", &edit).unwrap();
+        let edit = UpdateTaskInput { sender_email: "sender@example.com".into(), recipient_email: "b".into(), subject: "c".into(), body: "d".into(), timezone: "UTC".into(), scheduled_at: 300, attachments: vec![], compress_images: None };
+        db.update_scheduled_task("a", &edit, vec![]).unwrap();
         let claimed = db.claim_task_snapshot("a", 300, 300).unwrap().unwrap();
         assert!(claimed.clock_jump_detected);
         assert_eq!(claimed.clock_jump_note.as_deref(), Some("jump"));
@@ -520,8 +535,8 @@ mod tests {
         entry.sender_id = Some("s".into());
         entry.smtp_host = "old.example".into();
         db.insert_task(&entry).unwrap();
-        let edit = UpdateTaskInput { sender_email: "SENDER@example.com".into(), recipient_email: entry.recipient_email.clone(), subject: "x".into(), body: "x".into(), timezone: "UTC".into(), scheduled_at: 200 };
-        db.update_scheduled_task("t", &edit).unwrap();
+        let edit = UpdateTaskInput { sender_email: "SENDER@example.com".into(), recipient_email: entry.recipient_email.clone(), subject: "x".into(), body: "x".into(), timezone: "UTC".into(), scheduled_at: 200, attachments: vec![], compress_images: None };
+        db.update_scheduled_task("t", &edit, vec![]).unwrap();
         let updated = db.get_task("t").unwrap().unwrap();
         assert_eq!(updated.smtp_host, "old.example");
         assert_eq!(updated.sender_id.as_deref(), Some("s"));
@@ -549,16 +564,16 @@ mod tests {
             std::thread::spawn(move || db.claim_task_for_sending("t", 100, 100, false, None).unwrap())
         }).collect();
         assert_eq!(handles.into_iter().map(|h| h.join().unwrap()).filter(|won| *won).count(), 1);
-        let edit = UpdateTaskInput { sender_email: "a".into(), recipient_email: "b".into(), subject: "c".into(), body: "d".into(), timezone: "UTC".into(), scheduled_at: 200 };
-        assert_eq!(db.update_scheduled_task("t", &edit).unwrap_err(), EDIT_ERROR);
+        let edit = UpdateTaskInput { sender_email: "a".into(), recipient_email: "b".into(), subject: "c".into(), body: "d".into(), timezone: "UTC".into(), scheduled_at: 200, attachments: vec![], compress_images: None };
+        assert_eq!(db.update_scheduled_task("t", &edit, vec![]).unwrap_err(), EDIT_ERROR);
         assert_eq!(db.cancel_scheduled_task("t").unwrap_err(), CANCEL_ERROR);
     }
     #[test]
     fn changed_schedule_cannot_be_claimed_or_missed_using_stale_time() {
         let db = Database::open_in_memory().unwrap();
         db.insert_task(&task("t", TaskStatus::Scheduled, Some(100))).unwrap();
-        let edit = UpdateTaskInput { sender_email: "sender@example.com".into(), recipient_email: "b".into(), subject: "c".into(), body: "d".into(), timezone: "UTC".into(), scheduled_at: 200 };
-        db.update_scheduled_task("t", &edit).unwrap();
+        let edit = UpdateTaskInput { sender_email: "sender@example.com".into(), recipient_email: "b".into(), subject: "c".into(), body: "d".into(), timezone: "UTC".into(), scheduled_at: 200, attachments: vec![], compress_images: None };
+        db.update_scheduled_task("t", &edit, vec![]).unwrap();
         assert!(!db.claim_task_for_sending("t", 100, 100, false, None).unwrap());
         assert!(!db.mark_task_missed("t", 100, "late", false, None).unwrap());
         assert_eq!(db.get_task("t").unwrap().unwrap().scheduled_at, Some(200));

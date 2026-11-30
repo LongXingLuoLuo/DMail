@@ -121,6 +121,53 @@ export function maskBody(body?: string, enabled = true): string {
     .join('\n')
 }
 
+const SAFE_MASK_FILE_EXTENSIONS = new Set([
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'gif',
+  'bmp',
+  'svg',
+  'pdf',
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+  'ppt',
+  'pptx',
+  'txt',
+  'md',
+  'csv',
+  'json',
+  'zip',
+  '7z',
+  'rar',
+  'tar',
+  'gz',
+  'mp3',
+  'mp4',
+])
+
+/**
+ * Mask attachment file name while keeping only common allowlisted extensions (e.g. "report.pdf" -> "****.pdf").
+ * Files without an extension or with uncommon extensions are replaced completely with "******".
+ */
+export function maskFileName(fileName?: string, enabled = true): string {
+  if (!fileName) return ''
+  if (!enabled) return fileName
+  const trimmed = fileName.trim()
+  if (!trimmed) return ''
+  const lastDot = trimmed.lastIndexOf('.')
+  if (lastDot > 0 && lastDot < trimmed.length - 1) {
+    const ext = trimmed.slice(lastDot + 1)
+    if (SAFE_MASK_FILE_EXTENSIONS.has(ext.toLowerCase())) {
+      return `****.${ext}`
+    }
+  }
+  return '******'
+}
+
 /**
  * Visual-only blur for editable identity inputs when privacy mode is active and input is unfocused.
  * Keeps underlying input value untouched so saving forms never writes masked strings into storage.

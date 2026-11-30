@@ -1,18 +1,26 @@
 import * as React from 'react'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
 import {
   AlertTriangle,
   Calendar as CalendarIcon,
   ChevronDown,
   Clock,
+  File,
+  FileText,
+  Image as ImageIcon,
+  ImageDown,
   Loader2,
   Maximize2,
   Minimize2,
+  Paperclip,
   Plus,
   Send,
+  Upload,
   UserPlus,
   X,
 } from 'lucide-react'
 import { zhCN } from 'react-day-picker/locale'
+import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -66,19 +74,32 @@ import { PrecisionTimeInput } from '@/components/PrecisionTimeInput'
 import { RecipientCombobox } from '@/components/RecipientCombobox'
 import { useNow } from '@/hooks/useNow'
 import {
+  discardStagedAttachments,
+  extractErrorMessage,
+  inspectAttachmentPaths,
+  isTauriRuntime,
+  pickAttachmentPaths,
+} from '@/lib/backend'
+import {
   formatCountdown,
   formatDatePart,
+  formatFileSize,
   formatSmtpEndpoint,
   formatTimeMsPart,
   getLocalTimezoneLabel,
   getShortOffsetLabel,
   getTaskBaseTimestamp,
+  isCompressibleImageName,
   isValidEmail,
+  MAX_ATTACHMENT_COUNT,
+  MAX_TOTAL_ATTACHMENT_BYTES,
   normalizeEmail,
   parseDateAndTimeMs,
 } from '@/lib/dmail-utils'
 import {
+  isPrivacyModeEnabled,
   maskEmail,
+  maskFileName,
   maskName,
   maskTextEmails,
   PRIVACY_INPUT_MASK_CLASS,
@@ -86,6 +107,8 @@ import {
 } from '@/lib/privacy'
 import { cn } from '@/lib/utils'
 import type {
+  AppSettings,
+  AttachmentInput,
   ComposeRequest,
   MailTask,
   RecipientRecord,
@@ -93,12 +116,122 @@ import type {
   TaskMode,
 } from '@/types/dmail'
 
+type DraftLocalAttachment = {
+  key: string
+  kind: 'localPath'
+  sourcePath: string
+  originalFileName: string
+  originalSizeBytes: number
+  originalMimeType: string
+  compressibleImage: boolean
+  compressEvaluated: boolean
+  stagedToken?: string
+  compressedFileName?: string
+  compressedSizeBytes?: number
+  compressedMimeType?: string
+  compressed?: boolean
+}
+
+type DraftAttachment =
+  | {
+      key: string
+      kind: 'existing'
+      sourceTaskId: string
+      attachmentId: string
+      fileName: string
+      originalFileName: string
+      mimeType: string
+      sizeBytes: number
+      originalSizeBytes: number
+      compressed: boolean
+    }
+  | DraftLocalAttachment
+
+function resolveDraftAttachmentView(
+  item: DraftAttachment,
+  compressImages: boolean
+): {
+  fileName: string
+  mimeType: string
+  sizeBytes: number
+  originalSizeBytes: number
+  showCompressed: boolean
+} {
+  if (item.kind === 'existing') {
+    const showCompressed =
+      item.compressed && item.originalSizeBytes > item.sizeBytes
+    return {
+      fileName: item.fileName,
+      mimeType: item.mimeType,
+      sizeBytes: item.sizeBytes,
+      originalSizeBytes: item.originalSizeBytes,
+      showCompressed,
+    }
+  }
+  const useCompressed =
+    compressImages &&
+    Boolean(item.compressed) &&
+    typeof item.compressedSizeBytes === 'number' &&
+    item.compressedSizeBytes < item.originalSizeBytes
+  if (useCompressed) {
+    return {
+      fileName: item.compressedFileName || item.originalFileName,
+      mimeType: item.compressedMimeType || item.originalMimeType,
+      sizeBytes: item.compressedSizeBytes!,
+      originalSizeBytes: item.originalSizeBytes,
+      showCompressed: true,
+    }
+  }
+  return {
+    fileName: item.originalFileName,
+    mimeType: item.originalMimeType,
+    sizeBytes: item.originalSizeBytes,
+    originalSizeBytes: item.originalSizeBytes,
+    showCompressed: false,
+  }
+}
+
+function collectStagedTokens(list: DraftAttachment[]): string[] {
+  const tokens: string[] = []
+  for (const item of list) {
+    if (item.kind === 'localPath' && item.stagedToken) {
+      tokens.push(item.stagedToken)
+    }
+  }
+  return tokens
+}
+
+function normalizePathKey(path: string): string {
+  return path.trim().replace(/\//g, '\\').toLowerCase()
+}
+
+function renderDraftAttachmentIcon(fileName: string, mimeType: string) {
+  const lowerMime = mimeType.toLowerCase()
+  const lowerName = fileName.toLowerCase()
+  if (
+    lowerMime.startsWith('image/') ||
+    isCompressibleImageName(fileName) ||
+    /\.(gif|svg|ico|heic|avif)$/i.test(lowerName)
+  ) {
+    return <ImageIcon className="h-3.5 w-3.5 shrink-0 text-cobalt" />
+  }
+  if (
+    lowerMime.startsWith('text/') ||
+    lowerMime === 'application/pdf' ||
+    /\.(pdf|txt|md|doc|docx|xls|xlsx|ppt|pptx|csv|json|xml|log)$/i.test(lowerName)
+  ) {
+    return <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+  }
+  return <File className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+}
+
 interface ComposeDialogProps {
   open: boolean
   request: ComposeRequest | null
   senders: SenderRecord[]
   recipients: RecipientRecord[]
   tasks: MailTask[]
+  settings: AppSettings
   nowMs?: number
   onClose: () => void
   onGoAddSender: () => void
@@ -112,6 +245,8 @@ interface ComposeDialogProps {
     body: string
     scheduledAt?: number
     timezone: string
+    attachments: AttachmentInput[]
+    compressImages: boolean
   }) => Promise<{ ok: boolean; error?: string }>
 }
 
@@ -121,6 +256,7 @@ export function ComposeDialog({
   senders,
   recipients,
   tasks,
+  settings,
   onClose,
   onGoAddSender,
   onQuickSaveRecipient,
@@ -133,6 +269,13 @@ export function ComposeDialog({
   const [recipientEmail, setRecipientEmail] = React.useState('')
   const [subject, setSubject] = React.useState('')
   const [body, setBody] = React.useState('')
+  const [attachments, setAttachments] = React.useState<DraftAttachment[]>([])
+  const [compressImages, setCompressImages] = React.useState(
+    settings.imageCompressEnabled
+  )
+  const [inspectingAttachments, setInspectingAttachments] = React.useState(false)
+  const [inspectStatusLabel, setInspectStatusLabel] = React.useState('正在检查附件…')
+  const [isDragOver, setIsDragOver] = React.useState(false)
   const [dateStr, setDateStr] = React.useState('')
   const [timeMsStr, setTimeMsStr] = React.useState('')
   const [isDirty, setIsDirty] = React.useState(false)
@@ -157,12 +300,66 @@ export function ComposeDialog({
 
   // 发件人回退提示（当编辑/复制记录的原发件人已被删除时提示）
   const [senderFallbackNotice, setSenderFallbackNotice] = React.useState<string | null>(null)
-  // 记录最新 senders 引用，避免初始化 effect 与列表监听发生竞态（确保首次复制保留原发件人）
+  // 记录最新引用，避免初始化 effect 与列表/配置变更发生竞态
   const sendersRef = React.useRef(senders)
   sendersRef.current = senders
+  const settingsRef = React.useRef(settings)
+  settingsRef.current = settings
+  const attachmentsRef = React.useRef(attachments)
+  attachmentsRef.current = attachments
+  const compressImagesRef = React.useRef(compressImages)
+  compressImagesRef.current = compressImages
+  const draftSessionIdRef = React.useRef(0)
+  const inFlightInspectCountRef = React.useRef(0)
+  const submittedSuccessRef = React.useRef(false)
+
+  const beginAttachmentInspect = React.useCallback(
+    (sessionId: number, label = '正在检查附件…') => {
+      if (sessionId !== draftSessionIdRef.current) return false
+      inFlightInspectCountRef.current += 1
+      setInspectStatusLabel(label)
+      setInspectingAttachments(true)
+      return true
+    },
+    []
+  )
+
+  const endAttachmentInspect = React.useCallback((sessionId: number) => {
+    if (sessionId !== draftSessionIdRef.current) return
+    inFlightInspectCountRef.current = Math.max(0, inFlightInspectCountRef.current - 1)
+    setInspectingAttachments(inFlightInspectCountRef.current > 0)
+  }, [])
 
   React.useEffect(() => {
-    if (!open || !request) return
+    return () => {
+      if (!submittedSuccessRef.current) {
+        const tokens = collectStagedTokens(attachmentsRef.current)
+        if (tokens.length > 0) {
+          void discardStagedAttachments(tokens).catch(() => {})
+        }
+      }
+    }
+  }, [])
+
+  React.useEffect(() => {
+    draftSessionIdRef.current += 1
+    inFlightInspectCountRef.current = 0
+    setInspectingAttachments(false)
+    setIsDragOver(false)
+
+    if (!submittedSuccessRef.current) {
+      const prevTokens = collectStagedTokens(attachmentsRef.current)
+      if (prevTokens.length > 0) {
+        void discardStagedAttachments(prevTokens).catch(() => {})
+      }
+    }
+    submittedSuccessRef.current = false
+
+    if (!open || !request) {
+      attachmentsRef.current = []
+      setAttachments([])
+      return
+    }
     const currentSenders = sendersRef.current
     const defaultSender =
       currentSenders.find((s) => s.isDefault)?.email ?? currentSenders[0]?.email ?? ''
@@ -186,6 +383,20 @@ export function ComposeDialog({
       setRecipientEmail(t.recipientEmail)
       setSubject(t.subject)
       setBody(t.body)
+      const initialAttachments: DraftAttachment[] = (t.attachments ?? []).map((att) => ({
+        key: `existing:${t.id}:${att.id}`,
+        kind: 'existing',
+        sourceTaskId: t.id,
+        attachmentId: att.id,
+        fileName: att.fileName,
+        originalFileName: att.originalFileName,
+        mimeType: att.mimeType,
+        sizeBytes: att.sizeBytes,
+        originalSizeBytes: att.originalSizeBytes,
+        compressed: att.compressed,
+      }))
+      attachmentsRef.current = initialAttachments
+      setAttachments(initialAttachments)
       const targetTs =
         request.mode === 'edit'
           ? getTaskBaseTimestamp(t)
@@ -200,11 +411,16 @@ export function ComposeDialog({
       setRecipientEmail('')
       setSubject('')
       setBody('')
+      attachmentsRef.current = []
+      setAttachments([])
       setDateStr(formatDatePart(targetTs))
       setTimeMsStr(formatTimeMsPart(targetTs))
       setSendMode('scheduled')
     }
 
+    const defaultCompress = settingsRef.current.imageCompressEnabled
+    compressImagesRef.current = defaultCompress
+    setCompressImages(defaultCompress)
     setFullscreen(false)
     setIsDirty(false)
     setDiscardAction(null)
@@ -299,6 +515,390 @@ export function ComposeDialog({
   const showQuickSaveRecipient =
     isValidEmail(recipientEmail) && !recipientSaved
 
+  const totalAttachmentBytes = React.useMemo(
+    () =>
+      attachments.reduce(
+        (sum, item) => sum + resolveDraftAttachmentView(item, compressImages).sizeBytes,
+        0
+      ),
+    [attachments, compressImages]
+  )
+
+  const hasLocalCompressibleImage = React.useMemo(
+    () =>
+      attachments.some(
+        (item) => item.kind === 'localPath' && item.compressibleImage
+      ),
+    [attachments]
+  )
+
+  const attachmentBlockingError = React.useMemo(() => {
+    if (attachments.length > MAX_ATTACHMENT_COUNT) {
+      return `单封邮件最多支持 ${MAX_ATTACHMENT_COUNT} 个附件，请移除多余附件`
+    }
+    if (totalAttachmentBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+      return !compressImages && hasLocalCompressibleImage
+        ? `附件总大小 ${formatFileSize(totalAttachmentBytes)} 已超过 25 MB 上限，可开启「自动压缩图片」或移除部分附件`
+        : `附件总大小 ${formatFileSize(totalAttachmentBytes)} 已超过 25 MB 上限，请移除部分附件`
+    }
+    return null
+  }, [
+    attachments.length,
+    totalAttachmentBytes,
+    compressImages,
+    hasLocalCompressibleImage,
+  ])
+
+  const compressionPolicySummary = React.useMemo(() => {
+    const dimText =
+      settings.imageMaxDimension > 0
+        ? `缩放至 ≤${settings.imageMaxDimension}px 并以 ${settings.imageQuality}% 画质压缩`
+        : `保留原分辨率并以 ${settings.imageQuality}% 画质压缩`
+    return dimText
+  }, [settings.imageMaxDimension, settings.imageQuality])
+
+  const addAttachmentPaths = React.useCallback(
+    async (rawPaths: string[], providedSessionId?: number) => {
+      const sessionId = providedSessionId ?? draftSessionIdRef.current
+      if (sessionId !== draftSessionIdRef.current) return
+
+      const current = attachmentsRef.current
+      const existingLocalKeys = new Set(
+        current
+          .filter((item): item is DraftLocalAttachment => item.kind === 'localPath')
+          .map((item) => normalizePathKey(item.sourcePath))
+      )
+
+      const uniqueNewPaths: string[] = []
+      const batchSeen = new Set<string>()
+      let duplicateCount = 0
+
+      for (const raw of rawPaths) {
+        const trimmed = raw.trim()
+        if (!trimmed) continue
+        const key = normalizePathKey(trimmed)
+        if (existingLocalKeys.has(key) || batchSeen.has(key)) {
+          duplicateCount += 1
+          continue
+        }
+        batchSeen.add(key)
+        uniqueNewPaths.push(trimmed)
+      }
+
+      if (uniqueNewPaths.length === 0) {
+        if (duplicateCount > 0) {
+          toast.info('所选文件已在附件列表中')
+        }
+        return
+      }
+
+      const remainingSlots = MAX_ATTACHMENT_COUNT - current.length
+      if (remainingSlots <= 0) {
+        toast.error(`单封邮件最多只能添加 ${MAX_ATTACHMENT_COUNT} 个附件`)
+        return
+      }
+
+      let truncated = false
+      let pathsToInspect = uniqueNewPaths
+      if (uniqueNewPaths.length > remainingSlots) {
+        pathsToInspect = uniqueNewPaths.slice(0, remainingSlots)
+        truncated = true
+      }
+
+      const shouldCompressNow = compressImagesRef.current
+      const statusLabel =
+        shouldCompressNow && pathsToInspect.some((p) => isCompressibleImageName(p))
+          ? '正在压缩图片…'
+          : '正在检查附件…'
+
+      if (!beginAttachmentInspect(sessionId, statusLabel)) return
+      try {
+        const inspected = await inspectAttachmentPaths(
+          pathsToInspect,
+          shouldCompressNow
+        )
+        if (sessionId !== draftSessionIdRef.current) {
+          const staleTokens = inspected
+            .map((item) => item.stagedToken)
+            .filter((token): token is string => Boolean(token))
+          if (staleTokens.length > 0) {
+            void discardStagedAttachments(staleTokens).catch(() => {})
+          }
+          return
+        }
+        if (inspected.length === 0) {
+          return
+        }
+
+        const latest = attachmentsRef.current
+        const latestLocalKeys = new Set(
+          latest
+            .filter((item): item is DraftLocalAttachment => item.kind === 'localPath')
+            .map((item) => normalizePathKey(item.sourcePath))
+        )
+        const availableSlots = MAX_ATTACHMENT_COUNT - latest.length
+        const toAdd: DraftAttachment[] = []
+        const unusedTokens: string[] = []
+
+        for (const item of inspected) {
+          const pathKey = normalizePathKey(item.sourcePath)
+          if (toAdd.length >= availableSlots) {
+            truncated = true
+            if (item.stagedToken) unusedTokens.push(item.stagedToken)
+            continue
+          }
+          if (latestLocalKeys.has(pathKey)) {
+            if (item.stagedToken) unusedTokens.push(item.stagedToken)
+            continue
+          }
+          latestLocalKeys.add(pathKey)
+
+          const evaluated = shouldCompressNow || !item.compressibleImage
+          const isCompressedResult = shouldCompressNow && item.compressed
+          toAdd.push({
+            key: `local:${pathKey}`,
+            kind: 'localPath',
+            sourcePath: item.sourcePath,
+            originalFileName: item.originalFileName || item.fileName,
+            originalSizeBytes: item.originalSizeBytes,
+            originalMimeType: item.mimeType,
+            compressibleImage: item.compressibleImage,
+            compressEvaluated: evaluated,
+            stagedToken: isCompressedResult ? item.stagedToken : undefined,
+            compressedFileName: isCompressedResult ? item.fileName : undefined,
+            compressedSizeBytes: isCompressedResult ? item.sizeBytes : undefined,
+            compressedMimeType: isCompressedResult ? item.mimeType : undefined,
+            compressed: isCompressedResult,
+          })
+          if (!isCompressedResult && item.stagedToken) {
+            unusedTokens.push(item.stagedToken)
+          }
+        }
+
+        if (unusedTokens.length > 0) {
+          void discardStagedAttachments(unusedTokens).catch(() => {})
+        }
+
+        if (toAdd.length > 0) {
+          const nextAttachments = [...latest, ...toAdd]
+          attachmentsRef.current = nextAttachments
+          setAttachments(nextAttachments)
+          setIsDirty(true)
+          setSubmitError(null)
+        }
+        if (truncated) {
+          toast.warning(
+            `单封邮件最多 ${MAX_ATTACHMENT_COUNT} 个附件，已保留前 ${MAX_ATTACHMENT_COUNT} 个`
+          )
+        }
+      } catch (err) {
+        if (sessionId !== draftSessionIdRef.current) return
+        toast.error('添加附件失败', {
+          description: maskTextEmails(
+            extractErrorMessage(err, '无法读取所选本地文件'),
+            isPrivacyModeEnabled()
+          ),
+        })
+      } finally {
+        endAttachmentInspect(sessionId)
+      }
+    },
+    [beginAttachmentInspect, endAttachmentInspect]
+  )
+
+  const compressPendingLocalAttachments = React.useCallback(
+    async (pendingPaths: string[], sessionId: number) => {
+      if (pendingPaths.length === 0 || sessionId !== draftSessionIdRef.current) {
+        return
+      }
+      if (!beginAttachmentInspect(sessionId, '正在压缩图片…')) return
+      try {
+        const inspected = await inspectAttachmentPaths(pendingPaths, true)
+        if (sessionId !== draftSessionIdRef.current) {
+          const staleTokens = inspected
+            .map((item) => item.stagedToken)
+            .filter((token): token is string => Boolean(token))
+          if (staleTokens.length > 0) {
+            void discardStagedAttachments(staleTokens).catch(() => {})
+          }
+          return
+        }
+
+        const inspectedByKey = new Map(
+          inspected.map((item) => [normalizePathKey(item.sourcePath), item])
+        )
+        const usedKeys = new Set<string>()
+        const unusedTokens: string[] = []
+
+        const nextAttachments = attachmentsRef.current.map((item) => {
+          if (item.kind !== 'localPath') return item
+          const pathKey = normalizePathKey(item.sourcePath)
+          const match = inspectedByKey.get(pathKey)
+          if (!match) return item
+          usedKeys.add(pathKey)
+
+          if (item.stagedToken && item.stagedToken !== match.stagedToken) {
+            unusedTokens.push(item.stagedToken)
+          }
+
+          const isCompressedResult = match.compressed
+          if (!isCompressedResult && match.stagedToken) {
+            unusedTokens.push(match.stagedToken)
+          }
+          return {
+            ...item,
+            originalFileName: match.originalFileName || item.originalFileName,
+            originalSizeBytes: match.originalSizeBytes,
+            compressibleImage: match.compressibleImage,
+            compressEvaluated: true,
+            stagedToken: isCompressedResult ? match.stagedToken : undefined,
+            compressedFileName: isCompressedResult ? match.fileName : undefined,
+            compressedSizeBytes: isCompressedResult ? match.sizeBytes : undefined,
+            compressedMimeType: isCompressedResult ? match.mimeType : undefined,
+            compressed: isCompressedResult,
+          }
+        })
+
+        for (const [pathKey, match] of inspectedByKey.entries()) {
+          if (!usedKeys.has(pathKey) && match.stagedToken) {
+            unusedTokens.push(match.stagedToken)
+          }
+        }
+        if (unusedTokens.length > 0) {
+          void discardStagedAttachments(unusedTokens).catch(() => {})
+        }
+
+        attachmentsRef.current = nextAttachments
+        setAttachments(nextAttachments)
+      } catch (err) {
+        if (sessionId !== draftSessionIdRef.current) return
+        toast.error('压缩图片失败', {
+          description: maskTextEmails(
+            extractErrorMessage(err, '无法压缩已选图片，将保留原图'),
+            isPrivacyModeEnabled()
+          ),
+        })
+      } finally {
+        endAttachmentInspect(sessionId)
+      }
+    },
+    [beginAttachmentInspect, endAttachmentInspect]
+  )
+
+  const addAttachmentPathsRef = React.useRef(addAttachmentPaths)
+  addAttachmentPathsRef.current = addAttachmentPaths
+
+  const handlePickAttachments = async () => {
+    if (submitting || inspectingAttachments || inFlightInspectCountRef.current > 0) {
+      return
+    }
+    if (attachmentsRef.current.length >= MAX_ATTACHMENT_COUNT) {
+      toast.error(`单封邮件最多只能添加 ${MAX_ATTACHMENT_COUNT} 个附件`)
+      return
+    }
+    const sessionId = draftSessionIdRef.current
+    if (!beginAttachmentInspect(sessionId, '正在选择附件…')) return
+    try {
+      const paths = await pickAttachmentPaths()
+      if (sessionId !== draftSessionIdRef.current) return
+      if (paths.length > 0) {
+        await addAttachmentPaths(paths, sessionId)
+      }
+    } catch (err) {
+      if (sessionId !== draftSessionIdRef.current) return
+      toast.error('无法打开文件选择器', {
+        description: maskTextEmails(
+          extractErrorMessage(err, '请稍后重试'),
+          isPrivacyModeEnabled()
+        ),
+      })
+    } finally {
+      endAttachmentInspect(sessionId)
+    }
+  }
+
+  const handleRemoveAttachment = (key: string) => {
+    const target = attachmentsRef.current.find((item) => item.key === key)
+    if (target && target.kind === 'localPath' && target.stagedToken) {
+      void discardStagedAttachments([target.stagedToken]).catch(() => {})
+    }
+    const next = attachmentsRef.current.filter((item) => item.key !== key)
+    attachmentsRef.current = next
+    setAttachments(next)
+    setIsDirty(true)
+    setSubmitError(null)
+  }
+
+  const handleToggleCompressImages = () => {
+    if (submitting || inspectingAttachments || inFlightInspectCountRef.current > 0) {
+      return
+    }
+    const nextCompress = !compressImagesRef.current
+    compressImagesRef.current = nextCompress
+    setCompressImages(nextCompress)
+    setIsDirty(true)
+    setSubmitError(null)
+
+    if (nextCompress) {
+      const pendingPaths = attachmentsRef.current
+        .filter(
+          (item): item is DraftLocalAttachment =>
+            item.kind === 'localPath' &&
+            item.compressibleImage &&
+            !item.compressEvaluated
+        )
+        .map((item) => item.sourcePath)
+      if (pendingPaths.length > 0) {
+        void compressPendingLocalAttachments(
+          pendingPaths,
+          draftSessionIdRef.current
+        )
+      }
+    }
+  }
+
+  // Tauri 原生文件拖拽监听（仅在撰写器打开且位于 Tauri 运行时生效）
+  React.useEffect(() => {
+    if (!open || !isTauriRuntime()) {
+      setIsDragOver(false)
+      return
+    }
+    let disposed = false
+    let unlisten: (() => void) | null = null
+
+    void (async () => {
+      try {
+        const fn = await getCurrentWebview().onDragDropEvent((event) => {
+          if (disposed) return
+          const kind = event.payload.type
+          if (kind === 'enter' || kind === 'over') {
+            setIsDragOver(true)
+          } else if (kind === 'leave') {
+            setIsDragOver(false)
+          } else if (kind === 'drop') {
+            setIsDragOver(false)
+            if (event.payload.paths.length > 0) {
+              void addAttachmentPathsRef.current(event.payload.paths)
+            }
+          }
+        })
+        if (disposed) {
+          fn()
+        } else {
+          unlisten = fn
+        }
+      } catch (err) {
+        console.error('[DMail] Failed to bind webview drag-drop listener:', err)
+      }
+    })()
+
+    return () => {
+      disposed = true
+      setIsDragOver(false)
+      unlisten?.()
+    }
+  }, [open])
+
   const applyTimeTs = (ts: number) => {
     setDateStr(formatDatePart(ts))
     setTimeMsStr(formatTimeMsPart(ts))
@@ -351,7 +951,9 @@ export function ComposeDialog({
 
   const handleSubmit = React.useCallback(
     async (forceCreateNew = false) => {
-      if (submitting) return
+      if (submitting || inspectingAttachments || inFlightInspectCountRef.current > 0) {
+        return
+      }
       setSubmitError(null)
       if (!selectedSender) {
         setSubmitError('请先配置并选择一个认证 SMTP 发件人')
@@ -371,6 +973,10 @@ export function ComposeDialog({
       }
       if (!subject.trim()) {
         setSubmitError('请填写邮件主题')
+        return
+      }
+      if (attachmentBlockingError) {
+        setSubmitError(attachmentBlockingError)
         return
       }
       const effectiveMode: TaskMode = forceCreateNew ? 'scheduled' : sendMode
@@ -396,6 +1002,26 @@ export function ComposeDialog({
         }
       }
 
+      const attachmentInputs: AttachmentInput[] = attachments.map((item) => {
+        if (item.kind === 'existing') {
+          return {
+            kind: 'existing',
+            sourceTaskId: item.sourceTaskId,
+            attachmentId: item.attachmentId,
+          }
+        }
+        if (compressImages && item.stagedToken) {
+          return {
+            kind: 'staged',
+            stagedToken: item.stagedToken,
+          }
+        }
+        return {
+          kind: 'localPath',
+          sourcePath: item.sourcePath,
+        }
+      })
+
       setSubmitting(true)
       try {
         const res = await onSubmitMail({
@@ -410,12 +1036,17 @@ export function ComposeDialog({
               ? (parsedScheduledAt ?? Date.now() + 60_000)
               : undefined,
           timezone,
+          attachments: attachmentInputs,
+          compressImages,
         })
 
         if (!res.ok) {
           setSubmitError(res.error || '提交失败，请检查表单内容')
           return
         }
+        submittedSuccessRef.current = true
+        attachmentsRef.current = []
+        setAttachments([])
         setIsDirty(false)
         onClose()
       } finally {
@@ -424,10 +1055,14 @@ export function ComposeDialog({
     },
     [
       submitting,
+      inspectingAttachments,
       selectedSender,
       recipientEmail,
       subject,
       body,
+      attachments,
+      compressImages,
+      attachmentBlockingError,
       sendMode,
       parsedScheduledAt,
       isEditing,
@@ -492,6 +1127,23 @@ export function ComposeDialog({
               : 'h-[min(560px,88vh)] w-[92vw] max-w-[720px]'
           )}
         >
+          {isDragOver && (
+            <div
+              aria-live="polite"
+              className="pointer-events-none absolute inset-2 z-50 flex flex-col items-center justify-center rounded-lg border-2 border-dashed border-cobalt bg-surface/92 backdrop-blur-[2px]"
+            >
+              <div className="flex h-11 w-11 items-center justify-center rounded-full border border-cobalt/30 bg-info-subtle text-cobalt">
+                <Upload className="h-5 w-5" />
+              </div>
+              <p className="mt-2.5 text-sm font-semibold text-foreground">
+                松开以添加为附件
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                单封最多 {MAX_ATTACHMENT_COUNT} 个附件，总计不超过 25 MB
+              </p>
+            </div>
+          )}
+
           {/* Header */}
           <div className="flex h-12 shrink-0 items-center justify-between border-b border-border/80 px-5">
             <div className="flex min-w-0 items-center">
@@ -562,7 +1214,7 @@ export function ComposeDialog({
                         type="button"
                         size="xs"
                         variant="outline"
-                        disabled={submitting}
+                        disabled={submitting || inspectingAttachments}
                         onClick={() => void handleSubmit(true)}
                       >
                         改存为新预约
@@ -768,7 +1420,7 @@ export function ComposeDialog({
               {/* Body Editor */}
               <div
                 className={cn(
-                  'flex min-h-[140px] flex-1 flex-col',
+                  'flex min-h-[112px] flex-1 flex-col',
                   fullscreen && 'min-h-[260px]'
                 )}
               >
@@ -782,12 +1434,151 @@ export function ComposeDialog({
                   aria-label="邮件正文"
                   placeholder="输入邮件正文内容…"
                   className={cn(
-                    'min-h-[140px] flex-1 resize-none border-0 bg-transparent px-0.5 py-0.5 text-[13px] leading-relaxed shadow-none focus-visible:border-0 focus-visible:ring-0',
+                    'min-h-[112px] flex-1 resize-none border-0 bg-transparent px-0.5 py-0.5 text-[13px] leading-relaxed shadow-none focus-visible:border-0 focus-visible:ring-0',
                     fullscreen && 'min-h-[260px]',
                     privacyMode && Boolean(body.trim()) && PRIVACY_INPUT_MASK_CLASS
                   )}
                 />
               </div>
+            </div>
+          </div>
+
+          {/* Compact Attachments Bar & Draft List */}
+          <div className="shrink-0 border-t border-border/75 bg-surface px-5 py-2">
+            <div className={cn(fullscreen && 'mx-auto w-full max-w-3xl')}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={
+                      submitting ||
+                      inspectingAttachments ||
+                      attachments.length >= MAX_ATTACHMENT_COUNT
+                    }
+                    onClick={() => void handlePickAttachments()}
+                    className="h-7 gap-1.5 px-2.5 text-xs"
+                  >
+                    {inspectingAttachments ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Paperclip className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {attachments.length > 0
+                        ? `添加附件 (${attachments.length}/${MAX_ATTACHMENT_COUNT})`
+                        : '添加附件'}
+                    </span>
+                  </Button>
+
+                  {inspectingAttachments ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-cobalt">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <span>{inspectStatusLabel}</span>
+                    </span>
+                  ) : attachments.length === 0 ? (
+                    <span className="hidden text-[11px] text-muted-foreground sm:inline">
+                      支持拖拽文件 · 最多 {MAX_ATTACHMENT_COUNT} 个 / 25 MB
+                    </span>
+                  ) : (
+                    <span
+                      className={cn(
+                        'tabular-mono text-[11px]',
+                        attachmentBlockingError
+                          ? 'font-medium text-danger-foreground'
+                          : 'text-muted-foreground'
+                      )}
+                    >
+                      共 {formatFileSize(totalAttachmentBytes)} / 25 MB
+                    </span>
+                  )}
+                </div>
+
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      aria-pressed={compressImages}
+                      disabled={submitting || inspectingAttachments}
+                      onClick={handleToggleCompressImages}
+                      className={cn(
+                        'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50',
+                        compressImages
+                          ? 'border-cobalt/35 bg-info-subtle text-info-foreground hover:bg-info-subtle/80'
+                          : 'border-border bg-panel/60 text-muted-foreground hover:bg-accent hover:text-foreground'
+                      )}
+                    >
+                      {compressImages ? (
+                        <ImageDown className="h-3.5 w-3.5 shrink-0 text-cobalt" />
+                      ) : (
+                        <ImageIcon className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span>{compressImages ? '自动压缩图片' : '发送原图'}</span>
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" className="max-w-xs leading-relaxed">
+                    {compressImages
+                      ? `开启时放入图片后立即将 JPG/PNG/WebP/BMP ${compressionPolicySummary}（保留透明 PNG 与动图原件）。点击可即时切换为发送原图。`
+                      : `当前发送原图。点击开启后将立即对新增图片执行自动压缩（${compressionPolicySummary}）。`}
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+
+              {attachments.length > 0 && (
+                <div className="mt-2 max-h-[108px] overflow-y-auto pr-0.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    {attachments.map((item) => {
+                      const view = resolveDraftAttachmentView(item, compressImages)
+                      const displayName = maskFileName(view.fileName, privacyMode)
+
+                      return (
+                        <div
+                          key={item.key}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-panel/80 px-2 py-1 text-xs"
+                        >
+                          {renderDraftAttachmentIcon(view.fileName, view.mimeType)}
+                          <span
+                            title={displayName}
+                            className="max-w-[180px] truncate font-medium text-foreground"
+                          >
+                            {displayName}
+                          </span>
+                          {view.showCompressed ? (
+                            <span className="shrink-0 tabular-mono text-[11px] text-success-foreground">
+                              已压缩 {formatFileSize(view.originalSizeBytes)} →{' '}
+                              {formatFileSize(view.sizeBytes)}
+                            </span>
+                          ) : (
+                            <span className="shrink-0 tabular-mono text-[11px] text-muted-foreground">
+                              {formatFileSize(view.sizeBytes)}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => handleRemoveAttachment(item.key)}
+                            aria-label={`移除附件 ${displayName}`}
+                            className="ml-0.5 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {attachmentBlockingError && (
+                <div
+                  role="alert"
+                  className="mt-1.5 flex items-center gap-1.5 text-[11px] font-medium text-danger-foreground"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger" />
+                  <span>{attachmentBlockingError}</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1059,6 +1850,8 @@ export function ComposeDialog({
                   size="sm"
                   disabled={
                     submitting ||
+                    inspectingAttachments ||
+                    Boolean(attachmentBlockingError) ||
                     (sendMode === 'scheduled' && Boolean(timeValidationError)) ||
                     senders.length === 0
                   }

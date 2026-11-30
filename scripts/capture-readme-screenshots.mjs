@@ -300,6 +300,7 @@ function demoState(now) {
     settings: {
       theme: 'light', closeToTray: true, wakeLockEnabled: true, desktopNotifications: true,
       missedGraceSeconds: 30, autoCheckUpdates: true,
+      imageCompressEnabled: true, imageMaxDimension: 1920, imageQuality: 78,
     },
     engineStatus: {
       ready: true, mode: 'smtp_relay', wakeLockActive: true,
@@ -312,6 +313,28 @@ function demoState(now) {
         ...commonTask, id: 'demo-sent', status: 'accepted',
         recipientEmail: recipient.email, recipientLabel: recipient.label,
         subject: '设计评审纪要', body: '评审结论已整理，请查看本轮更新。\n\n下次评审时间将另行通知。',
+        attachments: [
+          {
+            id: 'att-demo-photo',
+            fileName: '设计稿预览.jpg',
+            originalFileName: '设计稿预览.png',
+            mimeType: 'image/jpeg',
+            sizeBytes: 389_120,
+            originalSizeBytes: 4_300_800,
+            compressed: true,
+            storageKey: 'demo-sent/att-demo-photo.jpg',
+          },
+          {
+            id: 'att-demo-spec',
+            fileName: '评审纪要文档.pdf',
+            originalFileName: '评审纪要文档.pdf',
+            mimeType: 'application/pdf',
+            sizeBytes: 1_520_640,
+            originalSizeBytes: 1_520_640,
+            compressed: false,
+            storageKey: 'demo-sent/att-demo-spec.pdf',
+          },
+        ],
         messageId: '<dmail.demo-sent@example.invalid>',
         scheduledAt: sentAt, startedAt: sentAt + 16, smtpAcceptedAt: sentAt + 498,
         imapReceivedAt: sentAt + 1000, imapFolder: 'INBOX', imapStatus: 'found',
@@ -363,6 +386,32 @@ function installTauriMock({ state, version }) {
           return
         case 'plugin:updater|check':
           return null
+        case 'inspect_attachment_paths': {
+          const paths = Array.isArray(args.paths) ? args.paths : []
+          return paths.map((sourcePath, idx) => {
+            const normalized = String(sourcePath)
+            const fileName = normalized.split(/[\\/]/).pop() || `attachment-${idx + 1}`
+            const compressibleImage = /\.(jpe?g|png|webp|bmp)$/i.test(fileName)
+            const compressed = Boolean(args.compressImages) && compressibleImage
+            const originalSizeBytes = compressed ? 2_400_000 : 128_000
+            const sizeBytes = compressed ? 320_000 : originalSizeBytes
+            return {
+              sourcePath: normalized,
+              fileName,
+              originalFileName: fileName,
+              sizeBytes,
+              originalSizeBytes,
+              mimeType: compressibleImage ? 'image/jpeg' : 'application/octet-stream',
+              compressibleImage,
+              compressed,
+              ...(compressed ? { stagedToken: `mock-staged-${idx + 1}` } : {}),
+            }
+          })
+        }
+        case 'discard_staged_attachments':
+          return null
+        case 'open_task_attachment':
+          return
         default:
           console.error(`截图 Tauri mock 未实现命令：${command}`)
           throw new Error(`截图 Tauri mock 未实现命令：${command}`)
@@ -393,7 +442,11 @@ function privateTerms(state) {
     ...state.senders.flatMap(({ email, displayName }) => [email.split('@')[0], displayName]),
     ...state.recipients.flatMap(({ email, label }) => [email.split('@')[0], label]),
     newSender.split('@')[0],
-    ...[...state.tasks, compose].flatMap(({ subject, body }) => [subject, ...body.split('\n').filter(Boolean)]),
+    ...[...state.tasks, compose].flatMap(({ subject, body, attachments = [] }) => [
+      subject,
+      ...body.split('\n').filter(Boolean),
+      ...attachments.map(({ fileName }) => fileName.replace(/\.[^.]+$/, '')),
+    ]),
   ]
 }
 

@@ -1,0 +1,498 @@
+use std::{collections::{HashMap, HashSet}, fs, io::{Cursor, Read, Write}, path::{Path, PathBuf}, sync::{Mutex, RwLock, RwLockReadGuard}};
+use image::{DynamicImage, ImageDecoder, ImageEncoder, metadata::Orientation, imageops::FilterType};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+use crate::models::{AttachmentInput, AttachmentInspectItem, MailAttachment};
+
+pub const MAX_ATTACHMENT_COUNT: usize = 10;
+pub const MAX_TOTAL_ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
+pub const MAX_RAW_SOURCE_FILE_BYTES: u64 = 100 * 1024 * 1024;
+
+pub struct AttachmentStore { base_dir: PathBuf, io_lock: RwLock<()>, compress_lock: Mutex<()>, staged: Mutex<HashMap<String, StagedAttachment>> }
+
+#[derive(Clone)]
+struct StagedAttachment {
+    storage_file_name: String, file_name: String, original_file_name: String, mime_type: String,
+    size_bytes: u64, original_size_bytes: u64, compressed: bool, sha256: String,
+}
+
+fn reject_link(meta: &fs::Metadata) -> Result<(), String> {
+    if meta.file_type().is_symlink() { return Err("不允许使用符号链接或重解析点作为附件".into()); }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 { return Err("不允许使用符号链接或重解析点作为附件".into()); }
+    }
+    Ok(())
+}
+
+fn open_snapshot(path: &Path) -> Result<fs::File, String> {
+    reject_link(&fs::symlink_metadata(path).map_err(|e| e.to_string())?)?;
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(windows)]
+    { use std::os::windows::fs::OpenOptionsExt; opts.custom_flags(0x00200000); }
+    let file = opts.open(path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    reject_link(&meta)?;
+    if !meta.is_file() { return Err("附件快照不是普通文件".into()); }
+    Ok(file)
+}
+
+fn animated(bytes: &[u8]) -> bool {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let mut pos = 8usize;
+        while let Some(head) = bytes.get(pos..pos.saturating_add(8)) {
+            let len = u32::from_be_bytes(head[..4].try_into().unwrap()) as usize;
+            if &head[4..8] == b"acTL" { return true; }
+            if &head[4..8] == b"IDAT" { break; }
+            let Some(next) = pos.checked_add(12).and_then(|n| n.checked_add(len)) else { break };
+            if next > bytes.len() { break; } pos = next;
+        }
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        let mut pos = 12usize;
+        while let Some(head) = bytes.get(pos..pos.saturating_add(8)) {
+            let len = u32::from_le_bytes(head[4..8].try_into().unwrap()) as usize;
+            if &head[..4] == b"ANIM" || (&head[..4] == b"VP8X" && len > 0 && bytes.get(pos + 8).is_some_and(|b| b & 2 != 0)) { return true; }
+            let Some(next) = pos.checked_add(8).and_then(|n| n.checked_add(len)).and_then(|n| n.checked_add(len & 1)) else { break };
+            if next > bytes.len() { break; } pos = next;
+        }
+    }
+    false
+}
+
+fn file_info(path: &Path) -> Result<(String, u64, String, bool), String> {
+    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() { return Err("附件不是普通文件".into()); }
+    if meta.len() > MAX_RAW_SOURCE_FILE_BYTES { return Err("附件源文件超过 100 MB".into()); }
+    let name = path.file_name().ok_or("附件文件名无效")?.to_string_lossy().into_owned();
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let (mime, compressible) = match ext.as_str() {
+        "jpg" | "jpeg" => ("image/jpeg", true), "png" => ("image/png", true),
+        "webp" => ("image/webp", true), "bmp" => ("image/bmp", true),
+        "gif" => ("image/gif", false), "svg" => ("image/svg+xml", false),
+        "pdf" => ("application/pdf", false), "txt" => ("text/plain", false),
+        "md" => ("text/markdown", false), "csv" => ("text/csv", false), "json" => ("application/json", false),
+        "zip" => ("application/zip", false), "7z" => ("application/x-7z-compressed", false), "rar" => ("application/vnd.rar", false),
+        "gz" => ("application/gzip", false), "tar" => ("application/x-tar", false),
+        "doc" => ("application/msword", false), "docx" => ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", false),
+        "xls" => ("application/vnd.ms-excel", false), "xlsx" => ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", false),
+        "ppt" => ("application/vnd.ms-powerpoint", false), "pptx" => ("application/vnd.openxmlformats-officedocument.presentationml.presentation", false),
+        "mp3" => ("audio/mpeg", false), "mp4" => ("video/mp4", false),
+        _ => ("application/octet-stream", false),
+    };
+    Ok((name, meta.len(), mime.into(), compressible))
+}
+
+fn has_transparency(img: &DynamicImage) -> bool {
+    img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p.0[3] < 255)
+}
+
+fn compress_image_bytes(bytes: &[u8], max_dimension: u32, quality: u8) -> Result<(Vec<u8>, &'static str, &'static str), String> {
+    if animated(bytes) { return Err("动画图片不压缩".into()); }
+    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16384); limits.max_image_height = Some(16384); limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    let (w, h) = decoder.dimensions();
+    if w == 0 || h == 0 || w > 16384 || h > 16384 || decoder.total_bytes() > 128 * 1024 * 1024 { return Err("图片尺寸或解码内存超过限制".into()); }
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    img.apply_orientation(orientation);
+    if max_dimension > 0 && (img.width() > max_dimension || img.height() > max_dimension) {
+        img = img.resize(max_dimension, max_dimension, FilterType::Lanczos3);
+    }
+    let mut buf = Vec::new();
+    if has_transparency(&img) {
+        let rgba = img.to_rgba8();
+        image::codecs::png::PngEncoder::new(&mut buf).write_image(rgba.as_raw(), rgba.width(), rgba.height(), image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())?;
+        Ok((buf, "png", "image/png"))
+    } else {
+        let rgb = img.to_rgb8();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality.clamp(40, 95)).encode_image(&rgb).map_err(|e| e.to_string())?;
+        Ok((buf, "jpg", "image/jpeg"))
+    }
+}
+
+impl AttachmentStore {
+    pub fn new(base_dir: PathBuf) -> Self { Self { base_dir, io_lock: RwLock::new(()), compress_lock: Mutex::new(()), staged: Mutex::new(HashMap::new()) } }
+    pub fn lock_prepare(&self) -> Result<RwLockReadGuard<'_, ()>, String> {
+        self.io_lock.read().map_err(|e| e.to_string())
+    }
+    pub fn prepare_task_attachments(&self, db: &crate::db::Database, inputs: &[AttachmentInput], compress_enabled: bool, max_dimension: u32, quality: u8, editing_task_id: Option<&str>) -> Result<Vec<MailAttachment>, String> {
+        if inputs.len() > MAX_ATTACHMENT_COUNT { return Err("附件最多 10 个".into()); }
+        let mut total = 0u64;
+        let mut result = Vec::new();
+        for input in inputs {
+            let att = match input {
+                AttachmentInput::LocalPath { source_path } => self.store_local_file(Path::new(source_path), compress_enabled, max_dimension, quality)?,
+                AttachmentInput::Staged { staged_token } => self.materialize_staged(staged_token)?,
+                AttachmentInput::Existing { source_task_id, attachment_id } => {
+                    let task = db.get_task(source_task_id)?.ok_or("源任务不存在")?;
+                    let mut att = task.attachments.into_iter().find(|a| a.id == *attachment_id).ok_or("附件不存在")?;
+                    self.resolve_safe_path(&att.storage_key)?;
+                    if editing_task_id != Some(source_task_id.as_str()) { att.id = Uuid::new_v4().to_string(); }
+                    att
+                }
+            };
+            total = total.saturating_add(att.size_bytes);
+            if total > MAX_TOTAL_ATTACHMENT_BYTES { return Err("附件总大小不能超过 25 MB".into()); }
+            result.push(att);
+        }
+        Ok(result)
+    }
+    pub fn cleanup_unreferenced(&self, db: &crate::db::Database) -> Result<usize, String> {
+        self.cleanup_with(|| Ok(db.list_tasks()?.into_iter().flat_map(|t| t.attachments.into_iter().map(|a| a.storage_key)).collect()))
+    }
+    pub fn cleanup_on_startup(&self, db: &crate::db::Database) -> Result<usize, String> {
+        self.cleanup_impl(|| Ok(db.list_tasks()?.into_iter().flat_map(|t| t.attachments.into_iter().map(|a| a.storage_key)).collect()), true)
+    }
+    pub fn prepare_preview_copy(&self, storage_key: &str, display_file_name: &str, task_id: &str, attachment_id: &str) -> Result<PathBuf, String> {
+        let _guard = self.lock_prepare()?;
+        let ext = display_file_name.trim_end_matches([' ', '.']).rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        if ["exe","com","bat","cmd","ps1","psm1","vbs","vbe","js","jse","wsf","wsh","msi","msp","scr","pif","cpl","lnk","reg","hta","dll","sys","inf","jar","appref-ms"].contains(&ext.as_str()) { return Err("出于安全考虑，不能直接打开可执行文件、脚本或快捷方式附件".into()); }
+        let (hash, suffix) = storage_key.split_once('.').map_or((storage_key, None), |(h, s)| (h, Some(s)));
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) || suffix.is_some_and(|s| s.is_empty() || s.len() > 12 || !s.bytes().all(|b| b.is_ascii_alphanumeric())) { return Err("附件存储键无效".into()); }
+        reject_link(&fs::symlink_metadata(&self.base_dir).map_err(|e| e.to_string())?)?;
+        let base = fs::canonicalize(&self.base_dir).map_err(|e| e.to_string())?;
+        let path = self.base_dir.join(storage_key);
+        let canonical = fs::canonicalize(&path).map_err(|e| e.to_string())?;
+        if canonical.parent() != Some(base.as_path()) { return Err("附件路径不安全".into()); }
+        let mut src = open_snapshot(&path)?;
+        let safe_id = |s: &str| -> String { let v: String = s.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect(); if v.is_empty() { "unknown".into() } else { v } };
+        let name: String = display_file_name.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).take(180).collect();
+        let name = name.trim_matches([' ', '.']);
+        let name = if name.is_empty() { "attachment" } else { name };
+        let dir = std::env::temp_dir().join("dmail-preview").join(format!("{}-{}-{}", safe_id(task_id), safe_id(attachment_id), Uuid::new_v4()));
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let dest = dir.join(name);
+        let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&dest).map_err(|e| e.to_string())?;
+        std::io::copy(&mut src, &mut out).map_err(|e| e.to_string())?;
+        Ok(dest)
+    }
+    pub fn inspect_and_stage_paths(&self, paths: &[String], compress_enabled: bool, max_dimension: u32, quality: u8) -> Result<Vec<AttachmentInspectItem>, String> {
+        let _guard = self.lock_prepare()?;
+        let mut created = Vec::new();
+        let result = (|| {
+            let mut items = Vec::new();
+            for source_path in paths {
+                let path = Path::new(source_path);
+                let (name, size, mime, compressible) = file_info(path)?;
+                let mut item = AttachmentInspectItem { source_path: source_path.clone(), file_name: name.clone(), original_file_name: name.clone(), size_bytes: size, original_size_bytes: size, mime_type: mime, compressible_image: compressible, compressed: false, staged_token: None };
+                if compressible && (compress_enabled || matches!(path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str(), "png" | "webp")) {
+                    let _compression = self.compress_lock.lock().map_err(|e| e.to_string())?;
+                    let mut bytes = Vec::new();
+                    fs::File::open(path).map_err(|e| e.to_string())?.take(MAX_RAW_SOURCE_FILE_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+                    if bytes.len() as u64 > MAX_RAW_SOURCE_FILE_BYTES { return Err("附件源文件超过 100 MB".into()); }
+                    item.size_bytes = bytes.len() as u64; item.original_size_bytes = bytes.len() as u64;
+                    if animated(&bytes) { item.compressible_image = false; }
+                    else if compress_enabled {
+                        if let Ok((encoded, ext, mime)) = compress_image_bytes(&bytes, max_dimension, quality) {
+                            if encoded.len() < bytes.len() {
+                                let token = Uuid::new_v4().to_string();
+                                let storage_file_name = format!("{token}.{ext}");
+                                let dir = self.base_dir.join(".staging");
+                                fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                                reject_link(&fs::symlink_metadata(&dir).map_err(|e| e.to_string())?)?;
+                                let tmp = dir.join(format!(".tmp-{}", Uuid::new_v4()));
+                                let dest = dir.join(&storage_file_name);
+                                let write_result = (|| {
+                                    let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e| e.to_string())?;
+                                    f.write_all(&encoded).map_err(|e| e.to_string())?;
+                                    drop(f);
+                                    fs::rename(&tmp, &dest).map_err(|e| e.to_string())
+                                })();
+                                let _ = fs::remove_file(&tmp);
+                                write_result?;
+                                let file_name = Path::new(&name).with_extension(ext).to_string_lossy().into_owned();
+                                let staged = StagedAttachment { storage_file_name, file_name: file_name.clone(), original_file_name: name.clone(), mime_type: mime.into(), size_bytes: encoded.len() as u64, original_size_bytes: bytes.len() as u64, compressed: true, sha256: format!("{:x}", Sha256::digest(&encoded)) };
+                                match self.staged.lock() {
+                                    Ok(mut index) => { index.insert(token.clone(), staged); },
+                                    Err(e) => { let _ = fs::remove_file(dest); return Err(e.to_string()); }
+                                }
+                                created.push(token.clone());
+                                item.file_name = file_name; item.mime_type = mime.into(); item.size_bytes = encoded.len() as u64; item.compressed = true; item.staged_token = Some(token);
+                            }
+                        }
+                    }
+                }
+                items.push(item);
+            }
+            Ok(items)
+        })();
+        if result.is_err() { self.discard_staged_tokens(&created); }
+        result
+    }
+    pub fn discard_staged_tokens(&self, tokens: &[String]) {
+        let removed: Vec<_> = match self.staged.lock() {
+            Ok(mut index) => tokens.iter().filter_map(|token| index.remove(token)).collect(),
+            Err(_) => return,
+        };
+        for entry in removed { let _ = fs::remove_file(self.base_dir.join(".staging").join(entry.storage_file_name)); }
+    }
+    fn materialize_staged(&self, token: &str) -> Result<MailAttachment, String> {
+        let invalid = || "图片压缩缓存已失效，请重新添加该附件".to_string();
+        let staged = self.staged.lock().map_err(|e| e.to_string())?.get(token).cloned().ok_or_else(invalid)?;
+        if staged.size_bytes > MAX_TOTAL_ATTACHMENT_BYTES { return Err("附件超过 25 MB".into()); }
+        let dir = self.base_dir.join(".staging");
+        reject_link(&fs::symlink_metadata(&dir).map_err(|_| invalid())?).map_err(|_| invalid())?;
+        let file = open_snapshot(&dir.join(&staged.storage_file_name)).map_err(|_| invalid())?;
+        let mut bytes = Vec::new();
+        file.take(MAX_TOTAL_ATTACHMENT_BYTES + 1).read_to_end(&mut bytes).map_err(|_| invalid())?;
+        if bytes.len() as u64 != staged.size_bytes || format!("{:x}", Sha256::digest(&bytes)) != staged.sha256 { return Err(invalid()); }
+        let storage_key = self.store_bytes(&bytes, &staged.file_name)?;
+        Ok(MailAttachment { id: Uuid::new_v4().to_string(), storage_key, file_name: staged.file_name, original_file_name: staged.original_file_name, mime_type: staged.mime_type, size_bytes: staged.size_bytes, original_size_bytes: staged.original_size_bytes, compressed: staged.compressed })
+    }
+    pub fn store_local_file(&self, source_path: &Path, compress_enabled: bool, max_dimension: u32, quality: u8) -> Result<MailAttachment, String> {
+        let (original_file_name, original_size_bytes, mut mime_type, compressible) = file_info(source_path)?;
+        if !(compress_enabled && compressible) && original_size_bytes > MAX_TOTAL_ATTACHMENT_BYTES {
+            return Err("附件超过 25 MB".into());
+        }
+        let file = fs::File::open(source_path).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        file.take(MAX_RAW_SOURCE_FILE_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > MAX_RAW_SOURCE_FILE_BYTES { return Err("附件源文件超过 100 MB".into()); }
+        let original_size_bytes = bytes.len() as u64;
+        let mut file_name = original_file_name.clone();
+        let mut compressed = false;
+        if compress_enabled && compressible {
+            let _compress_guard = self.compress_lock.lock().map_err(|e| e.to_string())?;
+            if let Ok((encoded, ext, mime)) = compress_image_bytes(&bytes, max_dimension, quality) {
+                if encoded.len() < bytes.len() {
+                    bytes = encoded;
+                    file_name = Path::new(&original_file_name).with_extension(ext).to_string_lossy().into_owned();
+                    mime_type = mime.into();
+                    compressed = true;
+                }
+            }
+        }
+        if bytes.len() as u64 > MAX_TOTAL_ATTACHMENT_BYTES { return Err("附件超过 25 MB".into()); }
+        let storage_key = self.store_bytes(&bytes, &file_name)?;
+        Ok(MailAttachment { id: Uuid::new_v4().to_string(), file_name, original_file_name, mime_type, size_bytes: bytes.len() as u64, original_size_bytes, compressed, storage_key })
+    }
+    fn store_bytes(&self, bytes: &[u8], file_name: &str) -> Result<String, String> {
+        let hash = format!("{:x}", Sha256::digest(bytes));
+        let ext: String = Path::new(&file_name).extension().and_then(|e| e.to_str()).unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric()).take(12).collect();
+        let storage_key = if ext.is_empty() { hash.clone() } else { format!("{hash}.{ext}") };
+        fs::create_dir_all(&self.base_dir).map_err(|e| e.to_string())?;
+        let dest = self.base_dir.join(&storage_key);
+        let replace = match fs::symlink_metadata(&dest) {
+            Ok(_) => {
+                let mut file = open_snapshot(&dest)?;
+                let mut hasher = Sha256::new();
+                std::io::copy(&mut file, &mut hasher).map_err(|e| e.to_string())?;
+                format!("{:x}", hasher.finalize()) != hash
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(e) => return Err(e.to_string()),
+        };
+        if replace {
+            let tmp = self.base_dir.join(format!(".tmp-{}", Uuid::new_v4()));
+            let result = (|| -> Result<(), String> {
+                let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e| e.to_string())?;
+                f.write_all(bytes).map_err(|e| e.to_string())?;
+                drop(f);
+                fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
+                Ok(())
+            })();
+            let _ = fs::remove_file(&tmp);
+            result?;
+        }
+        Ok(storage_key)
+    }
+    pub fn resolve_safe_path(&self, storage_key: &str) -> Result<PathBuf, String> {
+        if storage_key.is_empty() || storage_key.contains("..") || storage_key.contains(['/', '\\', ':', '\0']) {
+            return Err("附件存储键无效".into());
+        }
+        let path = self.base_dir.join(storage_key);
+        if !path.is_file() { return Err("附件快照不存在".into()); }
+        Ok(path)
+    }
+    pub fn cleanup_unreferenced_keys(&self, referenced: &HashSet<String>) -> Result<usize, String> {
+        self.cleanup_with(|| Ok(referenced.clone()))
+    }
+    pub fn cleanup_with<F>(&self, collect_referenced: F) -> Result<usize, String> where F: FnOnce() -> Result<HashSet<String>, String> {
+        self.cleanup_impl(collect_referenced, false)
+    }
+    fn cleanup_impl<F>(&self, collect_referenced: F, startup: bool) -> Result<usize, String> where F: FnOnce() -> Result<HashSet<String>, String> {
+        let _guard = self.io_lock.write().map_err(|e| e.to_string())?;
+        let referenced = collect_referenced()?;
+        let entries = match fs::read_dir(&self.base_dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e.to_string()),
+        };
+        let mut removed = 0;
+        if startup {
+            let dir = self.base_dir.join(".staging");
+            match fs::symlink_metadata(&dir) {
+                Ok(meta) => {
+                    reject_link(&meta)?;
+                    for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
+                        let entry = entry.map_err(|e| e.to_string())?;
+                        if entry.file_type().map_err(|e| e.to_string())?.is_file() {
+                            fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
+                            removed += 1;
+                        }
+                    }
+                    self.staged.lock().map_err(|e| e.to_string())?.clear();
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        for entry in entries {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if (startup || !name.starts_with(".tmp-")) && !referenced.contains(&name) && entry.file_type().map_err(|e| e.to_string())?.is_file() {
+                fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn staging_precompress_retry_materialize_discard_and_startup() {
+        let root = std::env::temp_dir().join(format!("dmail-stage-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("photo.bmp");
+        DynamicImage::new_rgb8(300, 300).save(&source).unwrap();
+        let store = AttachmentStore::new(root.join("store"));
+        let db = crate::db::Database::open_in_memory().unwrap();
+        let item = store.inspect_and_stage_paths(&[source.to_string_lossy().into_owned()], true, 100, 78).unwrap().remove(0);
+        assert!(item.compressed && item.compressible_image);
+        assert!(item.size_bytes < item.original_size_bytes);
+        assert_eq!(item.file_name, "photo.jpg");
+        let token = item.staged_token.unwrap();
+        let entry = store.staged.lock().unwrap().get(&token).unwrap().clone();
+        let staged_path = store.base_dir.join(".staging").join(&entry.storage_file_name);
+        let expected = fs::read(&staged_path).unwrap();
+        let input = AttachmentInput::Staged { staged_token: token.clone() };
+        let too_many = vec![input.clone(); MAX_ATTACHMENT_COUNT + 1];
+        assert!(store.prepare_task_attachments(&db, &too_many, true, 100, 78, None).is_err());
+        assert!(staged_path.exists());
+        let _guard = store.lock_prepare().unwrap();
+        let attachments = store.prepare_task_attachments(&db, &[input], true, 100, 78, None).unwrap();
+        assert_eq!(fs::read(store.resolve_safe_path(&attachments[0].storage_key).unwrap()).unwrap(), expected);
+        assert_eq!(attachments[0].original_file_name, "photo.bmp");
+        drop(_guard);
+        store.discard_staged_tokens(&[token.clone()]);
+        assert!(!staged_path.exists());
+        assert!(store.prepare_task_attachments(&db, &[AttachmentInput::Staged { staged_token: token }], true, 100, 78, None).unwrap_err().contains("缓存已失效"));
+        let leftover = store.base_dir.join(".staging").join("old.jpg");
+        fs::write(&leftover, b"old").unwrap();
+        store.cleanup_on_startup(&db).unwrap();
+        assert!(!leftover.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn animations_are_not_compressed() {
+        let root = std::env::temp_dir().join(format!("dmail-anim-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let store = AttachmentStore::new(root.join("store"));
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\0acTL\0\0\0\0";
+        let webp = b"RIFF\x0e\0\0\0WEBPVP8X\x01\0\0\0\x02\0";
+        for (name, data) in [("animation.png", png.as_slice()), ("animation.webp", webp.as_slice())] {
+            let path = root.join(name); fs::write(&path, data).unwrap();
+            assert!(animated(data));
+            let att = store.store_local_file(&path, true, 100, 78).unwrap();
+            assert!(!att.compressed);
+            assert_eq!(fs::read(store.resolve_safe_path(&att.storage_key).unwrap()).unwrap(), data);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn preview_is_isolated_and_corrupt_dedup_is_repaired() {
+        let root = std::env::temp_dir().join(format!("dmail-preview-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("safe.txt"); fs::write(&path, b"original").unwrap();
+        let store = AttachmentStore::new(root.join("store"));
+        let att = store.store_local_file(&path, false, 0, 78).unwrap();
+        let snapshot = store.resolve_safe_path(&att.storage_key).unwrap();
+        fs::write(&snapshot, b"corrupt").unwrap();
+        store.store_local_file(&path, false, 0, 78).unwrap();
+        assert_eq!(fs::read(&snapshot).unwrap(), b"original");
+        for name in ["evil.EXE", "evil.cmd.", "evil.lnk "] { assert!(store.prepare_preview_copy(&att.storage_key, name, "task", "att").is_err()); }
+        assert!(store.prepare_preview_copy("../bad", "safe.txt", "task", "att").is_err());
+        let preview = store.prepare_preview_copy(&att.storage_key, "safe.txt", "task", "att").unwrap();
+        fs::write(&preview, b"changed").unwrap();
+        assert_eq!(fs::read(&snapshot).unwrap(), b"original");
+        fs::remove_dir_all(preview.parent().unwrap()).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn startup_removes_temporary_files_runtime_preserves_them() {
+        let root = std::env::temp_dir().join(format!("dmail-startup-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join(".tmp-old"), b"temp").unwrap();
+        let store = AttachmentStore::new(root.clone());
+        let db = crate::db::Database::open_in_memory().unwrap();
+        assert_eq!(store.cleanup_unreferenced(&db).unwrap(), 0);
+        assert_eq!(store.cleanup_on_startup(&db).unwrap(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn attachments_storage_dedup_cleanup_and_traversal() {
+        let root = std::env::temp_dir().join(format!("dmail-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("a.gif"); fs::write(&source, b"GIF89a").unwrap();
+        let store = AttachmentStore::new(root.join("store"));
+        let a = store.store_local_file(&source, true, 100, 78).unwrap();
+        let b = store.store_local_file(&source, true, 100, 78).unwrap();
+        assert!(!a.compressed); assert_eq!(a.storage_key, b.storage_key);
+        assert!(store.resolve_safe_path("../a").is_err());
+        assert!(store.resolve_safe_path("C:\\a").is_err());
+        assert_eq!(store.cleanup_unreferenced_keys(&HashSet::from([a.storage_key.clone()])).unwrap(), 0);
+        assert_eq!(store.cleanup_unreferenced_keys(&HashSet::new()).unwrap(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn attachments_resize_and_alpha() {
+        let opaque = DynamicImage::new_rgb8(200, 100);
+        let mut original = Cursor::new(Vec::new());
+        opaque.write_to(&mut original, image::ImageFormat::Png).unwrap();
+        let (jpeg, ext, _) = compress_image_bytes(original.get_ref(), 50, 78).unwrap();
+        assert_eq!(ext, "jpg"); assert_eq!((image::load_from_memory(&jpeg).unwrap().width(), image::load_from_memory(&jpeg).unwrap().height()), (50, 25));
+        let (small, _, _) = compress_image_bytes(original.get_ref(), 400, 78).unwrap();
+        assert_eq!(image::load_from_memory(&small).unwrap().width(), 200);
+        let transparent = DynamicImage::new_rgba8(40, 40);
+        let mut png = Cursor::new(Vec::new()); transparent.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        assert_eq!(compress_image_bytes(png.get_ref(), 100, 78).unwrap().1, "png");
+    }
+    #[test]
+    fn attachments_exif_orientation_six() {
+        let img = DynamicImage::new_rgb8(40, 20);
+        let mut jpeg = Cursor::new(Vec::new());
+        img.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+        // APP1 EXIF, little-endian TIFF with orientation=6.
+        let exif: &[u8] = b"Exif\0\0II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let original = jpeg.into_inner();
+        let mut oriented = original[..2].to_vec();
+        oriented.extend_from_slice(&[0xff, 0xe1]);
+        oriented.extend_from_slice(&((exif.len() + 2) as u16).to_be_bytes());
+        oriented.extend_from_slice(exif);
+        oriented.extend_from_slice(&original[2..]);
+        let (encoded, _, _) = compress_image_bytes(&oriented, 0, 78).unwrap();
+        let decoded = image::load_from_memory(&encoded).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (20, 40));
+    }
+    #[test]
+    fn attachments_negative_optimization_keeps_original() {
+        let root = std::env::temp_dir().join(format!("dmail-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("tiny.png");
+        DynamicImage::new_rgb8(1, 1).save(&path).unwrap();
+        let store = AttachmentStore::new(root.join("store"));
+        let a = store.store_local_file(&path, true, 1920, 78).unwrap();
+        assert!(!a.compressed);
+        assert_eq!(a.file_name, "tiny.png");
+        assert_eq!(fs::read(store.resolve_safe_path(&a.storage_key).unwrap()).unwrap(), fs::read(path).unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+}

@@ -1,4 +1,20 @@
 #[cfg(windows)]
+pub fn open_path_with_default_app(path: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    if path[..path.len()-1].contains(&0) { return Err("路径包含空字符".into()); }
+    let operation: Vec<u16> = "open\0".encode_utf16().collect();
+    let result = unsafe { ShellExecuteW(std::ptr::null_mut(), operation.as_ptr(), path.as_ptr(), std::ptr::null(), std::ptr::null(), 1) } as isize;
+    if result > 32 { Ok(()) } else { Err(format!("无法打开文件（ShellExecuteW: {result}）")) }
+}
+
+#[cfg(not(windows))]
+pub fn open_path_with_default_app(_: &std::path::Path) -> Result<(), String> {
+    Err("当前平台不支持 Windows 默认程序打开".into())
+}
+
+#[cfg(windows)]
 pub fn set_wake_lock(active: bool) -> Result<(), String> {
     use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
     let flags = ES_CONTINUOUS | if active { ES_SYSTEM_REQUIRED } else { 0 };

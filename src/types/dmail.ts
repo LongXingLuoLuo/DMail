@@ -118,6 +118,34 @@ export interface SmtpTranscriptEntry {
   ok: boolean
 }
 
+export interface MailAttachment {
+  id: string
+  fileName: string
+  originalFileName: string
+  mimeType: string
+  sizeBytes: number
+  originalSizeBytes: number
+  compressed: boolean
+  storageKey: string
+}
+
+export interface AttachmentInspectItem {
+  sourcePath: string
+  fileName: string
+  originalFileName: string
+  sizeBytes: number
+  originalSizeBytes: number
+  mimeType: string
+  compressibleImage: boolean
+  compressed: boolean
+  stagedToken?: string
+}
+
+export type AttachmentInput =
+  | { kind: 'localPath'; sourcePath: string }
+  | { kind: 'staged'; stagedToken: string }
+  | { kind: 'existing'; sourceTaskId: string; attachmentId: string }
+
 export interface MailTask {
   id: string
   mode: TaskMode
@@ -134,6 +162,7 @@ export interface MailTask {
   recipientLabel?: string
   subject: string
   body: string
+  attachments?: MailAttachment[]
   messageId: string
   timezone: string
   scheduledAt?: number
@@ -159,6 +188,9 @@ export interface AppSettings {
   desktopNotifications: boolean
   missedGraceSeconds: number
   autoCheckUpdates: boolean
+  imageCompressEnabled: boolean
+  imageMaxDimension: number
+  imageQuality: number
 }
 
 export interface EngineStatus {
@@ -195,6 +227,8 @@ export interface CreateTaskInput {
   body: string
   timezone: string
   scheduledAt?: number
+  attachments?: AttachmentInput[]
+  compressImages?: boolean
 }
 
 export interface UpdateTaskInput {
@@ -204,6 +238,8 @@ export interface UpdateTaskInput {
   body: string
   timezone: string
   scheduledAt: number
+  attachments?: AttachmentInput[]
+  compressImages?: boolean
 }
 
 export interface BootstrapState {

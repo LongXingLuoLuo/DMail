@@ -1,7 +1,9 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { open as openFileDialog } from '@tauri-apps/plugin-dialog'
 import type {
   AppSettings,
+  AttachmentInspectItem,
   BootstrapState,
   CreateTaskInput,
   EngineStatus,
@@ -117,6 +119,43 @@ export function deleteMailTask(id: string): Promise<void> {
 
 export function recheckTaskImap(id: string): Promise<MailTask> {
   return invoke<MailTask>('recheck_task_imap', { id })
+}
+
+export function inspectAttachmentPaths(
+  paths: string[],
+  compressImages?: boolean
+): Promise<AttachmentInspectItem[]> {
+  return invoke<AttachmentInspectItem[]>('inspect_attachment_paths', {
+    paths,
+    compressImages,
+  })
+}
+
+export function discardStagedAttachments(tokens: string[]): Promise<void> {
+  if (!isTauriRuntime() || tokens.length === 0) {
+    return Promise.resolve()
+  }
+  return invoke<void>('discard_staged_attachments', { tokens })
+}
+
+export function openTaskAttachment(
+  taskId: string,
+  attachmentId: string
+): Promise<void> {
+  return invoke<void>('open_task_attachment', { taskId, attachmentId })
+}
+
+export async function pickAttachmentPaths(): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    throw new Error('仅桌面端运行环境支持选择本地附件')
+  }
+  const selected = await openFileDialog({
+    multiple: true,
+    directory: false,
+    title: '选择邮件附件',
+  })
+  if (!selected) return []
+  return Array.isArray(selected) ? selected : [selected]
 }
 
 export function confirmForceExit(): Promise<void> {

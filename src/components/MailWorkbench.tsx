@@ -6,10 +6,15 @@ import {
   Clock,
   Copy,
   Edit3,
+  ExternalLink,
+  File,
+  FileText,
   FolderOpen,
+  Image as ImageIcon,
   Inbox,
   Info,
   Loader2,
+  Paperclip,
   RefreshCw,
   Search,
   Send,
@@ -53,6 +58,7 @@ import {
   formatDatePart,
   formatDateTimeMs,
   formatDateTimeSec,
+  formatFileSize,
   formatImapFolderLabel,
   formatSignedMs,
   formatSignedSec,
@@ -63,6 +69,7 @@ import {
   getTaskBaseTimestamp,
   getTaskSmtpDurationMs,
   getTaskTriggerDriftMs,
+  isCompressibleImageName,
   normalizeEmail,
   STATUS_META,
   summarizeSmtpTiming,
@@ -72,12 +79,14 @@ import {
   isPrivacyModeEnabled,
   maskBody,
   maskEmail,
+  maskFileName,
   maskName,
   maskSubject,
   maskTextEmails,
   usePrivacy,
 } from '@/lib/privacy'
 import type {
+  MailAttachment,
   MailTask,
   RecipientRecord,
   WorkbenchFilter,
@@ -102,6 +111,7 @@ interface MailWorkbenchProps {
   onRequeryImap: (task: MailTask) => void
   requeryingTaskIds: Record<string, boolean>
   onGoEnableImap: (task: MailTask) => void
+  onOpenAttachment: (task: MailTask, attachment: MailAttachment) => void
   onOpenCompose: () => void
 }
 
@@ -166,6 +176,26 @@ function getInitialMonogram(name?: string, email?: string): string {
   return 'M'
 }
 
+function renderAttachmentTypeIcon(fileName: string, mimeType: string) {
+  const lowerMime = mimeType.toLowerCase()
+  const lowerName = fileName.toLowerCase()
+  if (
+    lowerMime.startsWith('image/') ||
+    isCompressibleImageName(fileName) ||
+    /\.(gif|svg|ico|heic|avif)$/i.test(lowerName)
+  ) {
+    return <ImageIcon className="h-3.5 w-3.5 shrink-0" />
+  }
+  if (
+    lowerMime.startsWith('text/') ||
+    lowerMime === 'application/pdf' ||
+    /\.(pdf|txt|md|doc|docx|xls|xlsx|ppt|pptx|csv|json|xml|log)$/i.test(lowerName)
+  ) {
+    return <FileText className="h-3.5 w-3.5 shrink-0" />
+  }
+  return <File className="h-3.5 w-3.5 shrink-0" />
+}
+
 export function MailWorkbench({
   mode,
   tasks,
@@ -185,6 +215,7 @@ export function MailWorkbench({
   onRequeryImap,
   requeryingTaskIds,
   onGoEnableImap,
+  onOpenAttachment,
   onOpenCompose,
 }: MailWorkbenchProps) {
   const { privacyMode } = usePrivacy()
@@ -580,6 +611,12 @@ export function MailWorkbench({
               : task.status === 'missed' || task.status === 'uncertain'
                 ? 'bg-warning'
                 : 'bg-muted-foreground/60'
+
+    const taskAttachments = task.attachments ?? []
+    const totalAttachmentBytes = taskAttachments.reduce(
+      (sum, item) => sum + item.sizeBytes,
+      0
+    )
 
     const renderTelemetrySummary = () => {
       if (task.status === 'accepted') {
@@ -1082,6 +1119,76 @@ export function MailWorkbench({
                 )}
               </section>
             </div>
+
+            {/* Attachments Card (rendered when task includes attachments) */}
+            {taskAttachments.length > 0 && (
+              <section className="min-w-0 overflow-hidden rounded-md border border-border bg-surface">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-panel/60 px-3.5 py-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                    <Paperclip className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span>附件</span>
+                    <span className="tabular-mono text-[11px] font-normal text-muted-foreground">
+                      · {taskAttachments.length} 个 · 总计 {formatFileSize(totalAttachmentBytes)}
+                    </span>
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">点击打开附件</span>
+                </div>
+                <div className="flex flex-wrap gap-2 p-3">
+                  {taskAttachments.map((att) => {
+                    const displayFileName = maskFileName(att.fileName, privacyMode)
+                    const isCompressedSmaller =
+                      att.compressed && att.originalSizeBytes > att.sizeBytes
+                    const savedPercent = isCompressedSmaller
+                      ? Math.max(
+                          1,
+                          Math.round(
+                            ((att.originalSizeBytes - att.sizeBytes) /
+                              att.originalSizeBytes) *
+                              100
+                          )
+                        )
+                      : 0
+                    const tooltipText = isCompressedSmaller
+                      ? `点击打开 · 已压缩：${formatFileSize(att.originalSizeBytes)} → ${formatFileSize(att.sizeBytes)}（节省 ${savedPercent}%）`
+                      : `点击打开 ${displayFileName}（${formatFileSize(att.sizeBytes)}）`
+
+                    return (
+                      <Tooltip key={att.id}>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            onClick={() => onOpenAttachment(task, att)}
+                            className="group inline-flex max-w-full items-center gap-2 rounded-md border border-border bg-panel/75 px-2.5 py-1.5 text-left transition-colors hover:border-cobalt/40 hover:bg-info-subtle/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                          >
+                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-border/80 bg-surface text-muted-foreground transition-colors group-hover:border-cobalt/30 group-hover:text-cobalt">
+                              {renderAttachmentTypeIcon(att.fileName, att.mimeType)}
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block max-w-[200px] truncate text-xs font-medium text-foreground">
+                                {displayFileName}
+                              </span>
+                              <span className="mt-0.5 flex items-center gap-1.5 tabular-mono text-[11px] leading-none text-muted-foreground">
+                                <span>{formatFileSize(att.sizeBytes)}</span>
+                                {isCompressedSmaller && (
+                                  <Badge
+                                    variant="success"
+                                    className="px-1 py-0 text-[10px] leading-tight"
+                                  >
+                                    已压缩
+                                  </Badge>
+                                )}
+                              </span>
+                            </span>
+                            <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground/60 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent>{tooltipText}</TooltipContent>
+                      </Tooltip>
+                    )
+                  })}
+                </div>
+              </section>
+            )}
 
             {/* Block 2: Single-Line Precision Telemetry Summary Bar + Expandable 4-Node Timeline & SMTP Log */}
             <Collapsible open={telemetryOpen} onOpenChange={setTelemetryOpen}>
@@ -1603,7 +1710,7 @@ export function MailWorkbench({
                     <Input
                       value={searchQuery}
                       onChange={(e) => onSearchChange(e.target.value)}
-                      placeholder="搜索主题、发件人或收件邮箱…"
+                      placeholder="搜索主题、收发邮箱或附件名…"
                       className="h-8 pl-8 pr-7 text-xs"
                     />
                     {searchQuery && (
@@ -1870,6 +1977,15 @@ export function MailWorkbench({
                             </span>
 
                             <div className="flex shrink-0 items-center gap-1">
+                              {(task.attachments?.length ?? 0) > 0 && (
+                                <span
+                                  title={`包含 ${task.attachments!.length} 个附件`}
+                                  className="inline-flex items-center gap-0.5 rounded border border-border/80 bg-surface px-1.5 py-px tabular-mono text-[11px] font-medium leading-tight text-muted-foreground"
+                                >
+                                  <Paperclip className="h-2.5 w-2.5 shrink-0" />
+                                  {task.attachments!.length}
+                                </span>
+                              )}
                               {task.clockJumpDetected && (
                                 <span
                                   title="检测到时钟跳变"

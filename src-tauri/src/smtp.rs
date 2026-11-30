@@ -1,15 +1,18 @@
-use std::{sync::Arc, time::{Duration, Instant}};
+use std::{path::PathBuf, sync::Arc, time::{Duration, Instant}};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::Utc;
 use rustls::{client::danger::{ServerCertVerified, ServerCertVerifier, HandshakeSignatureValid}, pki_types::{CertificateDer, ServerName, UnixTime}, DigitallySignedStruct, SignatureScheme};
 use tokio::{io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt}, net::TcpStream, time::timeout};
 use uuid::Uuid;
 use crate::models::{SenderSmtpTestResult, SmtpSecurity, SmtpTranscriptEntry};
+#[derive(Debug, Clone)]
+pub struct RelayAttachment { pub file_name: String, pub mime_type: String, pub path: PathBuf, pub size_bytes: u64 }
 pub struct RelayMailRequest {
     pub sender_email: String, pub sender_display_name: Option<String>, pub recipient_email: String,
     pub smtp_host: String, pub smtp_port: u16, pub smtp_security: SmtpSecurity,
     pub smtp_username: String, pub smtp_password: String, pub allow_invalid_tls: bool,
     pub subject: String, pub body: String, pub message_id: String, pub ehlo_domain: Option<String>,
+    pub attachments: Vec<RelayAttachment>,
 }
 #[derive(Debug)]
 pub enum DeliveryOutcome {
@@ -104,7 +107,7 @@ async fn auth_command(s: &mut Stream, t: &mut Vec<SmtpTranscriptEntry>, wire: &s
     result.map(|_| ()).map_err(|e| redact(e.lines().next().unwrap_or("")))
 }
 
-async fn connect_and_authenticate(host: &str, port: u16, security: SmtpSecurity, username: &str, password: &str, allow_invalid_tls: bool, ehlo: &str, t: &mut Vec<SmtpTranscriptEntry>) -> Result<(Stream,String),(String,String)> {
+async fn connect_and_authenticate(host: &str, port: u16, security: SmtpSecurity, username: &str, password: &str, allow_invalid_tls: bool, ehlo: &str, t: &mut Vec<SmtpTranscriptEntry>) -> Result<(Stream,String,String),(String,String)> {
     if username.contains(['\r','\n']) || password.contains(['\r','\n']) {
         let err="SMTP 用户名或密码不得包含换行符".to_string();
         entry(t,"auth",None,err.clone(),Instant::now(),false);
@@ -165,7 +168,7 @@ async fn connect_and_authenticate(host: &str, port: u16, security: SmtpSecurity,
         entry(t,"auth",None,err.clone(),Instant::now(),false);
         return Err(("auth".into(),err));
     };
-    Ok((s,mech.into()))
+    Ok((s,mech.into(),caps))
 }
 
 fn redact_relay(text: &str, username: &str, password: &str) -> String {
@@ -192,7 +195,7 @@ pub async fn test_sender_smtp(host: &str, port: u16, security: SmtpSecurity, use
     let now=Instant::now(); let mut t=Vec::new();
     let result=connect_and_authenticate(host,port,security,username,password,allow_invalid_tls,domain(username).unwrap_or("dmail.local"),&mut t).await;
     match result {
-        Ok((mut s,mech))=>{ let _=timeout(Duration::from_millis(500),command(&mut s,&mut t,"quit","QUIT",|c| c==221)).await;
+        Ok((mut s,mech,_))=>{ let _=timeout(Duration::from_millis(500),command(&mut s,&mut t,"quit","QUIT",|c| c==221)).await;
             SenderSmtpTestResult { ok:true,message:format!("SMTP 认证成功（AUTH {mech}）"),duration_ms:now.elapsed().as_millis() as i64,auth_mechanism:Some(mech) } },
         Err((stage,err))=>SenderSmtpTestResult { ok:false,message:redact_relay(&format!("{stage}: {err}"),username,password),duration_ms:now.elapsed().as_millis() as i64,auth_mechanism:None }
     }
@@ -201,32 +204,135 @@ pub async fn test_sender_smtp(host: &str, port: u16, security: SmtpSecurity, use
 pub async fn send_relay_mail(req: &RelayMailRequest) -> DeliveryOutcome {
     let mut t=Vec::new();
     let ehlo=req.ehlo_domain.as_deref().filter(|s| !s.is_empty()).or_else(|| domain(&req.sender_email)).unwrap_or("dmail.local");
-    let s=match connect_and_authenticate(&req.smtp_host,req.smtp_port,req.smtp_security,&req.smtp_username,&req.smtp_password,req.allow_invalid_tls,ehlo,&mut t).await {
-        Ok((s,_))=>s, Err((stage,e))=>{
+    let (s,caps)=match connect_and_authenticate(&req.smtp_host,req.smtp_port,req.smtp_security,&req.smtp_username,&req.smtp_password,req.allow_invalid_tls,ehlo,&mut t).await {
+        Ok((s,_,caps))=>(s,caps), Err((stage,e))=>{
             let mut outcome=DeliveryOutcome::Failed { failure_stage:stage,failure_reason:e,transcript:t };
             redact_outcome(&mut outcome,&req.smtp_username,&req.smtp_password); return outcome;
         }
     };
-    let mut outcome=deliver_after_handshake(s,&req.sender_email,&req.recipient_email,&build_rfc5322_message(req),t).await;
+    let mut files=Vec::new();
+    for attachment in &req.attachments {
+        let file=match tokio::fs::File::open(&attachment.path).await {
+            Ok(file)=>file, Err(e)=>return DeliveryOutcome::Failed { failure_stage:"attachment".into(), failure_reason:format!("无法打开附件: {e}"), transcript:t },
+        };
+        match file.metadata().await {
+            Ok(meta) if meta.is_file() && meta.len()==attachment.size_bytes => (),
+            Ok(_) => return DeliveryOutcome::Failed { failure_stage:"attachment".into(), failure_reason:"附件快照大小不一致".into(), transcript:t },
+            Err(e)=>return DeliveryOutcome::Failed { failure_stage:"attachment".into(), failure_reason:format!("无法读取附件信息: {e}"), transcript:t },
+        }
+        files.push(file);
+    }
+    let message=build_rfc5322_message(req);
+    let boundary=format!("----=_DMail_{}",Uuid::new_v4());
+    let (prefix,headers,closing)=if req.attachments.is_empty() { (message.clone(),Vec::new(),String::new()) } else {
+        let (headers,body)=message.split_once("\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n").expect("generated message format");
+        (format!("{headers}\r\nContent-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n--{boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n{body}\r\n"),
+         req.attachments.iter().map(|a| attachment_header(&boundary,a)).collect::<Vec<_>>(), format!("\r\n--{boundary}--"))
+    };
+    // The wire prefix already contains SMTP dot-stuffing, which is excluded from SIZE.
+    let dots=req.body.replace("\r\n","\n").replace('\r',"\n").split('\n').filter(|l| l.starts_with('.')).count() as u64;
+    let exact_size=(prefix.len() as u64).saturating_sub(dots)
+        .saturating_add(closing.len() as u64)
+        .saturating_add(headers.iter().map(|h| h.len() as u64).sum::<u64>())
+        .saturating_add(req.attachments.iter().map(|a| encoded_base64_len(a.size_bytes)).sum::<u64>());
+    let size_cap=caps.lines().filter_map(|line| line.get(4..)).find_map(|line| {
+        let mut words=line.split_whitespace();
+        if words.next().is_some_and(|w| w.eq_ignore_ascii_case("SIZE")) { Some(words.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)) } else { None }
+    });
+    if let Some(limit)=size_cap.filter(|limit| *limit>0 && exact_size>*limit) {
+        return DeliveryOutcome::Failed { failure_stage:"size".into(), failure_reason:format!("邮件大小 {exact_size} 字节超过服务器限制 {limit} 字节"), transcript:t };
+    }
+    let mut outcome=deliver_after_handshake(s,req,&prefix,&headers,&closing,files,size_cap.map(|_| exact_size),t).await;
     redact_outcome(&mut outcome,&req.smtp_username,&req.smtp_password);
     outcome
 }
-async fn deliver_after_handshake(mut s: Stream, sender_email: &str, recipient_email: &str, message: &str, mut t: Vec<SmtpTranscriptEntry>) -> DeliveryOutcome {
+fn encoded_base64_len(raw: u64) -> u64 {
+    let full=raw / 57; let rem=raw % 57;
+    full.saturating_mul(78).saturating_add(if rem==0 { 0 } else { rem.div_ceil(3)*4+2 })
+}
+async fn fill_buffer<R: AsyncRead + Unpin>(reader: &mut R, buf: &mut [u8]) -> Result<usize, String> {
+    let mut n = 0;
+    while n < buf.len() {
+        let read = reader.read(&mut buf[n..]).await.map_err(|e| e.to_string())?;
+        if read == 0 { break; }
+        n += read;
+    }
+    Ok(n)
+}
+fn attachment_header(boundary: &str, a: &RelayAttachment) -> String {
+    let name=safe(&a.file_name);
+    let fallback:String=name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c,'.'|'_'|'-') { c } else { '_' }).take(64).collect();
+    let fallback=if fallback.is_empty() { "attachment" } else { &fallback };
+    let tokens: Vec<String>=name.as_bytes().iter().map(|b| if b.is_ascii_alphanumeric() || matches!(*b,b'!'|b'#'|b'$'|b'&'|b'+'|b'-'|b'.'|b'^'|b'_'|b'`'|b'|'|b'~') { (*b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    let mut chunks=vec![String::new()];
+    for token in tokens { if chunks.last().unwrap().len()+token.len()>60 { chunks.push(String::new()); } chunks.last_mut().unwrap().push_str(&token); }
+    let mut disposition=format!("Content-Disposition: attachment;\r\n filename=\"{fallback}\"");
+    for (i,chunk) in chunks.iter().enumerate() { disposition.push_str(&format!(";\r\n filename*{i}*={}{chunk}",if i==0 { "UTF-8''" } else { "" })); }
+    let mime=safe(&a.mime_type);
+    let mime=if mime.len()<=200 && mime.split_once('/').is_some_and(|(a,b)| !a.is_empty() && !b.is_empty() && a.bytes().chain(b.bytes()).all(|c| c.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&c))) { mime.as_str() } else { "application/octet-stream" };
+    format!("--{boundary}\r\nContent-Type: {mime}\r\n{disposition}\r\nContent-Transfer-Encoding: base64\r\n\r\n")
+}
+async fn deliver_after_handshake(mut s: Stream, req: &RelayMailRequest, prefix: &str, headers: &[String], closing: &str, files: Vec<tokio::fs::File>, size: Option<u64>, mut t: Vec<SmtpTranscriptEntry>) -> DeliveryOutcome {
     macro_rules! fail { ($stage:expr,$err:expr) => { return DeliveryOutcome::Failed { failure_stage:$stage.into(), failure_reason:$err, transcript:t } } }
-    for (stage,cmd,want) in [("mail_from",format!("MAIL FROM:<{}>",safe(sender_email)),250), ("rcpt_to",format!("RCPT TO:<{}>",safe(recipient_email)),250), ("data","DATA".into(),354)] { if let Err(e)=command(&mut s,&mut t,stage,&cmd,|c| if want==250 { (200..300).contains(&c) } else { c==want }).await { fail!(stage,e); } }
+    let size_param=size.map(|n| format!(" SIZE={n}")).unwrap_or_default();
+    for (stage,cmd,want) in [("mail_from",format!("MAIL FROM:<{}>{size_param}",safe(&req.sender_email)),250), ("rcpt_to",format!("RCPT TO:<{}>",safe(&req.recipient_email)),250), ("data","DATA".into(),354)] { if let Err(e)=command(&mut s,&mut t,stage,&cmd,|c| if want==250 { (200..300).contains(&c) } else { c==want }).await { fail!(stage,e); } }
     let now=Instant::now();
-    match timeout(STEP,s.write_all(message.as_bytes())).await {
-        Ok(Ok(())) => (),
-        Ok(Err(e)) => { let e=e.to_string(); entry(&mut t,"data",None,e.clone(),now,false); fail!("data",e); },
-        Err(_) => { let e="message write timed out".to_string(); entry(&mut t,"data",None,e.clone(),now,false); fail!("data",e); },
+    let write_message = async {
+        write_chunk(&mut s,prefix.as_bytes()).await?;
+        for ((a,mut file),header) in req.attachments.iter().zip(files).zip(headers) {
+            write_chunk(&mut s,header.as_bytes()).await?;
+            let mut total=0u64;
+            let mut buf=vec![0u8;57*512];
+            loop {
+                let n=fill_buffer(&mut file, &mut buf).await?;
+                if n==0 { break; }
+                total=total.saturating_add(n as u64);
+                if total>a.size_bytes { return Err("附件快照大小发生变化".into()); }
+                let base64=STANDARD.encode(&buf[..n]);
+                let mut lines=Vec::with_capacity(base64.len()+base64.len()/76*2+2);
+                for line in base64.as_bytes().chunks(76) { lines.extend_from_slice(line); lines.extend_from_slice(b"\r\n"); }
+                write_chunk(&mut s,&lines).await?;
+            }
+            if total!=a.size_bytes { return Err("附件快照大小发生变化".into()); }
+        }
+        write_chunk(&mut s,closing.as_bytes()).await
+    }.await;
+    match write_message {
+        Ok(()) => (),
+        Err(e) => { entry(&mut t,"data",None,e.clone(),now,false); fail!("data",e); },
     }
     let write=timeout(STEP,async { s.write_all(b"\r\n.\r\n").await?; s.flush().await }).await;
     match write { Ok(Ok(())) => entry(&mut t,"data",None,"message and terminator sent".into(),now,true),
         other => { let e=match other { Ok(Err(e))=>e.to_string(), Err(_)=>"terminator write timed out".into(), _=>unreachable!() }; entry(&mut t,"data",None,e.clone(),now,false); return DeliveryOutcome::Uncertain { failure_stage:"data".into(), failure_reason:format!("terminator write started; acceptance unknown: {e}"), transcript:t }; } }
-    let now=Instant::now(); match response(&mut s,Duration::from_secs(30)).await {
+    let now=Instant::now(); match response(&mut s,Duration::from_secs(if req.attachments.is_empty() {30} else {60})).await {
         Ok((250,r)) => { let accepted=Utc::now().timestamp_millis(); entry(&mut t,"data_ack",None,r,now,true); let _=timeout(Duration::from_millis(500),command(&mut s,&mut t,"quit","QUIT",|c| c==221)).await; DeliveryOutcome::Accepted { smtp_accepted_at:accepted, transcript:t } },
         Ok((c,r)) if (400..600).contains(&c) => { entry(&mut t,"data_ack",None,r.clone(),now,false); fail!("data_ack",r) },
         Ok((_,r)) => { entry(&mut t,"data_ack",None,r.clone(),now,false); DeliveryOutcome::Uncertain { failure_stage:"data_ack".into(), failure_reason:format!("unexpected final SMTP reply: {r}"), transcript:t } },
         Err(e) => { entry(&mut t,"data_ack",None,e.clone(),now,false); DeliveryOutcome::Uncertain { failure_stage:"data_ack".into(), failure_reason:format!("message terminator sent but final acknowledgment not received; acceptance unknown, do not retry automatically: {e}"), transcript:t } }
+    }
+}
+async fn write_chunk(s: &mut Stream, bytes: &[u8]) -> Result<(),String> {
+    timeout(Duration::from_secs(30),s.write_all(bytes)).await.map_err(|_| "message write timed out".to_string())?.map_err(|e|e.to_string())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn short_reads_preserve_base64_alignment() {
+        let (mut writer, mut reader) = tokio::io::duplex(1);
+        let bytes: Vec<u8> = (0..173).map(|n| n as u8).collect();
+        let data = bytes.clone();
+        let task = tokio::spawn(async move { for b in data { writer.write_all(&[b]).await.unwrap(); } });
+        let mut encoded = String::new();
+        let mut buf = [0; 57];
+        loop {
+            let n = fill_buffer(&mut reader, &mut buf).await.unwrap();
+            if n == 0 { break; }
+            encoded.push_str(&STANDARD.encode(&buf[..n]));
+            encoded.push_str("\r\n");
+        }
+        task.await.unwrap();
+        assert_eq!(encoded.len() as u64, encoded_base64_len(bytes.len() as u64));
+        assert_eq!(STANDARD.decode(encoded.replace("\r\n", "")).unwrap(), bytes);
     }
 }

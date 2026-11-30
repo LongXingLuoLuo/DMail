@@ -29,13 +29,16 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let path = app.path().app_data_dir()?;
             std::fs::create_dir_all(&path)?;
             let db = Arc::new(db::Database::open(path.join("dmail.sqlite3")).map_err(std::io::Error::other)?);
             let settings = db.get_settings().map_err(std::io::Error::other)?;
             db.recover_on_startup(scheduler::now_ms(), settings.missed_grace_seconds).map_err(std::io::Error::other)?;
-            let state = AppState::new(db, Arc::new(TauriEvents(app.handle().clone())));
+            let attachments = Arc::new(attachments::AttachmentStore::new(path.join("attachments")));
+            let _ = attachments.cleanup_on_startup(&db);
+            let state = AppState::with_attachments(db, attachments, Arc::new(TauriEvents(app.handle().clone())));
             app.manage(state.clone());
             tauri::async_runtime::spawn(scheduler::run_scheduler(state));
             let open = MenuItem::with_id(app, "open", "打开 DMail", true, None::<&str>)?;
@@ -85,8 +88,9 @@ pub fn run() {
             commands::upsert_recipient, commands::delete_recipient, commands::test_imap_connection,
             commands::test_sender_smtp, commands::create_mail_task, commands::update_mail_task,
             commands::cancel_mail_task, commands::delete_mail_task, commands::recheck_task_imap, commands::confirm_force_exit,
-            commands::prepare_for_update_install
+            commands::prepare_for_update_install, commands::inspect_attachment_paths, commands::discard_staged_attachments, commands::open_task_attachment
         ])
         .run(tauri::generate_context!())
         .expect("运行 DMail 失败");
 }
+pub mod attachments;

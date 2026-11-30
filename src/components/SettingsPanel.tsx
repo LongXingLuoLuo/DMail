@@ -1181,7 +1181,7 @@ export function SettingsPanel({
                       {privacyMode && <Badge variant="cobalt">已开启</Badge>}
                     </div>
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                      隐藏邮箱前缀、显示名称、登录账号及邮件主题和正文，仅影响界面显示，不影响实际发信（Ctrl + Shift + H）
+                      隐藏邮箱前缀、显示名称、登录账号、附件名及邮件主题和正文，仅影响界面显示，不影响实际发信（Ctrl + Shift + H）
                     </p>
                   </div>
                   <Switch
@@ -1306,6 +1306,125 @@ export function SettingsPanel({
                     />
                     <span className="text-xs text-muted-foreground">秒</span>
                   </div>
+                </div>
+              </Card>
+
+              {/* Attachments & Image Compression */}
+              <Card className="divide-y divide-border">
+                <div className="px-5 py-3.5">
+                  <h2 className="text-sm font-semibold text-foreground">
+                    附件与图片压缩
+                  </h2>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 px-5 py-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 text-[13px] font-medium text-foreground">
+                      <span>发送时自动调整图片大小并压缩</span>
+                      {settings.imageCompressEnabled && (
+                        <Badge variant="cobalt">已开启</Badge>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      放入图片附件后立即自动处理 JPG/PNG/WebP/BMP，保留透明 PNG 与 GIF/APNG/动画 WebP 原件并自动纠正手机竖拍方向，不影响 100ms 定时触发精度
+                    </p>
+                  </div>
+                  <Switch
+                    aria-label="发送时自动调整图片大小并压缩"
+                    checked={settings.imageCompressEnabled}
+                    onCheckedChange={(checked) =>
+                      void onUpdateSettings({ imageCompressEnabled: checked })
+                    }
+                  />
+                </div>
+
+                {settings.imageCompressEnabled && (
+                  <div className="grid gap-4 px-5 py-4 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label
+                        htmlFor="settings-image-max-dimension"
+                        className="text-xs font-medium text-foreground"
+                      >
+                        最大边长
+                      </Label>
+                      <Select
+                        value={String(settings.imageMaxDimension)}
+                        onValueChange={(value) => {
+                          const parsed = Number(value)
+                          if (
+                            !Number.isFinite(parsed) ||
+                            parsed === settings.imageMaxDimension
+                          ) {
+                            return
+                          }
+                          void onUpdateSettings({ imageMaxDimension: parsed })
+                        }}
+                      >
+                        <SelectTrigger
+                          id="settings-image-max-dimension"
+                          className="h-8 text-xs"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="1280">1280 px</SelectItem>
+                          <SelectItem value="1920">1920 px（推荐）</SelectItem>
+                          <SelectItem value="2560">2560 px</SelectItem>
+                          <SelectItem value="0">仅压缩不缩放</SelectItem>
+                          {![0, 1280, 1920, 2560].includes(
+                            settings.imageMaxDimension
+                          ) && (
+                            <SelectItem value={String(settings.imageMaxDimension)}>
+                              {settings.imageMaxDimension} px（自定义）
+                            </SelectItem>
+                          )}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label
+                        htmlFor="settings-image-quality"
+                        className="text-xs font-medium text-foreground"
+                      >
+                        压缩画质
+                      </Label>
+                      <Select
+                        value={String(settings.imageQuality)}
+                        onValueChange={(value) => {
+                          const parsed = Number(value)
+                          if (
+                            !Number.isFinite(parsed) ||
+                            parsed === settings.imageQuality
+                          ) {
+                            return
+                          }
+                          void onUpdateSettings({ imageQuality: parsed })
+                        }}
+                      >
+                        <SelectTrigger
+                          id="settings-image-quality"
+                          className="h-8 text-xs"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="85">高画质（85%）</SelectItem>
+                          <SelectItem value="78">均衡（78%，推荐）</SelectItem>
+                          <SelectItem value="65">小体积（65%）</SelectItem>
+                          {![85, 78, 65].includes(settings.imageQuality) && (
+                            <SelectItem value={String(settings.imageQuality)}>
+                              自定义（{settings.imageQuality}%）
+                            </SelectItem>
+                          )}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                )}
+
+                <div className="bg-panel/40 px-5 py-2.5 text-[11px] text-muted-foreground">
+                  单封最多 10 个附件，压缩后总大小不超过 25 MB，本地快照随历史记录保留并在删除记录时自动清理。
                 </div>
               </Card>
             </TabsContent>

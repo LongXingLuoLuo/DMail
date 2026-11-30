@@ -1,4 +1,4 @@
-use std::sync::{Arc, atomic::{AtomicI64, AtomicUsize, Ordering}};
+use std::sync::{Arc, Mutex, atomic::{AtomicI64, AtomicUsize, Ordering}};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use dmail_lib::{db::Database, models::*, scheduler::{self, AppState, EventSink}};
 use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, net::TcpListener, time::{sleep, timeout, Duration}};
@@ -12,17 +12,20 @@ impl EventSink for Sink {
     fn engine_updated(&self, _: &EngineStatus) {}
     fn notify(&self, _: &str, _: &str) {}
 }
-async fn server() -> (u16, Arc<AtomicUsize>, Arc<AtomicI64>, tokio::task::JoinHandle<()>) {
+async fn server() -> (u16, Arc<AtomicUsize>, Arc<AtomicI64>, Arc<Mutex<String>>, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let count = Arc::new(AtomicUsize::new(0));
     let counter = count.clone();
     let accepted_at = Arc::new(AtomicI64::new(0));
     let accepted_time = accepted_at.clone();
+    let message = Arc::new(Mutex::new(String::new()));
+    let captured = message.clone();
     let handle = tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
             accepted_time.store(scheduler::now_ms(), Ordering::SeqCst);
             counter.fetch_add(1, Ordering::SeqCst);
+            let captured = captured.clone();
             tokio::spawn(async move {
                 let (r, mut w) = socket.into_split();
                 let mut r = BufReader::new(r);
@@ -34,6 +37,7 @@ async fn server() -> (u16, Arc<AtomicUsize>, Arc<AtomicI64>, tokio::task::JoinHa
                     if r.read_line(&mut line).await.unwrap() == 0 { break; }
                     if data {
                         if line == ".\r\n" { w.write_all(b"250 accepted\r\n").await.unwrap(); data = false; }
+                        else { captured.lock().unwrap().push_str(&line); }
                     } else if line.starts_with("EHLO ") { w.write_all(b"250-localhost\r\n250 AUTH PLAIN\r\n").await.unwrap(); }
                     else if let Some(payload) = line.strip_prefix("AUTH PLAIN ") {
                         authenticated = STANDARD.decode(payload.trim_end()).unwrap() == format!("\0{SMTP_USERNAME}\0{SMTP_PASSWORD}").as_bytes();
@@ -48,7 +52,7 @@ async fn server() -> (u16, Arc<AtomicUsize>, Arc<AtomicI64>, tokio::task::JoinHa
             });
         }
     });
-    (port, count, accepted_at, handle)
+    (port, count, accepted_at, message, handle)
 }
 fn insert_task(db: &Database, at: i64, port: u16) {
     let now = scheduler::now_ms();
@@ -67,7 +71,7 @@ fn insert_task(db: &Database, at: i64, port: u16) {
         subject: "test".into(), body: "test".into(), message_id: "<test@example.com>".into(), timezone: "UTC".into(),
         scheduled_at: Some(at), started_at: None, smtp_accepted_at: None, imap_received_at: None, imap_folder: None,
         imap_status: ImapTrackStatus::NotConfigured, imap_reason: None, clock_jump_detected: false, clock_jump_note: None,
-        failure_stage: None, failure_reason: None, smtp_transcript: vec![], created_at: now, updated_at: now,
+        failure_stage: None, failure_reason: None, attachments: vec![], smtp_transcript: vec![], created_at: now, updated_at: now,
     }).unwrap();
 }
 fn state(db: Arc<Database>) -> AppState {
@@ -91,7 +95,7 @@ fn assert_precision(task: &MailTask, at: i64) {
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn scheduled_delivery_is_never_early_and_within_100ms() {
-    let (port, count, accepted, server) = server().await;
+    let (port, count, accepted, _, server) = server().await;
     let db = Arc::new(Database::open_in_memory().unwrap());
     let at = scheduler::now_ms() + 450;
     insert_task(&db, at, port);
@@ -104,7 +108,7 @@ async fn scheduled_delivery_is_never_early_and_within_100ms() {
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn future_task_survives_restart() {
-    let (port, count, accepted, server) = server().await;
+    let (port, count, accepted, _, server) = server().await;
     let path = std::env::temp_dir().join(format!("dmail-test-{}.sqlite3", uuid::Uuid::new_v4()));
     let at = scheduler::now_ms() + 600;
     {
@@ -126,7 +130,7 @@ async fn future_task_survives_restart() {
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn late_task_is_missed_without_smtp_connection() {
-    let (port, count, _accepted, server) = server().await;
+    let (port, count, _accepted, _, server) = server().await;
     let db = Arc::new(Database::open_in_memory().unwrap());
     insert_task(&db, scheduler::now_ms() - 10_000, port);
     let runner = tokio::spawn(scheduler::run_scheduler(state(db.clone())));
@@ -134,4 +138,41 @@ async fn late_task_is_missed_without_smtp_connection() {
     assert_eq!(task.started_at, None);
     assert_eq!(count.load(Ordering::SeqCst), 0);
     runner.abort(); server.abort();
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scheduled_attachment_roundtrip_and_shared_cleanup() {
+    let (port, _, accepted, message, server) = server().await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let root = std::env::temp_dir().join(format!("dmail-attachment-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let source = root.join("attachment.txt");
+    let bytes = b"attachment snapshot content \x00\xff";
+    std::fs::write(&source, bytes).unwrap();
+    let store = Arc::new(dmail_lib::attachments::AttachmentStore::new(root.join("store")));
+    let at = scheduler::now_ms() + 500;
+    insert_task(&db, at, port);
+    let att = store.store_local_file(&source, false, 0, 78).unwrap();
+    let input = UpdateTaskInput { sender_email: SMTP_USERNAME.into(), recipient_email: "recipient@example.com".into(), subject: "test".into(), body: "test".into(), timezone: "UTC".into(), scheduled_at: at, attachments: vec![], compress_images: None };
+    db.update_scheduled_task("task", &input, vec![att.clone()]).unwrap();
+    let mut copy = db.get_task("task").unwrap().unwrap();
+    copy.id = "copy".into();
+    copy.status = TaskStatus::Cancelled;
+    db.insert_task(&copy).unwrap();
+    let state = AppState::with_attachments_and_loader(db.clone(), store.clone(), Arc::new(Sink), Arc::new(|_| Ok(Some(SMTP_PASSWORD.into()))));
+    let runner = tokio::spawn(scheduler::run_scheduler(state));
+    let task = wait_for(&db, TaskStatus::Accepted).await;
+    assert_precision(&task, at);
+    assert!((0..=100).contains(&(accepted.load(Ordering::SeqCst) - at)));
+    let msg = message.lock().unwrap().clone();
+    assert!(msg.to_ascii_lowercase().contains("multipart/mixed"));
+    let encoded = msg.split("Content-Transfer-Encoding: base64\r\n\r\n").nth(1).unwrap().split("\r\n--").next().unwrap().replace("\r\n", "");
+    assert_eq!(STANDARD.decode(encoded).unwrap(), bytes);
+    db.delete_terminal_task("task").unwrap();
+    assert_eq!(store.cleanup_unreferenced(&db).unwrap(), 0);
+    assert!(store.resolve_safe_path(&att.storage_key).is_ok());
+    db.delete_terminal_task("copy").unwrap();
+    assert_eq!(store.cleanup_unreferenced(&db).unwrap(), 1);
+    assert!(store.resolve_safe_path(&att.storage_key).is_err());
+    runner.abort(); server.abort();
+    std::fs::remove_dir_all(root).unwrap();
 }

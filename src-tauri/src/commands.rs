@@ -41,6 +41,8 @@ pub fn check_engine_status(state: State<'_, AppState>) -> Result<EngineStatus> {
 #[tauri::command]
 pub fn update_settings(state: State<'_, AppState>, mut settings: AppSettings) -> Result<AppSettings> {
     settings.missed_grace_seconds = settings.missed_grace_seconds.clamp(1, 300);
+    settings.image_quality = settings.image_quality.clamp(40, 95);
+    if settings.image_max_dimension != 0 { settings.image_max_dimension = settings.image_max_dimension.clamp(320, 4096); }
     state.db.save_settings(&settings)?;
     state.wake_notify.notify_one();
     Ok(settings)
@@ -142,6 +144,31 @@ pub async fn test_sender_smtp(state: State<'_, AppState>, input: SenderSmtpTestI
     Ok(smtp::test_sender_smtp(input.host.trim(), input.port, input.security, input.username.trim(), &password, input.allow_invalid_tls).await)
 }
 #[tauri::command]
+pub async fn inspect_attachment_paths(state: State<'_, AppState>, paths: Vec<String>, compress_images: Option<bool>) -> Result<Vec<AttachmentInspectItem>> {
+    let db = state.db.clone();
+    let store = state.attachments.clone();
+    tokio::task::spawn_blocking(move || {
+        let settings = db.get_settings()?;
+        store.inspect_and_stage_paths(&paths, compress_images.unwrap_or(settings.image_compress_enabled), settings.image_max_dimension, settings.image_quality)
+    }).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn discard_staged_attachments(state: State<'_, AppState>, tokens: Vec<String>) -> Result<()> {
+    let store = state.attachments.clone();
+    tokio::task::spawn_blocking(move || store.discard_staged_tokens(&tokens)).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+#[tauri::command]
+pub async fn open_task_attachment(state: State<'_, AppState>, task_id: String, attachment_id: String) -> Result<()> {
+    let db = state.db.clone();
+    let store = state.attachments.clone();
+    tokio::task::spawn_blocking(move || {
+        let task = db.get_task(&task_id)?.ok_or("任务不存在")?;
+        let att = task.attachments.iter().find(|a| a.id == attachment_id).ok_or("附件不存在")?;
+        crate::win32::open_path_with_default_app(&store.prepare_preview_copy(&att.storage_key, &att.file_name, &task_id, &attachment_id)?)
+    }).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
 pub async fn create_mail_task(state: State<'_, AppState>, input: CreateTaskInput) -> Result<MailTask> {
     check_emails(&input.sender_email, &input.recipient_email)?;
     let now = scheduler::now_ms();
@@ -153,7 +180,16 @@ pub async fn create_mail_task(state: State<'_, AppState>, input: CreateTaskInput
     let sender = state.db.find_sender_by_email(&input.sender_email)?.ok_or("找不到对应的认证 SMTP 发件人")?;
     validate_relay(&state, &sender)?;
     let recipient = state.db.find_recipient_by_email(&input.recipient_email)?;
-    let task = MailTask {
+    let db = state.db.clone();
+    let store = state.attachments.clone();
+    let task = tokio::task::spawn_blocking(move || {
+      let tokens: Vec<String> = input.attachments.iter().filter_map(|a| match a { AttachmentInput::Staged { staged_token } => Some(staged_token.clone()), _ => None }).collect();
+      let result: Result<MailTask> = (|| {
+        let _guard = store.lock_prepare()?;
+        let settings = db.get_settings()?;
+        let attachments = store.prepare_task_attachments(&db, &input.attachments, input.compress_images.unwrap_or(settings.image_compress_enabled), settings.image_max_dimension, settings.image_quality, None)?;
+        if at.is_some_and(|at| at <= scheduler::now_ms()) { return Err("预约时间必须晚于当前时间".into()); }
+        let task = MailTask {
         id: id(), mode: input.mode, status: if at.is_some() { TaskStatus::Scheduled } else { TaskStatus::Sending },
         message_id: smtp::generate_message_id(&input.sender_email), sender_email: input.sender_email,
         sender_id: Some(sender.id), smtp_host: sender.smtp_host, smtp_port: sender.smtp_port,
@@ -162,21 +198,44 @@ pub async fn create_mail_task(state: State<'_, AppState>, input: CreateTaskInput
         recipient_label: recipient.and_then(|r| r.label),
         subject: input.subject, body: input.body, timezone: input.timezone, scheduled_at: at, started_at: if at.is_none() { Some(now) } else { None }, smtp_accepted_at: None,
         imap_received_at: None, imap_folder: None, imap_status: ImapTrackStatus::NotConfigured, imap_reason: None,
-        clock_jump_detected: false, clock_jump_note: None, failure_stage: None, failure_reason: None, smtp_transcript: vec![], created_at: now, updated_at: now,
-    };
-    state.db.insert_task(&task)?;
+        clock_jump_detected: false, clock_jump_note: None, failure_stage: None, failure_reason: None, smtp_transcript: vec![], created_at: now, updated_at: now, attachments,
+        };
+        db.insert_task(&task)?;
+        Ok(task)
+      })();
+      if result.is_err() { let _ = store.cleanup_unreferenced(&db); }
+      else { store.discard_staged_tokens(&tokens); }
+      result
+    }).await.map_err(|e| e.to_string())??;
     state.events.task_updated(&task);
     state.wake_notify.notify_one();
     if at.is_none() { scheduler::spawn_delivery((*state).clone(), task.clone()); }
     Ok(task)
 }
 #[tauri::command]
-pub fn update_mail_task(state: State<'_, AppState>, id: String, input: UpdateTaskInput) -> Result<MailTask> {
+pub async fn update_mail_task(state: State<'_, AppState>, id: String, input: UpdateTaskInput) -> Result<MailTask> {
     check_emails(&input.sender_email, &input.recipient_email)?;
     if input.scheduled_at <= scheduler::now_ms() { return Err("预约时间必须晚于当前时间".into()); }
     let sender = state.db.find_sender_by_email(&input.sender_email)?.ok_or("找不到对应的认证 SMTP 发件人")?;
     validate_relay(&state, &sender)?;
-    state.db.update_scheduled_task(&id, &input)?;
+    let db = state.db.clone();
+    let store = state.attachments.clone();
+    let task_id = id.clone();
+    tokio::task::spawn_blocking(move || {
+        let tokens: Vec<String> = input.attachments.iter().filter_map(|a| match a { AttachmentInput::Staged { staged_token } => Some(staged_token.clone()), _ => None }).collect();
+        let result = (|| {
+            let _guard = store.lock_prepare()?;
+            let task = db.get_task(&task_id)?.ok_or("任务不存在")?;
+            if task.status != TaskStatus::Scheduled { return Err("只能编辑预约中的任务".into()); }
+            let settings = db.get_settings()?;
+            let attachments = store.prepare_task_attachments(&db, &input.attachments, input.compress_images.unwrap_or(settings.image_compress_enabled), settings.image_max_dimension, settings.image_quality, Some(&task_id))?;
+            if input.scheduled_at <= scheduler::now_ms() { return Err("预约时间必须晚于当前时间".into()); }
+            db.update_scheduled_task(&task_id, &input, attachments)
+        })();
+        let _ = store.cleanup_unreferenced(&db);
+        if result.is_ok() { store.discard_staged_tokens(&tokens); }
+        result
+    }).await.map_err(|e| e.to_string())??;
     changed(&state, &id)
 }
 #[tauri::command]
@@ -187,6 +246,7 @@ pub fn cancel_mail_task(state: State<'_, AppState>, id: String) -> Result<MailTa
 #[tauri::command]
 pub fn delete_mail_task(state: State<'_, AppState>, id: String) -> Result<()> {
     state.db.delete_terminal_task(&id)?;
+    let _ = state.attachments.cleanup_unreferenced(&state.db);
     let _ = state.refresh_engine();
     Ok(())
 }

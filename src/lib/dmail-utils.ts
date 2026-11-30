@@ -8,6 +8,26 @@ import type {
 
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 
+export const MAX_ATTACHMENT_COUNT = 10
+export const MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024
+
+const COMPRESSIBLE_IMAGE_EXT_RE = /\.(jpe?g|png|webp|bmp)$/i
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B'
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024
+    return kb >= 10 ? `${Math.round(kb)} KB` : `${kb.toFixed(1).replace(/\.0$/, '')} KB`
+  }
+  const mb = bytes / (1024 * 1024)
+  return `${mb.toFixed(1).replace(/\.0$/, '')} MB`
+}
+
+export function isCompressibleImageName(fileName: string): boolean {
+  return COMPRESSIBLE_IMAGE_EXT_RE.test(fileName.trim())
+}
+
 export function isValidEmail(email: string): boolean {
   return EMAIL_REGEX.test(email.trim())
 }
@@ -180,6 +200,8 @@ const SMTP_STAGE_LABELS: Record<string, string> = {
   auth: 'SMTP 身份认证',
   mail_from: '发件人声明 (MAIL FROM)',
   rcpt_to: '收件人校验 (RCPT TO)',
+  size: '大小限制检查 (SIZE)',
+  attachment: '附件快照读取',
   data: '邮件内容传输 (DATA)',
   data_ack: '投递受理确认',
   quit: '结束会话 (QUIT)',

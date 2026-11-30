@@ -12,6 +12,7 @@
     "core:window:allow-set-focus",
     "notification:default",
     "updater:default",
-    "process:default"
+    "process:default",
+    "dialog:allow-open"
   ]
 }

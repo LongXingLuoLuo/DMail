@@ -56,6 +56,9 @@ async fn lost_ack_is_uncertain() {
 }
 
 async fn relay_server(mode: &'static str) -> (u16, tokio::task::JoinHandle<Vec<String>>) {
+    relay_server_with_limit(mode, None).await
+}
+async fn relay_server_with_limit(mode: &'static str, limit: Option<u64>) -> (u16, tokio::task::JoinHandle<Vec<String>>) {
     let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port=listener.local_addr().unwrap().port();
     let task=tokio::spawn(async move {
@@ -78,8 +81,9 @@ async fn relay_server(mode: &'static str) -> (u16, tokio::task::JoinHandle<Vec<S
                 if login==2 { write.write_all(b"334 UGFzc3dvcmQ6\r\n").await.unwrap(); }
                 else { write.write_all(b"235 authenticated\r\n").await.unwrap(); login=0; }
             } else if line.starts_with("EHLO ") {
-                let reply=match mode { "login"=>b"250-localhost\r\n250 AUTH=LOGIN\r\n".as_slice(), "no_tls"=>b"250-localhost\r\n250 AUTH PLAIN\r\n".as_slice(), _=>b"250-localhost\r\n250-AUTH PLAIN LOGIN\r\n250 SIZE 100000\r\n".as_slice() };
-                write.write_all(reply).await.unwrap();
+                let reply=match mode { "login"=>b"250-localhost\r\n250 AUTH=LOGIN\r\n".as_slice(), "no_tls"=>b"250-localhost\r\n250 AUTH PLAIN\r\n".as_slice(), "large"=>b"250-localhost\r\n250-AUTH PLAIN\r\n250 SIZE 1000000\r\n".as_slice(), "small"=>b"250-localhost\r\n250-AUTH PLAIN\r\n250 size 10\r\n".as_slice(), _=>b"250-localhost\r\n250-AUTH PLAIN LOGIN\r\n250 SIZE 100000\r\n".as_slice() };
+                if let Some(limit) = limit { write.write_all(format!("250-localhost\r\n250-AUTH PLAIN\r\n250 SIZE {limit}\r\n").as_bytes()).await.unwrap(); }
+                else { write.write_all(reply).await.unwrap(); }
             } else if line.starts_with("AUTH PLAIN ") {
                 if mode=="fail" { write.write_all(b"535 5.7.8 Authentication failed\r\n").await.unwrap(); break; }
                 if mode=="auth_echo" {
@@ -112,11 +116,81 @@ async fn relay_server(mode: &'static str) -> (u16, tokio::task::JoinHandle<Vec<S
     });
     (port,task)
 }
+#[tokio::test]
+async fn long_filename_and_exact_size_near_limit() {
+    use dmail_lib::smtp::RelayAttachment;
+    let path=std::env::temp_dir().join(format!("dmail-size-{}",uuid::Uuid::new_v4()));
+    let bytes=vec![42u8; 137];
+    std::fs::write(&path,&bytes).unwrap();
+    let mut size=0u64;
+    for attempt in 0..2 {
+        let (port, server)=relay_server_with_limit("plain", if attempt==0 { Some(0) } else { Some(size) }).await;
+        let mut req=relay_request(port,SmtpSecurity::None);
+        req.body="first\n.dot".into();
+        req.attachments.push(RelayAttachment { file_name:format!("{}.txt","汉".repeat(120)), mime_type:"text/plain".into(), path:path.clone(), size_bytes:bytes.len() as u64 });
+        assert!(matches!(send_relay_mail(&req).await, DeliveryOutcome::Accepted { .. }));
+        let lines=server.await.unwrap();
+        let mail=lines.iter().find(|l| l.starts_with("MAIL FROM:")).unwrap();
+        let advertised: u64=mail.trim().split(" SIZE=").nth(1).unwrap().parse().unwrap();
+        let start=lines.iter().position(|l| l=="DATA\r\n").unwrap()+1;
+        let end=lines.iter().position(|l| l==".\r\n").unwrap();
+        let wire=lines[start..end].concat();
+        let original=wire.replace("\r\n..", "\r\n.");
+        assert_eq!(advertised, (original.len()-2) as u64);
+        assert!(wire.lines().all(|line| line.len()<=998));
+        assert!(!wire.contains("name=\"=?UTF-8?B?"));
+        let parts: Vec<_>=wire.lines().filter(|l| l.trim_start().starts_with("filename*")).collect();
+        assert!(parts.len()>2);
+        let mut encoded=String::new();
+        for (i,line) in parts.iter().enumerate() {
+            let prefix=format!("filename*{i}*=");
+            let value=line.trim().strip_suffix(';').unwrap_or(line.trim()).strip_prefix(&prefix).unwrap();
+            encoded.push_str(if i==0 { value.strip_prefix("UTF-8''").unwrap() } else { value });
+        }
+        assert_eq!(encoded.matches("%E6%B1%89").count(),120);
+        size=advertised;
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
+async fn multipart_attachments_stream_and_roundtrip() {
+    use dmail_lib::smtp::RelayAttachment;
+    let root=std::env::temp_dir().join(format!("dmail-smtp-{}",uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let contents=[(0..80000).map(|i| (i%251) as u8).collect::<Vec<_>>(),b"second attachment".to_vec()];
+    let (port,server)=relay_server("large").await;
+    let mut req=relay_request(port,SmtpSecurity::None);
+    for (i,content) in contents.iter().enumerate() {
+        let path=root.join(format!("{i}.bin")); std::fs::write(&path,content).unwrap();
+        req.attachments.push(RelayAttachment { file_name:if i==0 {"中文文件.bin".into()} else {"second.bin".into()}, mime_type:"application/octet-stream".into(), path, size_bytes:content.len() as u64 });
+    }
+    assert!(matches!(send_relay_mail(&req).await,DeliveryOutcome::Accepted { .. }));
+    let raw=server.await.unwrap().concat();
+    assert!(raw.contains("multipart/mixed; boundary="));
+    assert!(raw.contains("filename*0*=UTF-8''%E4%B8%AD%E6%96%87"));
+    let mut parts=raw.split("Content-Transfer-Encoding: base64\r\n\r\n").skip(1);
+    for content in &contents {
+        let part=parts.next().unwrap();
+        let payload=part.split("\r\n--").next().unwrap();
+        assert!(payload.split("\r\n").all(|line| line.len()<=76));
+        let encoded=payload.replace("\r\n","");
+        assert_eq!(&STANDARD.decode(encoded).unwrap(),content);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn size_limit_rejects_before_mail_from() {
+    let (port,server)=relay_server("small").await;
+    assert!(matches!(send_relay_mail(&relay_request(port,SmtpSecurity::None)).await,DeliveryOutcome::Failed { failure_stage, .. } if failure_stage=="size"));
+    assert!(!server.await.unwrap().iter().any(|line| line.starts_with("MAIL FROM")));
+}
 
 fn relay_request(port: u16, security: SmtpSecurity) -> RelayMailRequest {
     RelayMailRequest { sender_email:"sender@example.com".into(),sender_display_name:None,recipient_email:"user@example.net".into(),
         smtp_host:"127.0.0.1".into(),smtp_port:port,smtp_security:security,smtp_username:"smtp-user".into(),smtp_password:"secret-password".into(),
-        allow_invalid_tls:false,subject:"subject".into(),body:"relay body".into(),message_id:"<relay@example.com>".into(),ehlo_domain:None }
+        allow_invalid_tls:false,subject:"subject".into(),body:"relay body".into(),message_id:"<relay@example.com>".into(),ehlo_domain:None,attachments:vec![] }
 }
 
 #[tokio::test] async fn relay_auth_plain_accepted() {
