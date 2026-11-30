@@ -25,16 +25,22 @@ fn show_main(app: &tauri::AppHandle) {
 
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !args.iter().any(|arg| arg == win32::AUTOSTART_ARG) { show_main(app); }
+        }))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            let is_autostart = std::env::args().any(|arg| arg == win32::AUTOSTART_ARG);
             let path = app.path().app_data_dir()?;
             std::fs::create_dir_all(&path)?;
             let db = Arc::new(db::Database::open(path.join("dmail.sqlite3")).map_err(std::io::Error::other)?);
             let settings = db.get_settings().map_err(std::io::Error::other)?;
+            if settings.auto_start_enabled && matches!(win32::is_auto_start_enabled(), Ok(true)) {
+                if let Err(e) = win32::set_auto_start(true) { eprintln!("刷新开机自启失败: {e}"); }
+            }
             db.recover_on_startup(scheduler::now_ms(), settings.missed_grace_seconds).map_err(std::io::Error::other)?;
             let attachments = Arc::new(attachments::AttachmentStore::new(path.join("attachments")));
             let _ = attachments.cleanup_on_startup(&db);
@@ -44,7 +50,7 @@ pub fn run() {
             let open = MenuItem::with_id(app, "open", "打开 DMail", true, None::<&str>)?;
             let exit = MenuItem::with_id(app, "exit", "彻底退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &exit])?;
-            let mut tray = TrayIconBuilder::new().menu(&menu).on_menu_event(|app, event| {
+            let mut tray = TrayIconBuilder::new().tooltip("DMail").menu(&menu).on_menu_event(|app, event| {
                 match event.id.as_ref() {
                     "open" => show_main(app),
                     "exit" => {
@@ -68,13 +74,14 @@ pub fn run() {
             });
             if let Some(icon) = app.default_window_icon() { tray = tray.icon(icon.clone()); }
             tray.build(app)?;
+            if !is_autostart { show_main(app.handle()); }
             Ok(())
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
                 if !state.force_exit_allowed.load(Ordering::SeqCst) && !state.update_installing.load(Ordering::SeqCst) {
-                    match state.db.get_settings().and_then(|settings| state.engine_status().map(|status| settings.close_to_tray && status.scheduled_count + status.sending_count > 0)) {
+                    match state.db.get_settings().and_then(|settings| state.engine_status().map(|status| settings.always_minimize_to_tray || (settings.close_to_tray && status.scheduled_count + status.sending_count > 0))) {
                         Ok(true) => { api.prevent_close(); let _ = window.hide(); },
                         Ok(false) => (),
                         Err(e) => { eprintln!("无法检查关闭条件，已阻止关闭: {e}"); api.prevent_close(); },

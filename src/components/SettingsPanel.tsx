@@ -273,6 +273,13 @@ export function SettingsPanel({
     String(settings.missedGraceSeconds)
   )
 
+  const closeBehaviorValue: 'always' | 'when_active' | 'exit' =
+    settings.alwaysMinimizeToTray
+      ? 'always'
+      : settings.closeToTray
+        ? 'when_active'
+        : 'exit'
+
   React.useEffect(() => {
     setGraceSecondsInput(String(settings.missedGraceSeconds))
   }, [settings.missedGraceSeconds])
@@ -1224,21 +1231,77 @@ export function SettingsPanel({
                     </p>
                   )}
                 </div>
+                {/* Auto-Start on Windows Login */}
                 <div className="flex items-center justify-between gap-4 px-5 py-4">
                   <div className="min-w-0 flex-1">
-                    <div className="text-[13px] font-medium text-foreground">
-                      托盘常驻防误关
+                    <div className="flex items-center gap-2 text-[13px] font-medium text-foreground">
+                      <span>开机自动启动</span>
+                      {settings.autoStartEnabled && (
+                        <Badge variant="cobalt">已开启</Badge>
+                      )}
                     </div>
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                      待发队列非空时，关闭窗口将最小化到系统托盘继续计时
+                      Windows 登录时自动静默启动并驻留系统托盘，避免重启电脑后错过跨天预约
                     </p>
                   </div>
                   <Switch
-                    checked={settings.closeToTray}
+                    aria-label="开机自动启动"
+                    checked={settings.autoStartEnabled}
                     onCheckedChange={(checked) =>
-                      void onUpdateSettings({ closeToTray: checked })
+                      void onUpdateSettings({ autoStartEnabled: checked })
                     }
                   />
+                </div>
+
+                {/* Close Main Window Behavior */}
+                <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                  <div className="min-w-0 flex-1">
+                    <Label
+                      htmlFor="settings-close-behavior"
+                      className="text-[13px] font-medium text-foreground"
+                    >
+                      关闭主窗口时
+                    </Label>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      选择点击窗口关闭按钮后的托盘驻留策略；托盘菜单可随时「彻底退出」
+                    </p>
+                  </div>
+                  <Select
+                    value={closeBehaviorValue}
+                    onValueChange={(value) => {
+                      if (value === closeBehaviorValue) return
+                      if (value === 'always') {
+                        void onUpdateSettings({
+                          alwaysMinimizeToTray: true,
+                          closeToTray: true,
+                        })
+                      } else if (value === 'when_active') {
+                        void onUpdateSettings({
+                          alwaysMinimizeToTray: false,
+                          closeToTray: true,
+                        })
+                      } else if (value === 'exit') {
+                        void onUpdateSettings({
+                          alwaysMinimizeToTray: false,
+                          closeToTray: false,
+                        })
+                      }
+                    }}
+                  >
+                    <SelectTrigger
+                      id="settings-close-behavior"
+                      className="h-8 w-[224px] shrink-0 text-xs"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="always">始终常驻系统托盘</SelectItem>
+                      <SelectItem value="when_active">
+                        有待发任务时最小化到托盘
+                      </SelectItem>
+                      <SelectItem value="exit">直接退出应用</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 <div className="flex items-center justify-between gap-4 px-5 py-4">
@@ -1306,6 +1369,76 @@ export function SettingsPanel({
                     />
                     <span className="text-xs text-muted-foreground">秒</span>
                   </div>
+                </div>
+
+                {/* SMTP Preconnect Warmup */}
+                <div className="px-5 py-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 text-[13px] font-medium text-foreground">
+                        <span>SMTP 提前建连预热</span>
+                        {settings.smtpPreconnectEnabled && (
+                          <Badge variant="cobalt">已开启</Badge>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        定时触发前提前完成 TCP / TLS 握手与 SMTP 认证，到点立即提交发信；连接异常时自动无缝回退重新建连
+                      </p>
+                    </div>
+                    <Switch
+                      aria-label="SMTP 提前建连预热"
+                      checked={settings.smtpPreconnectEnabled}
+                      onCheckedChange={(checked) =>
+                        void onUpdateSettings({ smtpPreconnectEnabled: checked })
+                      }
+                    />
+                  </div>
+
+                  {settings.smtpPreconnectEnabled && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border/80 bg-panel/60 px-3.5 py-2.5">
+                      <div className="min-w-0 flex-1">
+                        <Label
+                          htmlFor="settings-smtp-preconnect-lead"
+                          className="text-xs font-medium text-foreground"
+                        >
+                          提前建连时间
+                        </Label>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          到达预约时刻前发起预热建连，兼容 1–10 秒提前量
+                        </p>
+                      </div>
+                      <Select
+                        value={String(settings.smtpPreconnectLeadSeconds)}
+                        onValueChange={(value) => {
+                          const parsed = Number(value)
+                          if (
+                            !Number.isFinite(parsed) ||
+                            parsed === settings.smtpPreconnectLeadSeconds
+                          ) {
+                            return
+                          }
+                          void onUpdateSettings({ smtpPreconnectLeadSeconds: parsed })
+                        }}
+                      >
+                        <SelectTrigger
+                          id="settings-smtp-preconnect-lead"
+                          className="h-8 w-[164px] shrink-0 text-xs"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="2">提前 2 秒</SelectItem>
+                          <SelectItem value="3">提前 3 秒（推荐）</SelectItem>
+                          <SelectItem value="5">提前 5 秒</SelectItem>
+                          {![2, 3, 5].includes(settings.smtpPreconnectLeadSeconds) && (
+                            <SelectItem value={String(settings.smtpPreconnectLeadSeconds)}>
+                              提前 {settings.smtpPreconnectLeadSeconds} 秒（自定义）
+                            </SelectItem>
+                          )}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
                 </div>
               </Card>
 

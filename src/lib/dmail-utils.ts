@@ -192,6 +192,7 @@ export function formatImapSecurityLabel(security: ImapSecurity): string {
 }
 
 const SMTP_STAGE_LABELS: Record<string, string> = {
+  preconnect: '提前建连预热',
   tcp: 'TCP 建连',
   tls: 'TLS 加密握手',
   greeting: '服务器欢迎语',
@@ -211,6 +212,16 @@ export function formatSmtpStageLabel(stage?: string): string {
   if (!stage) return ''
   const key = stage.trim().toLowerCase()
   return SMTP_STAGE_LABELS[key] ?? stage
+}
+
+export function wasSmtpPreconnected(transcript: SmtpTranscriptEntry[]): boolean {
+  for (let i = transcript.length - 1; i >= 0; i -= 1) {
+    const entry = transcript[i]
+    if (entry.stage.trim().toLowerCase() === 'preconnect') {
+      return entry.ok
+    }
+  }
+  return false
 }
 
 function firstTrimmedLine(text?: string): string | undefined {

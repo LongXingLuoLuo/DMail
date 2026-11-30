@@ -34,7 +34,14 @@ fn changed(state: &AppState, id: &str) -> Result<MailTask> {
 
 #[tauri::command]
 pub async fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapState> {
-    Ok(BootstrapState { engine_status: state.engine_status()?, settings: state.db.get_settings()?, senders: state.db.list_senders()?, recipients: state.db.list_recipients()?, tasks: state.db.list_tasks()? })
+    let mut settings = state.db.get_settings()?;
+    if let Ok(enabled) = crate::win32::is_auto_start_enabled() {
+        if settings.auto_start_enabled != enabled {
+            settings.auto_start_enabled = enabled;
+            state.db.save_settings(&settings)?;
+        }
+    }
+    Ok(BootstrapState { engine_status: state.engine_status()?, settings, senders: state.db.list_senders()?, recipients: state.db.list_recipients()?, tasks: state.db.list_tasks()? })
 }
 #[tauri::command]
 pub fn check_engine_status(state: State<'_, AppState>) -> Result<EngineStatus> { state.engine_status() }
@@ -42,6 +49,10 @@ pub fn check_engine_status(state: State<'_, AppState>) -> Result<EngineStatus> {
 pub fn update_settings(state: State<'_, AppState>, mut settings: AppSettings) -> Result<AppSettings> {
     settings.missed_grace_seconds = settings.missed_grace_seconds.clamp(1, 300);
     settings.image_quality = settings.image_quality.clamp(40, 95);
+    settings.smtp_preconnect_lead_seconds = settings.smtp_preconnect_lead_seconds.clamp(1, 10);
+    if settings.auto_start_enabled || settings.auto_start_enabled != state.db.get_settings()?.auto_start_enabled {
+        crate::win32::set_auto_start(settings.auto_start_enabled)?;
+    }
     if settings.image_max_dimension != 0 { settings.image_max_dimension = settings.image_max_dimension.clamp(320, 4096); }
     state.db.save_settings(&settings)?;
     state.wake_notify.notify_one();

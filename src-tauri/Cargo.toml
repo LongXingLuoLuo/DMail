@@ -40,7 +40,7 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
 thiserror = "2"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Power", "Win32_Media", "Win32_Security_Credentials", "Win32_System_Console", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Power", "Win32_System_Registry", "Win32_Media", "Win32_Security_Credentials", "Win32_System_Console", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.dev.package."*"]
 debug = false

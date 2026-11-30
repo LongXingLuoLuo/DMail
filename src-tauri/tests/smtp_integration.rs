@@ -1,6 +1,140 @@
 use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, net::TcpListener};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use dmail_lib::{models::SmtpSecurity, smtp::{DeliveryOutcome, RelayMailRequest, send_relay_mail, test_sender_smtp}};
+use dmail_lib::{models::SmtpSecurity, smtp::{DeliveryOutcome, RelayMailRequest, send_relay_mail, test_sender_smtp, preconnect_relay, send_relay_mail_with_preconnected}};
+
+async fn preconnect(req: &RelayMailRequest) -> dmail_lib::smtp::PreconnectedSmtp {
+    preconnect_relay(&req.smtp_host,req.smtp_port,req.smtp_security,&req.smtp_username,&req.smtp_password,req.allow_invalid_tls,&req.route_fingerprint().ehlo_domain).await.unwrap()
+}
+
+#[tokio::test]
+async fn preconnected_session_reuses_handshake_without_second_auth() {
+    let (port,server)=relay_server("plain").await;
+    let req=relay_request(port,SmtpSecurity::None);
+    let pre=preconnect(&req).await;
+    let outcome=send_relay_mail_with_preconnected(&req,Some(pre)).await;
+    match outcome {
+        DeliveryOutcome::Accepted { transcript,.. } => {
+            assert!(transcript.iter().any(|e| e.stage=="preconnect" && e.ok));
+            assert_eq!(transcript.iter().filter(|e| e.stage=="tcp").count(),1);
+        },
+        other=>panic!("{other:?}"),
+    }
+    let lines=server.await.unwrap();
+    assert_eq!(lines.iter().filter(|line| line.starts_with("AUTH PLAIN ")).count(),1);
+}
+
+async fn preconnect_test_server(reject: bool) -> (u16, tokio::task::JoinHandle<(usize,usize,usize)>) {
+    let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port=listener.local_addr().unwrap().port();
+    let handle=tokio::spawn(async move {
+        let mut connections=0;
+        let mut auths=0;
+        let mut deliveries=0;
+        loop {
+            let Ok(Ok((socket,_)))=tokio::time::timeout(std::time::Duration::from_millis(500),listener.accept()).await else { break };
+            connections+=1;
+            let (read,mut write)=socket.into_split();
+            let mut read=BufReader::new(read);
+            write.write_all(b"220 ready\r\n").await.unwrap();
+            let mut data=false;
+            loop {
+                let mut line=String::new();
+                if read.read_line(&mut line).await.unwrap_or(0)==0 { break; }
+                if data {
+                    if line==".\r\n" { deliveries+=1; data=false; write.write_all(b"250 accepted\r\n").await.unwrap(); }
+                } else if line.starts_with("EHLO ") { write.write_all(b"250-localhost\r\n250 AUTH PLAIN\r\n").await.unwrap(); }
+                else if line.starts_with("AUTH PLAIN ") {
+                    auths+=1;
+                    write.write_all(b"235 authenticated\r\n").await.unwrap();
+                    if !reject && connections==1 { break; }
+                } else if line.starts_with("MAIL FROM:") {
+                    if reject { write.write_all(b"550 rejected\r\n").await.unwrap(); break; }
+                    write.write_all(b"250 ok\r\n").await.unwrap();
+                } else if line.starts_with("RCPT TO:") { write.write_all(b"250 ok\r\n").await.unwrap(); }
+                else if line=="DATA\r\n" { data=true; write.write_all(b"354 go\r\n").await.unwrap(); }
+                else if line=="QUIT\r\n" { write.write_all(b"221 bye\r\n").await.unwrap(); break; }
+                else { panic!("unexpected command {line:?}"); }
+            }
+        }
+        (connections,auths,deliveries)
+    });
+    (port,handle)
+}
+
+#[tokio::test]
+async fn preconnected_stale_drop_falls_back_cleanly() {
+    let (port,server)=preconnect_test_server(false).await;
+    let req=relay_request(port,SmtpSecurity::None);
+    let pre=preconnect(&req).await;
+    match send_relay_mail_with_preconnected(&req,Some(pre)).await {
+        DeliveryOutcome::Accepted { transcript,.. }=>{
+            assert!(transcript.iter().any(|e| e.stage=="preconnect" && !e.ok && e.response=="预热连接已断开，开始回退重新建连"));
+        }, other=>panic!("{other:?}")
+    }
+    assert_eq!(server.await.unwrap(),(2,2,1));
+}
+
+#[tokio::test]
+async fn preconnected_fallback_closes_old_socket_before_reconnecting() {
+    let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port=listener.local_addr().unwrap().port();
+    let server=tokio::spawn(async move {
+        let (socket,_)=listener.accept().await.unwrap();
+        let (read,mut write)=socket.into_split();
+        let mut read=BufReader::new(read);
+        write.write_all(b"220 ready\r\n").await.unwrap();
+        let mut line=String::new();
+        read.read_line(&mut line).await.unwrap();
+        assert!(line.starts_with("EHLO "));
+        write.write_all(b"250-localhost\r\n250 AUTH PLAIN\r\n").await.unwrap();
+        line.clear(); read.read_line(&mut line).await.unwrap();
+        assert!(line.starts_with("AUTH PLAIN "));
+        write.write_all(b"235 authenticated\r\n").await.unwrap();
+        write.shutdown().await.unwrap();
+        line.clear(); read.read_line(&mut line).await.unwrap();
+        assert!(line.starts_with("MAIL FROM:"));
+        line.clear();
+        let n=tokio::time::timeout(std::time::Duration::from_secs(2),read.read_line(&mut line)).await.expect("旧连接未释放").unwrap();
+        assert_eq!(n,0);
+        let (socket,_)=listener.accept().await.unwrap();
+        let (read,mut write)=socket.into_split();
+        let mut read=BufReader::new(read);
+        write.write_all(b"220 ready\r\n").await.unwrap();
+        let mut data=false;
+        loop {
+            line.clear();
+            if read.read_line(&mut line).await.unwrap()==0 { break; }
+            if data {
+                if line==".\r\n" { data=false; write.write_all(b"250 accepted\r\n").await.unwrap(); }
+            } else if line.starts_with("EHLO ") { write.write_all(b"250-localhost\r\n250 AUTH PLAIN\r\n").await.unwrap(); }
+            else if line.starts_with("AUTH PLAIN ") { write.write_all(b"235 authenticated\r\n").await.unwrap(); }
+            else if line.starts_with("MAIL FROM:") || line.starts_with("RCPT TO:") { write.write_all(b"250 ok\r\n").await.unwrap(); }
+            else if line=="DATA\r\n" { data=true; write.write_all(b"354 go\r\n").await.unwrap(); }
+            else if line=="QUIT\r\n" { write.write_all(b"221 bye\r\n").await.unwrap(); break; }
+            else { panic!("unexpected command {line:?}"); }
+        }
+    });
+    let req=relay_request(port,SmtpSecurity::None);
+    let pre=preconnect(&req).await;
+    let result=tokio::time::timeout(std::time::Duration::from_secs(4),send_relay_mail_with_preconnected(&req,Some(pre))).await.unwrap();
+    assert!(matches!(result,DeliveryOutcome::Accepted { .. }));
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn preconnected_mail_from_business_reject_does_not_retry() {
+    let (port,server)=preconnect_test_server(true).await;
+    let req=relay_request(port,SmtpSecurity::None);
+    let pre=preconnect(&req).await;
+    match send_relay_mail_with_preconnected(&req,Some(pre)).await {
+        DeliveryOutcome::Failed { failure_stage, failure_reason, transcript }=>{
+            assert_eq!(failure_stage,"mail_from");
+            assert!(failure_reason.contains("550"));
+            assert!(!transcript.iter().any(|e| e.stage=="preconnect" && !e.ok));
+        }, other=>panic!("{other:?}")
+    }
+    assert_eq!(server.await.unwrap(),(1,1,0));
+}
 
 #[tokio::test]
 async fn accepted() {
@@ -136,7 +270,7 @@ async fn long_filename_and_exact_size_near_limit() {
         let end=lines.iter().position(|l| l==".\r\n").unwrap();
         let wire=lines[start..end].concat();
         let original=wire.replace("\r\n..", "\r\n.");
-        assert_eq!(advertised, (original.len()-2) as u64);
+        assert_eq!(advertised, original.len() as u64);
         assert!(wire.lines().all(|line| line.len()<=998));
         assert!(!wire.contains("name=\"=?UTF-8?B?"));
         let parts: Vec<_>=wire.lines().filter(|l| l.trim_start().starts_with("filename*")).collect();

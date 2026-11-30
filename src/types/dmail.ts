@@ -183,10 +183,14 @@ export interface MailTask {
 
 export interface AppSettings {
   theme: ThemeMode
+  autoStartEnabled: boolean
   closeToTray: boolean
+  alwaysMinimizeToTray: boolean
   wakeLockEnabled: boolean
   desktopNotifications: boolean
   missedGraceSeconds: number
+  smtpPreconnectEnabled: boolean
+  smtpPreconnectLeadSeconds: number
   autoCheckUpdates: boolean
   imageCompressEnabled: boolean
   imageMaxDimension: number

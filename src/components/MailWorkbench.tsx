@@ -24,10 +24,11 @@ import {
   User,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
+import { Badge, badgeVariants } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
@@ -73,6 +74,7 @@ import {
   normalizeEmail,
   STATUS_META,
   summarizeSmtpTiming,
+  wasSmtpPreconnected,
 } from '@/lib/dmail-utils'
 import { cn } from '@/lib/utils'
 import {
@@ -459,6 +461,27 @@ export function MailWorkbench({
         : undefined
     const ackResponse = getSmtpAckResponse(task.smtpTranscript)
     const smtpTiming = summarizeSmtpTiming(task.smtpTranscript)
+    const smtpPreconnected = wasSmtpPreconnected(task.smtpTranscript)
+    const renderPreconnectedBadge = (compact = false) =>
+      smtpPreconnected ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span
+              className={cn(
+                badgeVariants({ variant: 'cobalt' }),
+                'shrink-0 whitespace-nowrap',
+                compact ? 'gap-0.5 px-1.5 py-0.5 text-[10px]' : 'gap-1 px-1.5 py-0.5'
+              )}
+            >
+              <Zap className="h-2.5 w-2.5 shrink-0" />
+              已预热
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>
+            已命中 SMTP 提前建连预热，省去到点握手与认证耗时
+          </TooltipContent>
+        </Tooltip>
+      ) : null
     const imapFolderLabel = task.imapFolder
       ? formatImapFolderLabel(task.imapFolder)
       : undefined
@@ -647,6 +670,7 @@ export function MailWorkbench({
               <span className="tabular-mono text-muted-foreground">
                 SMTP {smtpDurationMs ?? 0} ms
               </span>
+              {renderPreconnectedBadge(true)}
             </>
           )
         }
@@ -674,6 +698,7 @@ export function MailWorkbench({
             <span className="tabular-mono text-muted-foreground">
               SMTP {smtpDurationMs ?? 0} ms
             </span>
+            {renderPreconnectedBadge(true)}
             <span aria-hidden="true" className="text-border">
               ·
             </span>
@@ -1328,7 +1353,7 @@ export function MailWorkbench({
                                     : '—',
                               state: node03State,
                               sub: node03SubText,
-                              subBadge: null as React.ReactNode,
+                              subBadge: renderPreconnectedBadge(false),
                               subNote:
                                 task.smtpAcceptedAt
                                   ? '已交由发件服务器转发，收件箱实到以 IMAP 核验为准'

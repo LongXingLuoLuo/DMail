@@ -76,6 +76,10 @@ pub fn save_imap_outcome(state: &AppState, id: &str, outcome: ImapLookupOutcome)
 }
 
 pub fn spawn_delivery(state: AppState, task: MailTask) {
+    spawn_delivery_with_preconnect(state, task, None);
+}
+
+fn spawn_delivery_with_preconnect(state: AppState, task: MailTask, preconnect: Option<tokio::task::JoinHandle<Option<smtp::PreconnectedSmtp>>>) {
     tokio::spawn(async move {
         let relay_task = task.clone();
         let db = state.db.clone();
@@ -105,6 +109,10 @@ pub fn spawn_delivery(state: AppState, task: MailTask) {
             };
             prepare().map_err(|e| ("auth".into(), e))
         }).await.unwrap_or_else(|e| Err(("auth".into(), format!("准备 SMTP 凭据失败: {e}"))));
+        let preconnected = if let Some(handle) = preconnect {
+            if handle.is_finished() { handle.await.ok().flatten() }
+            else { handle.abort(); None }
+        } else { None };
         let started_at = now_ms();
         let update_state = state.clone();
         let update_id = task.id.clone();
@@ -114,7 +122,7 @@ pub fn spawn_delivery(state: AppState, task: MailTask) {
             let _ = update_state.refresh_engine();
         });
         let outcome = match relay {
-            Ok(req) => smtp::send_relay_mail(&req).await,
+            Ok(req) => smtp::send_relay_mail_with_preconnected(&req, preconnected).await,
             Err((stage, err)) => DeliveryOutcome::Failed { failure_stage: stage, failure_reason: err, transcript: vec![] },
         };
         if let Err(e) = update.await { eprintln!("发送状态更新失败: {e}"); }
@@ -146,9 +154,20 @@ pub fn spawn_delivery(state: AppState, task: MailTask) {
     });
 }
 
+struct PreconnectSlot {
+    task_id: String,
+    scheduled_at: i64,
+    updated_at: i64,
+    handle: Option<tokio::task::JoinHandle<Option<smtp::PreconnectedSmtp>>>,
+}
+impl Drop for PreconnectSlot {
+    fn drop(&mut self) { if let Some(handle) = &self.handle { handle.abort(); } }
+}
+
 pub async fn run_scheduler(state: AppState) {
     let mut clock_ref = (now_ms(), Instant::now());
     let mut high_res: Option<HighResTimerGuard> = None;
+    let mut preconnect_slot: Option<PreconnectSlot> = None;
     loop {
         let wall_now = now_ms();
         if (wall_now.saturating_sub(clock_ref.0) - clock_ref.1.elapsed().as_millis().min(i64::MAX as u128) as i64).unsigned_abs() > 500 {
@@ -167,36 +186,76 @@ pub async fn run_scheduler(state: AppState) {
         };
         if let Err(e) = state.refresh_engine() { eprintln!("更新引擎状态失败: {e}"); }
         let Some(task) = tasks.into_iter().filter(|t| t.status == TaskStatus::Scheduled && t.scheduled_at.is_some()).min_by_key(|t| t.scheduled_at) else {
+            preconnect_slot = None;
             high_res = None;
             notified.await;
             continue;
         };
         let at = task.scheduled_at.unwrap();
+        if preconnect_slot.as_ref().is_some_and(|slot| slot.task_id != task.id || slot.scheduled_at != at || slot.updated_at != task.updated_at) {
+            preconnect_slot = None;
+        }
         let remaining = at.saturating_sub(now_ms());
         if remaining <= 0 {
             high_res = None;
             let settings = match state.db.get_settings() { Ok(s) => s, Err(e) => { eprintln!("读取设置失败: {e}"); tokio::time::sleep(Duration::from_secs(1)).await; continue; } };
+            if !settings.smtp_preconnect_enabled { preconnect_slot = None; }
             let now = now_ms();
             if now < at { continue; }
             if now.saturating_sub(at) > settings.missed_grace_seconds.saturating_mul(1000) {
+                preconnect_slot = None;
                 match state.db.mark_task_missed(&task.id, at, "超过触发宽限窗口", false, None) {
                     Ok(true) => { state.emit_task(&task.id); state.notify("DMail", "预约邮件已错过"); },
                     Err(e) => eprintln!("标记错过失败: {e}"), _ => (),
                 }
             } else {
                 match state.db.claim_task_snapshot(&task.id, at, now) {
-                    Ok(Some(claimed)) => spawn_delivery(state.clone(), claimed),
-                    Err(e) => eprintln!("抢占任务失败: {e}"), _ => (),
+                    Ok(Some(claimed)) => {
+                        // Claim rewrites these fields, so compare the remaining snapshot fields.
+                        let mut original = claimed.clone();
+                        original.status = task.status;
+                        original.started_at = task.started_at;
+                        original.updated_at = task.updated_at;
+                        let handle = if original == task { preconnect_slot.take().and_then(|mut slot| slot.handle.take()) } else { preconnect_slot = None; None };
+                        spawn_delivery_with_preconnect(state.clone(), claimed, handle);
+                    },
+                    Err(e) => { preconnect_slot = None; eprintln!("抢占任务失败: {e}"); },
+                    _ => { preconnect_slot = None; },
                 }
             }
             continue;
         }
+        let settings = match state.db.get_settings() { Ok(s) => s, Err(e) => { eprintln!("读取设置失败: {e}"); preconnect_slot = None; tokio::time::sleep(Duration::from_secs(1)).await; continue; } };
+        let lead_ms = i64::from(settings.smtp_preconnect_lead_seconds.clamp(1, 10)) * 1000;
+        if settings.smtp_preconnect_enabled {
+            if remaining <= lead_ms && remaining > 150 && preconnect_slot.is_none() {
+                let db=state.db.clone();
+                let loader=state.smtp_password_loader.clone();
+                let relay_task=task.clone();
+                let handle=tokio::spawn(async move {
+                    let prep_task=relay_task.clone();
+                    let password=tokio::task::spawn_blocking(move || {
+                        let sender_id=match prep_task.sender_id {
+                            Some(id)=>id,
+                            None=>db.find_sender_by_email(&prep_task.sender_email).ok().flatten()?.id,
+                        };
+                        loader(&sender_id).ok().flatten().filter(|p| !p.is_empty())
+                    }).await.ok().flatten()?;
+                    let ehlo=relay_task.sender_email.rsplit_once('@').map(|(_,d)| d).filter(|d| !d.is_empty()).unwrap_or("dmail.local");
+                    smtp::preconnect_relay(&relay_task.smtp_host,relay_task.smtp_port,relay_task.smtp_security,&relay_task.smtp_username,&password,relay_task.smtp_allow_invalid_tls,ehlo).await.ok()
+                });
+                preconnect_slot=Some(PreconnectSlot { task_id:task.id.clone(), scheduled_at:at, updated_at:task.updated_at, handle:Some(handle) });
+            }
+        } else { preconnect_slot = None; }
         if remaining <= 2000 {
             if high_res.is_none() { high_res = HighResTimerGuard::new().ok(); }
         } else {
             high_res = None;
         }
-        let delay = if remaining > 2000 { (remaining - 1500).min(10_000) } else if remaining > 20 { (remaining / 2).min(50) } else { 1 };
+        let wake_lead = if settings.smtp_preconnect_enabled { lead_ms.max(2000) } else { 2000 };
+        let delay = if remaining > wake_lead { (remaining - wake_lead).min(10_000) }
+            else if remaining > 2000 { (remaining - 2000).min(50) }
+            else if remaining > 20 { (remaining / 2).min(50) } else { 1 };
         tokio::select! { _ = tokio::time::sleep(Duration::from_millis(delay as u64)) => (), _ = &mut notified => () }
         if state.force_exit_allowed.load(Ordering::SeqCst) { break; }
     }

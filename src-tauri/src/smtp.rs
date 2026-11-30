@@ -14,6 +14,24 @@ pub struct RelayMailRequest {
     pub subject: String, pub body: String, pub message_id: String, pub ehlo_domain: Option<String>,
     pub attachments: Vec<RelayAttachment>,
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmtpRouteFingerprint {
+    pub smtp_host: String, pub smtp_port: u16, pub smtp_security: SmtpSecurity,
+    pub smtp_username: String, pub allow_invalid_tls: bool, pub ehlo_domain: String,
+}
+pub struct PreconnectedSmtp {
+    stream: Stream, caps: String, transcript: Vec<SmtpTranscriptEntry>, connected_at: Instant,
+    fingerprint: SmtpRouteFingerprint, password: String,
+}
+impl RelayMailRequest {
+    pub fn route_fingerprint(&self) -> SmtpRouteFingerprint {
+        SmtpRouteFingerprint {
+            smtp_host: self.smtp_host.clone(), smtp_port: self.smtp_port, smtp_security: self.smtp_security,
+            smtp_username: self.smtp_username.clone(), allow_invalid_tls: self.allow_invalid_tls,
+            ehlo_domain: self.ehlo_domain.as_deref().filter(|s| !s.is_empty()).or_else(|| domain(&self.sender_email)).unwrap_or("dmail.local").into(),
+        }
+    }
+}
 #[derive(Debug)]
 pub enum DeliveryOutcome {
     Accepted { smtp_accepted_at: i64, transcript: Vec<SmtpTranscriptEntry> },
@@ -35,16 +53,34 @@ type Stream = Box<dyn Io + Send + Unpin>;
 trait Io: AsyncRead + AsyncWrite {} impl<T: AsyncRead + AsyncWrite> Io for T {}
 const STEP: Duration = Duration::from_secs(15);
 fn entry(t: &mut Vec<SmtpTranscriptEntry>, stage: &str, cmd: Option<&str>, response: String, start: Instant, ok: bool) { t.push(SmtpTranscriptEntry { stage: stage.into(), command: cmd.map(str::to_owned), response, duration_ms: start.elapsed().as_millis() as i64, ok }); }
-async fn response(s: &mut Stream, limit: Duration) -> Result<(u16,String),String> {
+enum ResponseError { Transport(String), Protocol(String) }
+impl ResponseError { fn into_string(self) -> String { match self { Self::Transport(e) | Self::Protocol(e) => e } } }
+async fn response_typed(s: &mut Stream, limit: Duration) -> Result<(u16,String),ResponseError> {
     timeout(limit, async {
         let mut all = String::new(); let mut code = None;
         loop {
-            let mut line = Vec::new(); loop { let mut b=[0]; let n=s.read(&mut b).await.map_err(|e| e.to_string())?; if n==0 { return Err("connection closed before complete SMTP response".into()); } line.push(b[0]); if line.len()>8192 { return Err("SMTP response line too long".into()); } if b[0]==b'\n' { break; } }
-            if line.len()<5 || !line.ends_with(b"\r\n") || !line[..3].iter().all(u8::is_ascii_digit) || !(matches!(line[3], b' ' | b'-') || (line.len()==5 && &line[3..]==b"\r\n")) { return Err("malformed SMTP response".into()); }
-            let c = std::str::from_utf8(&line[..3]).unwrap().parse::<u16>().unwrap(); if code.is_some_and(|v| v != c) { return Err("inconsistent SMTP response code".into()); } code=Some(c);
-            let last=line[3]!=b'-'; all.push_str(&String::from_utf8_lossy(&line)); if all.len()>65536 { return Err("SMTP response too long".into()); } if last { return Ok((c,all)); }
+            let mut line = Vec::new(); loop { let mut b=[0]; let n=s.read(&mut b).await.map_err(|e| ResponseError::Transport(e.to_string()))?; if n==0 { return Err(ResponseError::Transport("connection closed before complete SMTP response".into())); } line.push(b[0]); if line.len()>8192 { return Err(ResponseError::Protocol("SMTP response line too long".into())); } if b[0]==b'\n' { break; } }
+            if line.len()<5 || !line.ends_with(b"\r\n") || !line[..3].iter().all(u8::is_ascii_digit) || !(matches!(line[3], b' ' | b'-') || (line.len()==5 && &line[3..]==b"\r\n")) { return Err(ResponseError::Protocol("malformed SMTP response".into())); }
+            let c = std::str::from_utf8(&line[..3]).unwrap().parse::<u16>().unwrap(); if code.is_some_and(|v| v != c) { return Err(ResponseError::Protocol("inconsistent SMTP response code".into())); } code=Some(c);
+            let last=line[3]!=b'-'; all.push_str(&String::from_utf8_lossy(&line)); if all.len()>65536 { return Err(ResponseError::Protocol("SMTP response too long".into())); } if last { return Ok((c,all)); }
         }
-    }).await.map_err(|_| "SMTP response timed out".to_string())?
+    }).await.map_err(|_| ResponseError::Transport("SMTP response timed out".into()))?
+}
+async fn response(s: &mut Stream, limit: Duration) -> Result<(u16,String),String> {
+    response_typed(s,limit).await.map_err(ResponseError::into_string)
+}
+async fn mail_from(s: &mut Stream, t: &mut Vec<SmtpTranscriptEntry>, cmd: &str) -> Result<(),ResponseError> {
+    let now=Instant::now();
+    let result = async {
+        timeout(STEP, async { s.write_all(format!("{cmd}\r\n").as_bytes()).await?; s.flush().await }).await
+            .map_err(|_| ResponseError::Transport("write timed out".into()))?
+            .map_err(|e| ResponseError::Transport(e.to_string()))?;
+        let (code,text)=response_typed(s,STEP).await?;
+        if (200..300).contains(&code) { Ok(text) } else { Err(ResponseError::Protocol(format!("SMTP rejected command: {}",text.trim_end()))) }
+    }.await;
+    let detail=match &result { Ok(text)=>text.clone(), Err(ResponseError::Transport(e) | ResponseError::Protocol(e))=>e.clone() };
+    entry(t,"mail_from",Some(cmd),detail,now,result.is_ok());
+    result.map(|_| ())
 }
 async fn command(s: &mut Stream, t: &mut Vec<SmtpTranscriptEntry>, stage: &str, cmd: &str, expected: impl Fn(u16)->bool) -> Result<String,String> {
     let now=Instant::now(); let result = async { timeout(STEP, async { s.write_all(format!("{cmd}\r\n").as_bytes()).await?; s.flush().await }).await.map_err(|_| "write timed out".to_string())?.map_err(|e| e.to_string())?; let (code,text)=response(s,STEP).await?; if expected(code) { Ok(text) } else { Err(format!("SMTP rejected command: {}",text.trim_end())) } }.await;
@@ -201,15 +237,34 @@ pub async fn test_sender_smtp(host: &str, port: u16, security: SmtpSecurity, use
     }
 }
 
+pub async fn preconnect_relay(host: &str, port: u16, security: SmtpSecurity, username: &str, password: &str, allow_invalid_tls: bool, ehlo_domain: &str) -> Result<PreconnectedSmtp, (String, String)> {
+    let start=Instant::now();
+    let mut transcript=Vec::new();
+    let (stream,_,caps)=connect_and_authenticate(host,port,security,username,password,allow_invalid_tls,ehlo_domain,&mut transcript).await
+        .map_err(|(stage,err)| (stage,redact_relay(&err,username,password)))?;
+    entry(&mut transcript,"preconnect",None,"提前建连预热就绪".into(),start,true);
+    for item in &mut transcript { item.response=redact_relay(&item.response,username,password); }
+    Ok(PreconnectedSmtp { stream, caps, transcript, connected_at:Instant::now(), password:password.into(),
+        fingerprint:SmtpRouteFingerprint { smtp_host:host.into(), smtp_port:port, smtp_security:security, smtp_username:username.into(), allow_invalid_tls, ehlo_domain:ehlo_domain.into() } })
+}
 pub async fn send_relay_mail(req: &RelayMailRequest) -> DeliveryOutcome {
+    send_relay_mail_with_preconnected(req,None).await
+}
+pub async fn send_relay_mail_with_preconnected(req: &RelayMailRequest, preconnected: Option<PreconnectedSmtp>) -> DeliveryOutcome {
+    let mut outcome=send_relay_mail_inner(req,preconnected).await;
+    redact_outcome(&mut outcome,&req.smtp_username,&req.smtp_password);
+    outcome
+}
+async fn send_relay_mail_inner(req: &RelayMailRequest, preconnected: Option<PreconnectedSmtp>) -> DeliveryOutcome {
     let mut t=Vec::new();
     let ehlo=req.ehlo_domain.as_deref().filter(|s| !s.is_empty()).or_else(|| domain(&req.sender_email)).unwrap_or("dmail.local");
-    let (s,caps)=match connect_and_authenticate(&req.smtp_host,req.smtp_port,req.smtp_security,&req.smtp_username,&req.smtp_password,req.allow_invalid_tls,ehlo,&mut t).await {
+    let preconnected=preconnected.filter(|p| p.fingerprint==req.route_fingerprint() && p.password==req.smtp_password && p.connected_at.elapsed()<=Duration::from_secs(15));
+    let reused=preconnected.is_some();
+    let (mut s,caps)=if let Some(pre)=preconnected { t=pre.transcript; (pre.stream,pre.caps) } else { match connect_and_authenticate(&req.smtp_host,req.smtp_port,req.smtp_security,&req.smtp_username,&req.smtp_password,req.allow_invalid_tls,ehlo,&mut t).await {
         Ok((s,_,caps))=>(s,caps), Err((stage,e))=>{
-            let mut outcome=DeliveryOutcome::Failed { failure_stage:stage,failure_reason:e,transcript:t };
-            redact_outcome(&mut outcome,&req.smtp_username,&req.smtp_password); return outcome;
+            return DeliveryOutcome::Failed { failure_stage:stage,failure_reason:e,transcript:t };
         }
-    };
+    }};
     let mut files=Vec::new();
     for attachment in &req.attachments {
         let file=match tokio::fs::File::open(&attachment.path).await {
@@ -234,17 +289,42 @@ pub async fn send_relay_mail(req: &RelayMailRequest) -> DeliveryOutcome {
     let exact_size=(prefix.len() as u64).saturating_sub(dots)
         .saturating_add(closing.len() as u64)
         .saturating_add(headers.iter().map(|h| h.len() as u64).sum::<u64>())
-        .saturating_add(req.attachments.iter().map(|a| encoded_base64_len(a.size_bytes)).sum::<u64>());
-    let size_cap=caps.lines().filter_map(|line| line.get(4..)).find_map(|line| {
-        let mut words=line.split_whitespace();
-        if words.next().is_some_and(|w| w.eq_ignore_ascii_case("SIZE")) { Some(words.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)) } else { None }
-    });
+        .saturating_add(req.attachments.iter().map(|a| encoded_base64_len(a.size_bytes)).sum::<u64>())
+        .saturating_add(2);
+    let size_cap=size_capability(&caps);
     if let Some(limit)=size_cap.filter(|limit| *limit>0 && exact_size>*limit) {
         return DeliveryOutcome::Failed { failure_stage:"size".into(), failure_reason:format!("邮件大小 {exact_size} 字节超过服务器限制 {limit} 字节"), transcript:t };
     }
-    let mut outcome=deliver_after_handshake(s,req,&prefix,&headers,&closing,files,size_cap.map(|_| exact_size),t).await;
-    redact_outcome(&mut outcome,&req.smtp_username,&req.smtp_password);
-    outcome
+    let mut size=size_cap.map(|_| exact_size);
+    let mail_command=|size: Option<u64>| format!("MAIL FROM:<{}>{}",safe(&req.sender_email),size.map(|n| format!(" SIZE={n}")).unwrap_or_default());
+    if let Err(error)=mail_from(&mut s,&mut t,&mail_command(size)).await {
+        match error {
+            ResponseError::Transport(_) if reused => {
+                drop(s);
+                entry(&mut t,"preconnect",None,"预热连接已断开，开始回退重新建连".into(),Instant::now(),false);
+                let (new_stream,_,new_caps)=match connect_and_authenticate(&req.smtp_host,req.smtp_port,req.smtp_security,&req.smtp_username,&req.smtp_password,req.allow_invalid_tls,ehlo,&mut t).await {
+                    Ok(v)=>v, Err((stage,e))=>return DeliveryOutcome::Failed { failure_stage:stage, failure_reason:e, transcript:t }
+                };
+                s=new_stream;
+                let cap=size_capability(&new_caps);
+                if let Some(limit)=cap.filter(|limit| *limit>0 && exact_size>*limit) {
+                    return DeliveryOutcome::Failed { failure_stage:"size".into(), failure_reason:format!("邮件大小 {exact_size} 字节超过服务器限制 {limit} 字节"), transcript:t };
+                }
+                size=cap.map(|_| exact_size);
+                if let Err(e)=mail_from(&mut s,&mut t,&mail_command(size)).await {
+                    return DeliveryOutcome::Failed { failure_stage:"mail_from".into(), failure_reason:e.into_string(), transcript:t };
+                }
+            },
+            e=>return DeliveryOutcome::Failed { failure_stage:"mail_from".into(), failure_reason:e.into_string(), transcript:t },
+        }
+    }
+    deliver_after_handshake(s,req,&prefix,&headers,&closing,files,t).await
+}
+fn size_capability(caps: &str) -> Option<u64> {
+    caps.lines().filter_map(|line| line.get(4..)).find_map(|line| {
+        let mut words=line.split_whitespace();
+        if words.next().is_some_and(|w| w.eq_ignore_ascii_case("SIZE")) { Some(words.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)) } else { None }
+    })
 }
 fn encoded_base64_len(raw: u64) -> u64 {
     let full=raw / 57; let rem=raw % 57;
@@ -272,10 +352,9 @@ fn attachment_header(boundary: &str, a: &RelayAttachment) -> String {
     let mime=if mime.len()<=200 && mime.split_once('/').is_some_and(|(a,b)| !a.is_empty() && !b.is_empty() && a.bytes().chain(b.bytes()).all(|c| c.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&c))) { mime.as_str() } else { "application/octet-stream" };
     format!("--{boundary}\r\nContent-Type: {mime}\r\n{disposition}\r\nContent-Transfer-Encoding: base64\r\n\r\n")
 }
-async fn deliver_after_handshake(mut s: Stream, req: &RelayMailRequest, prefix: &str, headers: &[String], closing: &str, files: Vec<tokio::fs::File>, size: Option<u64>, mut t: Vec<SmtpTranscriptEntry>) -> DeliveryOutcome {
+async fn deliver_after_handshake(mut s: Stream, req: &RelayMailRequest, prefix: &str, headers: &[String], closing: &str, files: Vec<tokio::fs::File>, mut t: Vec<SmtpTranscriptEntry>) -> DeliveryOutcome {
     macro_rules! fail { ($stage:expr,$err:expr) => { return DeliveryOutcome::Failed { failure_stage:$stage.into(), failure_reason:$err, transcript:t } } }
-    let size_param=size.map(|n| format!(" SIZE={n}")).unwrap_or_default();
-    for (stage,cmd,want) in [("mail_from",format!("MAIL FROM:<{}>{size_param}",safe(&req.sender_email)),250), ("rcpt_to",format!("RCPT TO:<{}>",safe(&req.recipient_email)),250), ("data","DATA".into(),354)] { if let Err(e)=command(&mut s,&mut t,stage,&cmd,|c| if want==250 { (200..300).contains(&c) } else { c==want }).await { fail!(stage,e); } }
+    for (stage,cmd,want) in [("rcpt_to",format!("RCPT TO:<{}>",safe(&req.recipient_email)),250), ("data","DATA".into(),354)] { if let Err(e)=command(&mut s,&mut t,stage,&cmd,|c| if want==250 { (200..300).contains(&c) } else { c==want }).await { fail!(stage,e); } }
     let now=Instant::now();
     let write_message = async {
         write_chunk(&mut s,prefix.as_bytes()).await?;

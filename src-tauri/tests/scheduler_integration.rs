@@ -13,6 +13,9 @@ impl EventSink for Sink {
     fn notify(&self, _: &str, _: &str) {}
 }
 async fn server() -> (u16, Arc<AtomicUsize>, Arc<AtomicI64>, Arc<Mutex<String>>, tokio::task::JoinHandle<()>) {
+    server_with_options(Arc::new(AtomicI64::new(0)), false, Arc::new(AtomicI64::new(0)), Arc::new(AtomicUsize::new(0))).await
+}
+async fn server_with_options(mail_at: Arc<AtomicI64>, stall_first_auth: bool, stalled_at: Arc<AtomicI64>, closed: Arc<AtomicUsize>) -> (u16, Arc<AtomicUsize>, Arc<AtomicI64>, Arc<Mutex<String>>, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let count = Arc::new(AtomicUsize::new(0));
@@ -24,8 +27,11 @@ async fn server() -> (u16, Arc<AtomicUsize>, Arc<AtomicI64>, Arc<Mutex<String>>,
     let handle = tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
             accepted_time.store(scheduler::now_ms(), Ordering::SeqCst);
-            counter.fetch_add(1, Ordering::SeqCst);
+            let connection = counter.fetch_add(1, Ordering::SeqCst);
             let captured = captured.clone();
+            let mail_at = mail_at.clone();
+            let stalled_at = stalled_at.clone();
+            let closed = closed.clone();
             tokio::spawn(async move {
                 let (r, mut w) = socket.into_split();
                 let mut r = BufReader::new(r);
@@ -40,11 +46,23 @@ async fn server() -> (u16, Arc<AtomicUsize>, Arc<AtomicI64>, Arc<Mutex<String>>,
                         else { captured.lock().unwrap().push_str(&line); }
                     } else if line.starts_with("EHLO ") { w.write_all(b"250-localhost\r\n250 AUTH PLAIN\r\n").await.unwrap(); }
                     else if let Some(payload) = line.strip_prefix("AUTH PLAIN ") {
+                        if stall_first_auth && connection == 0 {
+                            stalled_at.store(scheduler::now_ms(), Ordering::SeqCst);
+                            let mut rest=String::new();
+                            if matches!(timeout(Duration::from_secs(4), r.read_line(&mut rest)).await, Ok(Ok(0))) {
+                                closed.store(1, Ordering::SeqCst);
+                            }
+                            break;
+                        }
                         authenticated = STANDARD.decode(payload.trim_end()).unwrap() == format!("\0{SMTP_USERNAME}\0{SMTP_PASSWORD}").as_bytes();
                         w.write_all(if authenticated { b"235 authenticated\r\n" } else { b"535 bad credentials\r\n" }).await.unwrap();
                     }
                     else if !authenticated { w.write_all(b"530 authentication required\r\n").await.unwrap(); }
-                    else if line.starts_with("MAIL FROM:") || line.starts_with("RCPT TO:") { w.write_all(b"250 ok\r\n").await.unwrap(); }
+                    else if line.starts_with("MAIL FROM:") {
+                        mail_at.store(scheduler::now_ms(), Ordering::SeqCst);
+                        w.write_all(b"250 ok\r\n").await.unwrap();
+                    }
+                    else if line.starts_with("RCPT TO:") { w.write_all(b"250 ok\r\n").await.unwrap(); }
                     else if line == "DATA\r\n" { w.write_all(b"354 go\r\n").await.unwrap(); data = true; }
                     else if line == "QUIT\r\n" { w.write_all(b"221 bye\r\n").await.unwrap(); break; }
                     else { panic!("unexpected SMTP command: {line:?}"); }
@@ -55,6 +73,9 @@ async fn server() -> (u16, Arc<AtomicUsize>, Arc<AtomicI64>, Arc<Mutex<String>>,
     (port, count, accepted_at, message, handle)
 }
 fn insert_task(db: &Database, at: i64, port: u16) {
+    let mut settings = db.get_settings().unwrap();
+    settings.smtp_preconnect_enabled = false;
+    db.save_settings(&settings).unwrap();
     let now = scheduler::now_ms();
     let sender = SenderRecord {
         id: "sender".into(), email: SMTP_USERNAME.into(), display_name: None, is_default: true,
@@ -73,6 +94,59 @@ fn insert_task(db: &Database, at: i64, port: u16) {
         imap_status: ImapTrackStatus::NotConfigured, imap_reason: None, clock_jump_detected: false, clock_jump_note: None,
         failure_stage: None, failure_reason: None, attachments: vec![], smtp_transcript: vec![], created_at: now, updated_at: now,
     }).unwrap();
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scheduled_delivery_uses_smtp_preconnect_within_100ms() {
+    let mail_at = Arc::new(AtomicI64::new(0));
+    let (port, count, connected, _, server) = server_with_options(mail_at.clone(), false, Arc::new(AtomicI64::new(0)), Arc::new(AtomicUsize::new(0))).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let at = scheduler::now_ms() + 1300;
+    insert_task(&db, at, port);
+    let mut settings = db.get_settings().unwrap();
+    settings.smtp_preconnect_enabled = true;
+    settings.smtp_preconnect_lead_seconds = 1;
+    db.save_settings(&settings).unwrap();
+    let runner = tokio::spawn(scheduler::run_scheduler(state(db.clone())));
+    timeout(Duration::from_millis(1100), async {
+        while count.load(Ordering::SeqCst) == 0 { sleep(Duration::from_millis(5)).await; }
+    }).await.expect("预热未在触发前连接");
+    assert!(connected.load(Ordering::SeqCst) < at);
+    let task = wait_for(&db, TaskStatus::Accepted).await;
+    assert_precision(&task, at);
+    let mail_delay = mail_at.load(Ordering::SeqCst) - at;
+    assert!((0..=100).contains(&mail_delay), "MAIL FROM 延迟 {mail_delay}ms");
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    assert!(task.smtp_transcript.iter().any(|e| e.stage == "preconnect" && e.ok));
+    runner.abort(); server.abort();
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn slow_preconnect_is_aborted_at_due_time_without_delay() {
+    let mail_at = Arc::new(AtomicI64::new(0));
+    let stalled_at = Arc::new(AtomicI64::new(0));
+    let closed = Arc::new(AtomicUsize::new(0));
+    let (port, count, _, _, server) = server_with_options(mail_at.clone(), true, stalled_at.clone(), closed.clone()).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let at = scheduler::now_ms() + 1300;
+    insert_task(&db, at, port);
+    let mut settings = db.get_settings().unwrap();
+    settings.smtp_preconnect_enabled = true;
+    settings.smtp_preconnect_lead_seconds = 1;
+    db.save_settings(&settings).unwrap();
+    let runner = tokio::spawn(scheduler::run_scheduler(state(db.clone())));
+    timeout(Duration::from_millis(1100), async {
+        while stalled_at.load(Ordering::SeqCst) == 0 { sleep(Duration::from_millis(5)).await; }
+    }).await.expect("预热未在触发前进入 AUTH");
+    assert!(stalled_at.load(Ordering::SeqCst) < at);
+    let task = wait_for(&db, TaskStatus::Accepted).await;
+    assert_precision(&task, at);
+    let mail_delay = mail_at.load(Ordering::SeqCst) - at;
+    assert!((0..=100).contains(&mail_delay), "MAIL FROM 延迟 {mail_delay}ms");
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+    timeout(Duration::from_secs(1), async {
+        while closed.load(Ordering::SeqCst) == 0 { sleep(Duration::from_millis(5)).await; }
+    }).await.expect("未完成的预热连接未关闭");
+    assert!(!task.smtp_transcript.iter().any(|e| e.stage == "preconnect" && e.ok));
+    runner.abort(); server.abort();
 }
 fn state(db: Arc<Database>) -> AppState {
     AppState::with_smtp_password_loader(db, Arc::new(Sink), Arc::new(|id| {

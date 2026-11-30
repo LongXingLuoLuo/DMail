@@ -298,8 +298,10 @@ function demoState(now) {
   }))
   return {
     settings: {
-      theme: 'light', closeToTray: true, wakeLockEnabled: true, desktopNotifications: true,
-      missedGraceSeconds: 30, autoCheckUpdates: true,
+      theme: 'light', autoStartEnabled: false, closeToTray: true, alwaysMinimizeToTray: false,
+      wakeLockEnabled: true, desktopNotifications: true,
+      missedGraceSeconds: 30, smtpPreconnectEnabled: true, smtpPreconnectLeadSeconds: 3,
+      autoCheckUpdates: true,
       imageCompressEnabled: true, imageMaxDimension: 1920, imageQuality: 78,
     },
     engineStatus: {

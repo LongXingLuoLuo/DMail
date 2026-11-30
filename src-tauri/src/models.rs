@@ -87,6 +87,10 @@ model!(MailTask {
 pub struct AppSettings {
     pub theme: ThemeMode,
     pub close_to_tray: bool,
+    pub auto_start_enabled: bool,
+    pub always_minimize_to_tray: bool,
+    pub smtp_preconnect_enabled: bool,
+    pub smtp_preconnect_lead_seconds: u16,
     pub wake_lock_enabled: bool,
     pub desktop_notifications: bool,
     pub missed_grace_seconds: i64,
@@ -97,7 +101,7 @@ pub struct AppSettings {
 }
 impl Default for AppSettings {
     fn default() -> Self {
-        Self { theme: ThemeMode::System, close_to_tray: true, wake_lock_enabled: true, desktop_notifications: true, missed_grace_seconds: 5, auto_check_updates: true, image_compress_enabled: true, image_max_dimension: 1920, image_quality: 78 }
+        Self { theme: ThemeMode::System, close_to_tray: true, auto_start_enabled: false, always_minimize_to_tray: false, smtp_preconnect_enabled: true, smtp_preconnect_lead_seconds: 3, wake_lock_enabled: true, desktop_notifications: true, missed_grace_seconds: 5, auto_check_updates: true, image_compress_enabled: true, image_max_dimension: 1920, image_quality: 78 }
     }
 }
 #[cfg(test)]
@@ -111,6 +115,9 @@ mod settings_tests {
             "desktopNotifications": true, "missedGraceSeconds": 5
         });
         let settings: AppSettings = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(!settings.auto_start_enabled && !settings.always_minimize_to_tray);
+        assert!(settings.smtp_preconnect_enabled);
+        assert_eq!(settings.smtp_preconnect_lead_seconds, 3);
         assert!(settings.auto_check_updates);
         assert!(settings.image_compress_enabled);
         assert_eq!(settings.image_max_dimension, 1920);

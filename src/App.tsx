@@ -127,10 +127,14 @@ function loadCachedTheme(): ThemeMode {
 function createDefaultSettings(): AppSettings {
   return {
     theme: loadCachedTheme(),
+    autoStartEnabled: false,
     closeToTray: true,
+    alwaysMinimizeToTray: false,
     wakeLockEnabled: true,
     desktopNotifications: true,
     missedGraceSeconds: 5,
+    smtpPreconnectEnabled: true,
+    smtpPreconnectLeadSeconds: 3,
     autoCheckUpdates: true,
     imageCompressEnabled: true,
     imageMaxDimension: 1920,
@@ -394,6 +398,10 @@ function AppContent() {
       setEngineStatus(state.engineStatus)
       const hydratedSettings: AppSettings = {
         ...state.settings,
+        autoStartEnabled: state.settings.autoStartEnabled ?? false,
+        alwaysMinimizeToTray: state.settings.alwaysMinimizeToTray ?? false,
+        smtpPreconnectEnabled: state.settings.smtpPreconnectEnabled ?? true,
+        smtpPreconnectLeadSeconds: state.settings.smtpPreconnectLeadSeconds ?? 3,
         autoCheckUpdates: state.settings.autoCheckUpdates ?? true,
         imageCompressEnabled: state.settings.imageCompressEnabled ?? true,
         imageMaxDimension: state.settings.imageMaxDimension ?? 1920,
