@@ -69,7 +69,7 @@ jobs:
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, $output, $utf8)
       - run: npm ci
       - run: npm run build
-      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - run: cargo test --release --manifest-path src-tauri/Cargo.toml
       - name: tauri-build
         id: tauri
         uses: tauri-apps/tauri-action@v1
