@@ -6,6 +6,7 @@
 | --- | --- |
 | requirements/ | 已确认需求与后续正式需求规格，入口为该目录的 README.md |
 | [design/](design/README.md) | 新版原型设计与交互说明 |
+| [images/](images/README.md) | GitHub README 展示用的界面截图资源 |
 | [ui-component-reuse.md](ui-component-reuse.md) | UI 组件选型、复用和新增组件库的规则，创建交互组件前阅读 |
 | README.md | 文档入口、目录说明与维护规则 |
 

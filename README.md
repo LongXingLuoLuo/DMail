@@ -1,4 +1,4 @@
-# DMail
+# <img src="src-tauri/icons/app-icon.svg" alt="DMail 图标" width="32" height="32" align="absmiddle"> DMail
 
 [![Release](https://img.shields.io/github/v/release/LongXingLuoLuo/DMail?label=Release&color=2563EB)](https://github.com/LongXingLuoLuo/DMail/releases)
 ![Platform](https://img.shields.io/badge/Platform-Windows-0078D6)
@@ -11,6 +11,12 @@
 
 软件基于 Tauri v2、Rust 与 React 18 构建，所有定时调度、发信投递与记录持久化均在本机完成，无需外部数据库或服务端。界面支持精确到毫秒的时间预约，并可选通过 IMAP 核验邮件在收件服务器的秒级实际到达时间。
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-workbench-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/hero-workbench-light.png">
+  <img alt="DMail 主工作台界面预览" src="docs/images/hero-workbench-light.png" width="100%">
+</picture>
+
 ## 核心功能
 
 - **精准定时与立即发信**：支持 `YYYY-MM-DD HH:mm:ss.SSS` 毫秒级预约时刻、快捷时间预设与立即发送；本地 SQLite 持久化支持重启恢复，并内置单实例锁、防休眠保护、托盘常驻及运行期系统时钟跳变（`>500ms`）检测。
@@ -18,6 +24,14 @@
 - **IMAP 实到时间追踪**：邮件由 SMTP 受理后，在 60 秒内自动轮询匹配收件箱与垃圾箱中的服务器收件时间及所在文件夹，并支持手动重查。
 - **本地发信引擎状态**：侧边栏左下角常驻只读展示本地发信引擎就绪/异常状态、防休眠图标与实时本机时钟（悬浮可查看待发/发送中任务计数与防休眠状态），并支持在设置页查看引擎详情与手动重新检查。
 - **本地安全存储**：任务与配置保存在 `%APPDATA%\com.dmail.app\dmail.sqlite3`，SMTP 与 IMAP 密码及授权码单独存入 Windows 系统凭据库。
+
+---
+
+## 界面预览
+
+| **毫秒级定时撰写器** | **认证 SMTP 发件人配置** |
+| :---: | :---: |
+| ![毫秒级定时撰写器](docs/images/compose-scheduled.png) | ![认证 SMTP 发件人配置](docs/images/settings-sender.png) |
 
 ---
 
@@ -45,6 +59,8 @@
 1. **获取收件邮箱 IMAP 授权码**：需拥有目标收件邮箱的授权权限。对于 QQ 邮箱、网易 163 邮箱等常见邮局，开启 **「IMAP/SMTP 服务」** 生成的客户端授权码同时适用于 IMAP（获取路径与上方 SMTP 授权码一致，也可在邮箱安全设置中单独新增专用授权码）。
 2. **新建收件人并启用 IMAP**：打开 **「发件人与设置 → 收件人」** 并点击 **「新增收件人」**，填写收件邮箱与可选备注名称，开启 **「启用 IMAP 实到时间追踪」**，填入上一步获取的 IMAP 授权码，点击 **「测试 IMAP 连接」** 通过后保存。
 3. **发件后查看实到时间**：向该收件人发信并由 SMTP 受理后，DMail 会在 60 秒内自动轮询收件箱与垃圾箱，在 **「已发送」** 详情页高亮展示秒级 **「实际到达」** 时间、偏差及所在文件夹，展开时序条还可查看四节点时间标尺与 SMTP 投递简录；若超时未查到或发信后才补配 IMAP，可随时在详情页点击 **「重查 IMAP」**。
+
+![IMAP 实到时间追踪与四节点精密时序](docs/images/delivery-timeline.png)
 
 ---
 
