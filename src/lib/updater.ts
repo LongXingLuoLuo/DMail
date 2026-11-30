@@ -7,7 +7,7 @@ import {
   prepareForUpdateInstall,
 } from '@/lib/backend'
 
-const FALLBACK_APP_VERSION = '0.2.1'
+const FALLBACK_APP_VERSION = '0.2.2'
 
 export interface UpdateDownloadProgress {
   downloaded: number
