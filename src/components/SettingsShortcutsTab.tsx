@@ -50,6 +50,17 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
         title: '逐层关闭弹窗或抽屉',
         keys: [{ kind: 'key', label: 'Esc' }],
       },
+      {
+        id: 'toggle-privacy',
+        title: '切换脱敏模式',
+        keys: [
+          { kind: 'key', label: 'Ctrl' },
+          { kind: 'sep', label: '+' },
+          { kind: 'key', label: 'Shift' },
+          { kind: 'sep', label: '+' },
+          { kind: 'key', label: 'H' },
+        ],
+      },
     ],
   },
   {

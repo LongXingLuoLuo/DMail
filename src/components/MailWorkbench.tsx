@@ -16,6 +16,7 @@ import {
   SlidersHorizontal,
   Terminal,
   Trash2,
+  User,
   X,
   XCircle,
 } from 'lucide-react'
@@ -67,6 +68,15 @@ import {
   summarizeSmtpTiming,
 } from '@/lib/dmail-utils'
 import { cn } from '@/lib/utils'
+import {
+  isPrivacyModeEnabled,
+  maskBody,
+  maskEmail,
+  maskName,
+  maskSubject,
+  maskTextEmails,
+  usePrivacy,
+} from '@/lib/privacy'
 import type {
   MailTask,
   RecipientRecord,
@@ -177,6 +187,7 @@ export function MailWorkbench({
   onGoEnableImap,
   onOpenCompose,
 }: MailWorkbenchProps) {
+  const { privacyMode } = usePrivacy()
   const [telemetryOpen, setTelemetryOpen] = React.useState(false)
   const [smtpLogOpen, setSmtpLogOpen] = React.useState(false)
   const rowRefs = React.useRef<Map<string, HTMLDivElement>>(new Map())
@@ -289,12 +300,27 @@ export function MailWorkbench({
     el?.scrollIntoView({ block: 'nearest' })
   }, [selectedTask?.id])
 
-  const copyText = (value: string, label: string) => {
+  const copyText = (
+    value: string,
+    label: string,
+    maskKind: 'email' | 'body' | 'subject' | 'none' = 'none'
+  ) => {
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(value).catch(() => {})
     }
+    const privacy = isPrivacyModeEnabled()
+    const displayValue =
+      !privacy || maskKind === 'none'
+        ? value
+        : maskKind === 'email'
+          ? maskEmail(value, true)
+          : maskKind === 'subject'
+            ? maskSubject(value, true)
+            : maskBody(value, true)
     const preview =
-      value.length > 80 ? `${value.slice(0, 80).trimEnd()}…` : value
+      displayValue.length > 80
+        ? `${displayValue.slice(0, 80).trimEnd()}…`
+        : displayValue
     toast.success(`已复制${label}`, { description: preview })
   }
 
@@ -413,15 +439,16 @@ export function MailWorkbench({
 
     const abnormalDescription = (() => {
       if (task.failureReason) {
+        const safeReason = maskTextEmails(task.failureReason, privacyMode)
         if (task.failureStage) {
           const stageLabel = formatSmtpStageLabel(task.failureStage)
           const stageText =
             stageLabel !== task.failureStage
               ? `${stageLabel} (${task.failureStage})`
               : task.failureStage
-          return `${stageText}：${task.failureReason}`
+          return `${stageText}：${safeReason}`
         }
-        return task.failureReason
+        return safeReason
       }
       if (task.status === 'missed') {
         return '预约时刻已超过迟到宽限阈值，DMail 按默认策略不自动补发。'
@@ -481,16 +508,19 @@ export function MailWorkbench({
         if (currentlyEnabled) {
           return (
             task.imapReason && task.imapStatus !== 'not_configured'
-              ? task.imapReason
+              ? maskTextEmails(task.imapReason, privacyMode)
               : '收件人已启用 IMAP 追踪，点击顶栏「重查 IMAP」立即读取该封邮件的实到时间'
           )
         }
         return (
-          task.imapReason ||
+          (task.imapReason ? maskTextEmails(task.imapReason, privacyMode) : '') ||
           '该收件人未启用 IMAP 实到时间追踪，发信已完成但实到时间未知'
         )
       }
-      return task.imapReason || '未完成有效投递，无收件邮箱实到时间'
+      return (
+        (task.imapReason ? maskTextEmails(task.imapReason, privacyMode) : '') ||
+        '未完成有效投递，无收件邮箱实到时间'
+      )
     })()
 
     const node03State: 'done' | 'failed' | 'uncertain' | 'pending' = task.smtpAcceptedAt
@@ -515,13 +545,17 @@ export function MailWorkbench({
     const node03SubText = (() => {
       if (task.smtpAcceptedAt) {
         const base = node03TimingText ?? `投递耗时 ${smtpDurationMs ?? 0} ms`
-        return ackResponse ? `${base} · ${ackResponse}` : base
+        return ackResponse
+          ? `${base} · ${maskTextEmails(ackResponse, privacyMode)}`
+          : base
       }
       if (task.status === 'failed') {
         const stageText = task.failureStage
           ? `${formatSmtpStageLabel(task.failureStage)}失败`
           : 'SMTP 投递失败'
-        return task.failureReason ? `${stageText} · ${task.failureReason}` : stageText
+        return task.failureReason
+          ? `${stageText} · ${maskTextEmails(task.failureReason, privacyMode)}`
+          : stageText
       }
       if (task.status === 'uncertain') {
         return '等待最终回复时连接中断（结果待确认，系统不会自动重发）'
@@ -768,7 +802,7 @@ export function MailWorkbench({
             {/* Block 1: Complete Mail Envelope Header */}
             <div className="min-w-0 space-y-3">
               <h2 className="select-text break-words text-[18px] font-semibold leading-snug tracking-tight text-foreground">
-                {task.subject}
+                {maskSubject(task.subject, privacyMode)}
               </h2>
 
               {/* Clock Jump Detected Alert */}
@@ -832,16 +866,20 @@ export function MailWorkbench({
                       aria-hidden="true"
                       className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-panel text-[11px] font-semibold text-foreground/85"
                     >
-                      {getInitialMonogram(task.senderDisplayName, task.senderEmail)}
+                      {privacyMode ? (
+                        <User className="h-3.5 w-3.5 text-muted-foreground" />
+                      ) : (
+                        getInitialMonogram(task.senderDisplayName, task.senderEmail)
+                      )}
                     </span>
                     <div className="min-w-0 flex-1 select-text break-all">
                       {task.senderDisplayName && (
                         <span className="mr-1.5 font-medium text-foreground">
-                          {task.senderDisplayName}
+                          {maskName(task.senderDisplayName, privacyMode)}
                         </span>
                       )}
                       <span className="tabular-mono text-muted-foreground">
-                        {task.senderEmail}
+                        {maskEmail(task.senderEmail, privacyMode)}
                       </span>
                     </div>
                   </div>
@@ -851,7 +889,7 @@ export function MailWorkbench({
                         variant="ghost"
                         size="icon-sm"
                         className="shrink-0"
-                        onClick={() => copyText(task.senderEmail, '发件邮箱')}
+                        onClick={() => copyText(task.senderEmail, '发件邮箱', 'email')}
                         aria-label="复制发件邮箱"
                       >
                         <Copy className="h-3.5 w-3.5" />
@@ -869,16 +907,20 @@ export function MailWorkbench({
                       aria-hidden="true"
                       className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-secondary text-[11px] font-semibold text-foreground"
                     >
-                      {getInitialMonogram(recipientName, task.recipientEmail)}
+                      {privacyMode ? (
+                        <User className="h-3.5 w-3.5 text-muted-foreground" />
+                      ) : (
+                        getInitialMonogram(recipientName, task.recipientEmail)
+                      )}
                     </span>
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 select-text">
                       {recipientName ? (
                         <span className="break-words font-medium text-foreground">
-                          {recipientName}
+                          {maskName(recipientName, privacyMode)}
                         </span>
                       ) : null}
                       <span className="break-all tabular-mono text-muted-foreground">
-                        {task.recipientEmail}
+                        {maskEmail(task.recipientEmail, privacyMode)}
                       </span>
                       <Badge
                         variant={currentlyEnabled ? 'cobalt' : 'secondary'}
@@ -894,7 +936,7 @@ export function MailWorkbench({
                         variant="ghost"
                         size="icon-sm"
                         className="shrink-0"
-                        onClick={() => copyText(task.recipientEmail, '收件邮箱')}
+                        onClick={() => copyText(task.recipientEmail, '收件邮箱', 'email')}
                         aria-label="复制收件邮箱"
                       >
                         <Copy className="h-3.5 w-3.5" />
@@ -990,9 +1032,11 @@ export function MailWorkbench({
                               {isRequerying
                                 ? '正在连接 IMAP 检索…'
                                 : task.imapStatus === 'error'
-                                  ? task.imapReason || 'IMAP 查询异常，可点击顶栏重查'
+                                  ? (task.imapReason
+                                      ? maskTextEmails(task.imapReason, privacyMode)
+                                      : '') || 'IMAP 查询异常，可点击顶栏重查'
                                   : task.imapReason && task.imapStatus !== 'not_configured'
-                                    ? task.imapReason
+                                    ? maskTextEmails(task.imapReason, privacyMode)
                                     : '暂未匹配到邮件，可点击顶栏「重查 IMAP」'}
                             </span>
                           </>
@@ -1429,7 +1473,7 @@ export function MailWorkbench({
                               <div className="grid grid-cols-[76px_minmax(0,1fr)] gap-x-2">
                                 <span className="text-muted-foreground">Message-ID</span>
                                 <span className="min-w-0 break-all text-foreground">
-                                  {task.messageId}
+                                  {maskTextEmails(task.messageId, privacyMode)}
                                 </span>
                               </div>
                               <div className="grid grid-cols-[76px_minmax(0,1fr)] gap-x-2">
@@ -1471,7 +1515,7 @@ export function MailWorkbench({
                                       </div>
                                       {entry.command && (
                                         <div className="mt-0.5 break-all text-muted-foreground">
-                                          &gt; {entry.command}
+                                          &gt; {maskTextEmails(entry.command, privacyMode)}
                                         </div>
                                       )}
                                       <div
@@ -1482,7 +1526,7 @@ export function MailWorkbench({
                                             : 'text-danger-foreground'
                                         )}
                                       >
-                                        &lt; {entry.response}
+                                        &lt; {maskTextEmails(entry.response, privacyMode)}
                                       </div>
                                     </div>
                                   )
@@ -1513,7 +1557,7 @@ export function MailWorkbench({
                       size="icon-sm"
                       className="shrink-0"
                       disabled={!task.body}
-                      onClick={() => copyText(task.body, '邮件正文')}
+                      onClick={() => copyText(task.body, '邮件正文', 'body')}
                       aria-label="复制邮件正文"
                     >
                       <Copy className="h-3.5 w-3.5" />
@@ -1523,7 +1567,11 @@ export function MailWorkbench({
                 </Tooltip>
               </div>
               <div className="min-h-[160px] select-text whitespace-pre-wrap break-words px-4 py-4 text-[13.5px] leading-7 text-foreground/95">
-                {task.body || <span className="text-muted-foreground">（无正文内容）</span>}
+                {task.body ? (
+                  maskBody(task.body, privacyMode)
+                ) : (
+                  <span className="text-muted-foreground">（无正文内容）</span>
+                )}
               </div>
             </section>
           </div>
@@ -1724,10 +1772,21 @@ export function MailWorkbench({
                       const meta = STATUS_META[task.status]
                       const { profile, currentlyEnabled } = resolveRecipientImap(task)
                       const recipientName = profile?.label || task.recipientLabel
-                      const routeTitle = `发件人: ${task.senderEmail} → 收件人: ${
-                        recipientName
-                          ? `${recipientName} <${task.recipientEmail}>`
-                          : task.recipientEmail
+                      const displayRecipientName = recipientName
+                        ? maskName(recipientName, privacyMode)
+                        : undefined
+                      const displayRecipientEmail = maskEmail(
+                        task.recipientEmail,
+                        privacyMode
+                      )
+                      const displaySenderEmail = maskEmail(
+                        task.senderEmail,
+                        privacyMode
+                      )
+                      const routeTitle = `发件人: ${displaySenderEmail} → 收件人: ${
+                        displayRecipientName
+                          ? `${displayRecipientName} <${displayRecipientEmail}>`
+                          : displayRecipientEmail
                       }`
                       const baseTs = getTaskBaseTimestamp(task)
 
@@ -1784,10 +1843,10 @@ export function MailWorkbench({
                               className={cn('h-1.5 w-1.5 shrink-0 rounded-full', meta.dotClass)}
                             />
                             <span
-                              title={task.subject}
+                              title={maskSubject(task.subject, privacyMode)}
                               className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground"
                             >
-                              {task.subject}
+                              {maskSubject(task.subject, privacyMode)}
                             </span>
                             {renderRowMetric(task)}
                           </div>
@@ -1799,15 +1858,15 @@ export function MailWorkbench({
                               className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground"
                             >
                               <span>至 </span>
-                              {recipientName && (
+                              {displayRecipientName && (
                                 <>
                                   <span className="font-medium text-foreground/80">
-                                    {recipientName}
+                                    {displayRecipientName}
                                   </span>
                                   <span className="mx-1 text-muted-foreground/60">·</span>
                                 </>
                               )}
-                              <span className="tabular-mono">{task.recipientEmail}</span>
+                              <span className="tabular-mono">{displayRecipientEmail}</span>
                             </span>
 
                             <div className="flex shrink-0 items-center gap-1">

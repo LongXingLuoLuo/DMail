@@ -66,6 +66,13 @@ import {
   normalizeEmail,
   parseDateAndTimeMs,
 } from '@/lib/dmail-utils'
+import {
+  maskEmail,
+  maskName,
+  maskTextEmails,
+  PRIVACY_INPUT_MASK_CLASS,
+  usePrivacy,
+} from '@/lib/privacy'
 import { cn } from '@/lib/utils'
 import type {
   ComposeRequest,
@@ -108,6 +115,7 @@ export function ComposeDialog({
   onQuickSaveRecipient,
   onSubmitMail,
 }: ComposeDialogProps) {
+  const { privacyMode } = usePrivacy()
   const [fullscreen, setFullscreen] = React.useState(false)
   const [sendMode, setSendMode] = React.useState<TaskMode>('scheduled')
   const [senderEmail, setSenderEmail] = React.useState('')
@@ -494,7 +502,9 @@ export function ComposeDialog({
                 <Alert variant="destructive">
                   <AlertTriangle className="h-4 w-4" />
                   <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="break-words">{submitError}</span>
+                    <span className="break-words">
+                      {maskTextEmails(submitError, privacyMode)}
+                    </span>
                     {isEditing && !originalStillScheduled && (
                       <Button
                         type="button"
@@ -532,17 +542,42 @@ export function ComposeDialog({
                         }}
                       >
                         <SelectTrigger id="compose-sender" className="flex-1">
-                          <SelectValue placeholder="请选择发件人" />
+                          <SelectValue placeholder="请选择发件人">
+                            {selectedSender ? (
+                              <>
+                                <span className="font-medium">
+                                  {selectedSender.displayName
+                                    ? maskName(selectedSender.displayName, privacyMode)
+                                    : maskEmail(selectedSender.email, privacyMode)}
+                                </span>
+                                {selectedSender.displayName && (
+                                  <span className="ml-1.5 tabular-mono text-muted-foreground">
+                                    &lt;{maskEmail(selectedSender.email, privacyMode)}&gt;
+                                  </span>
+                                )}
+                                <span className="ml-1.5 tabular-mono text-[11px] text-muted-foreground">
+                                  · {formatSmtpEndpoint(selectedSender.smtpHost, selectedSender.smtpPort, selectedSender.smtpSecurity) || '未配置 SMTP 服务器'}
+                                </span>
+                                {selectedSender.isDefault && (
+                                  <span className="ml-1.5 text-[11px] font-medium text-cobalt">
+                                    [默认]
+                                  </span>
+                                )}
+                              </>
+                            ) : null}
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           {senders.map((s) => (
                             <SelectItem key={s.id} value={s.email}>
                               <span className="font-medium">
-                                {s.displayName || s.email}
+                                {s.displayName
+                                  ? maskName(s.displayName, privacyMode)
+                                  : maskEmail(s.email, privacyMode)}
                               </span>
                               {s.displayName && (
                                 <span className="ml-1.5 tabular-mono text-muted-foreground">
-                                  &lt;{s.email}&gt;
+                                  &lt;{maskEmail(s.email, privacyMode)}&gt;
                                 </span>
                               )}
                               <span className="ml-1.5 tabular-mono text-[11px] text-muted-foreground">
@@ -592,7 +627,9 @@ export function ComposeDialog({
                       <AlertTriangle className="h-4 w-4" />
                       <AlertDescription>
                         当前认证 SMTP 发件人（
-                        <span className="tabular-mono font-medium">{selectedSender.email}</span>
+                        <span className="tabular-mono font-medium">
+                          {maskEmail(selectedSender.email, privacyMode)}
+                        </span>
                         ）尚未保存授权码，请先前往「设置 → 发件人」补充。
                       </AlertDescription>
                     </Alert>
@@ -600,7 +637,7 @@ export function ComposeDialog({
 
                   {senderFallbackNotice && (
                     <p className="text-xs text-warning-foreground">
-                      {senderFallbackNotice}
+                      {maskTextEmails(senderFallbackNotice, privacyMode)}
                     </p>
                   )}
                 </div>
@@ -668,6 +705,9 @@ export function ComposeDialog({
                     setSubmitError(null)
                   }}
                   placeholder="填写邮件主题"
+                  className={cn(
+                    privacyMode && Boolean(subject.trim()) && PRIVACY_INPUT_MASK_CLASS
+                  )}
                 />
               </div>
 
@@ -690,7 +730,8 @@ export function ComposeDialog({
                   placeholder="输入邮件正文内容…"
                   className={cn(
                     'min-h-[140px] flex-1 resize-none border-0 bg-transparent px-0.5 py-0.5 text-[13px] leading-relaxed shadow-none focus-visible:border-0 focus-visible:ring-0',
-                    fullscreen && 'min-h-[260px]'
+                    fullscreen && 'min-h-[260px]',
+                    privacyMode && Boolean(body.trim()) && PRIVACY_INPUT_MASK_CLASS
                   )}
                 />
               </div>

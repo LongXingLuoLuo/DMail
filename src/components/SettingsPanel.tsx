@@ -19,6 +19,7 @@ import {
   Star,
   Sun,
   Trash2,
+  User,
   UserCheck,
   Wifi,
   XCircle,
@@ -76,6 +77,14 @@ import {
   isValidEmail,
   normalizeEmail,
 } from '@/lib/dmail-utils'
+import {
+  isPrivacyModeEnabled,
+  maskEmail,
+  maskName,
+  maskTextEmails,
+  PRIVACY_INPUT_MASK_CLASS,
+  usePrivacy,
+} from '@/lib/privacy'
 import { cn } from '@/lib/utils'
 import type {
   AppSettings,
@@ -186,6 +195,8 @@ export function SettingsPanel({
   onCheckUpdate,
   onOpenUpdateDialog,
 }: SettingsPanelProps) {
+  const { privacyMode, setPrivacyMode } = usePrivacy()
+
   // Sender Sheet & Delete state
   const [senderSheetOpen, setSenderSheetOpen] = React.useState(false)
   const [savingSender, setSavingSender] = React.useState(false)
@@ -440,14 +451,15 @@ export function SettingsPanel({
       })
       if (smtpTestReqIdRef.current !== reqId) return
       setSenderSmtpTestResult(res)
+      const maskedMsg = maskTextEmails(res.message, isPrivacyModeEnabled())
       if (res.ok) {
         toast.success(`SMTP 连接测试通过 (${res.durationMs} ms)`, {
           description: res.authMechanism
-            ? `${res.authMechanism} · ${res.message}`
-            : res.message,
+            ? `${res.authMechanism} · ${maskedMsg}`
+            : maskedMsg,
         })
       } else {
-        toast.error('SMTP 连接测试失败', { description: res.message })
+        toast.error('SMTP 连接测试失败', { description: maskedMsg })
       }
     } finally {
       if (smtpTestReqIdRef.current === reqId) {
@@ -471,15 +483,18 @@ export function SettingsPanel({
         username: sender.smtpUsername,
         allowInvalidTls: sender.smtpAllowInvalidTls,
       })
+      const privacy = isPrivacyModeEnabled()
+      const maskedEmail = maskEmail(sender.email, privacy)
+      const maskedMsg = maskTextEmails(res.message, privacy)
       if (res.ok) {
         toast.success(`SMTP 连接测试通过 (${res.durationMs} ms)`, {
           description: res.authMechanism
-            ? `${sender.email} · ${res.authMechanism}`
-            : `${sender.email} · ${res.message}`,
+            ? `${maskedEmail} · ${res.authMechanism}`
+            : `${maskedEmail} · ${maskedMsg}`,
         })
       } else {
         toast.error('SMTP 连接测试失败', {
-          description: `${sender.email} · ${res.message}`,
+          description: `${maskedEmail} · ${maskedMsg}`,
         })
       }
     } finally {
@@ -923,12 +938,18 @@ export function SettingsPanel({
                           <div
                             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-info/25 bg-info-subtle text-xs font-semibold text-info-foreground"
                           >
-                            {(sender.displayName || sender.email).slice(0, 1).toUpperCase()}
+                            {privacyMode ? (
+                              <User className="h-4 w-4" aria-hidden="true" />
+                            ) : (
+                              (sender.displayName || sender.email).slice(0, 1).toUpperCase()
+                            )}
                           </div>
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate text-[13px] font-medium text-foreground">
-                                {sender.displayName || sender.email}
+                                {sender.displayName
+                                  ? maskName(sender.displayName, privacyMode)
+                                  : maskEmail(sender.email, privacyMode)}
                               </span>
                               {sender.isDefault ? (
                                 <Badge variant="cobalt">默认发件人</Badge>
@@ -948,7 +969,7 @@ export function SettingsPanel({
                             </div>
                             <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                               <span className="truncate select-text tabular-mono">
-                                {sender.email}
+                                {maskEmail(sender.email, privacyMode)}
                               </span>
                               <span className="tabular-mono text-[11px] text-muted-foreground/80">
                                 · {smtpEndpoint || '未配置 SMTP 服务器'}
@@ -1037,12 +1058,18 @@ export function SettingsPanel({
                                 : 'border-border bg-muted/60 text-muted-foreground'
                             )}
                           >
-                            {(rec.label || rec.email).slice(0, 1).toUpperCase()}
+                            {privacyMode ? (
+                              <User className="h-4 w-4" aria-hidden="true" />
+                            ) : (
+                              (rec.label || rec.email).slice(0, 1).toUpperCase()
+                            )}
                           </div>
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate text-[13px] font-medium text-foreground">
-                                {rec.label || rec.email}
+                                {rec.label
+                                  ? maskName(rec.label, privacyMode)
+                                  : maskEmail(rec.email, privacyMode)}
                               </span>
                               {rec.imapEnabled ? (
                                 <Badge variant="cobalt" className="gap-1">
@@ -1057,7 +1084,9 @@ export function SettingsPanel({
                               )}
                             </div>
                             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                              <span className="select-text tabular-mono">{rec.email}</span>
+                              <span className="select-text tabular-mono">
+                                {maskEmail(rec.email, privacyMode)}
+                              </span>
                               {rec.imapEnabled && rec.imapHost && (
                                 <span className="tabular-mono text-[11px] text-muted-foreground/80">
                                   · {rec.imapHost}:{rec.imapPort ?? 993} (
@@ -1114,9 +1143,9 @@ export function SettingsPanel({
 
             {/* Tab 3: Runtime & Appearance */}
             <TabsContent value="appearance" className="mt-6 space-y-5">
-              {/* Theme Switcher */}
-              <Card className="px-5 py-4">
-                <div className="flex flex-wrap items-center justify-between gap-4">
+              {/* Theme Switcher & Screenshot Privacy Mode */}
+              <Card className="divide-y divide-border">
+                <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
                   <h2 className="text-sm font-semibold text-foreground">外观主题</h2>
 
                   <Tabs
@@ -1143,6 +1172,22 @@ export function SettingsPanel({
                       </TabsTrigger>
                     </TabsList>
                   </Tabs>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 px-5 py-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 text-[13px] font-medium text-foreground">
+                      <span>脱敏模式</span>
+                      {privacyMode && <Badge variant="cobalt">已开启</Badge>}
+                    </div>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      隐藏邮箱前缀、显示名称、登录账号及邮件主题和正文，仅影响界面显示，不影响实际发信（Ctrl + Shift + H）
+                    </p>
+                  </div>
+                  <Switch
+                    checked={privacyMode}
+                    onCheckedChange={(checked) => setPrivacyMode(checked)}
+                  />
                 </div>
               </Card>
 
@@ -1323,7 +1368,10 @@ export function SettingsPanel({
                   value={senderForm.email}
                   onChange={(e) => handleSenderEmailChange(e.target.value)}
                   placeholder="name@qq.com"
-                  className="tabular-mono text-xs"
+                  className={cn(
+                    'tabular-mono text-xs',
+                    privacyMode && Boolean(senderForm.email.trim()) && PRIVACY_INPUT_MASK_CLASS
+                  )}
                 />
               </div>
 
@@ -1339,7 +1387,10 @@ export function SettingsPanel({
                     }))
                   }
                   placeholder="例如 林深"
-                  className="text-xs"
+                  className={cn(
+                    'text-xs',
+                    privacyMode && Boolean(senderForm.displayName.trim()) && PRIVACY_INPUT_MASK_CLASS
+                  )}
                 />
               </div>
 
@@ -1435,7 +1486,10 @@ export function SettingsPanel({
                             invalidateSmtpTest()
                           }}
                           placeholder="通常为发件邮箱"
-                          className="tabular-mono text-xs"
+                          className={cn(
+                            'tabular-mono text-xs',
+                            privacyMode && Boolean(senderForm.smtpUsername.trim()) && PRIVACY_INPUT_MASK_CLASS
+                          )}
                         />
                       </div>
                     </div>
@@ -1593,7 +1647,7 @@ export function SettingsPanel({
                           )}
                         </AlertTitle>
                         <AlertDescription className="break-words">
-                          {senderSmtpTestResult.message}
+                          {maskTextEmails(senderSmtpTestResult.message, privacyMode)}
                         </AlertDescription>
                       </Alert>
                     )}
@@ -1671,7 +1725,10 @@ export function SettingsPanel({
                   value={recipientForm.email}
                   onChange={(e) => handleRecipientEmailChange(e.target.value)}
                   placeholder="例如 chen.ming@qq.com"
-                  className="tabular-mono text-xs"
+                  className={cn(
+                    'tabular-mono text-xs',
+                    privacyMode && Boolean(recipientForm.email.trim()) && PRIVACY_INPUT_MASK_CLASS
+                  )}
                 />
               </div>
 
@@ -1684,7 +1741,10 @@ export function SettingsPanel({
                     setRecipientForm((prev) => ({ ...prev, label: e.target.value }))
                   }
                   placeholder="例如 陈明 · 外部合作方"
-                  className="text-xs"
+                  className={cn(
+                    'text-xs',
+                    privacyMode && Boolean(recipientForm.label.trim()) && PRIVACY_INPUT_MASK_CLASS
+                  )}
                 />
               </div>
 
@@ -1801,7 +1861,10 @@ export function SettingsPanel({
                             invalidateImapTest()
                           }}
                           placeholder="通常为收件邮箱"
-                          className="tabular-mono text-xs"
+                          className={cn(
+                            'tabular-mono text-xs',
+                            privacyMode && Boolean(recipientForm.imapUsername.trim()) && PRIVACY_INPUT_MASK_CLASS
+                          )}
                         />
                       </div>
                     </div>
@@ -1878,7 +1941,7 @@ export function SettingsPanel({
                         {imapTestResult.ok ? <CheckCircle2 /> : <XCircle />}
                         <AlertDescription className="space-y-0.5">
                           <div className="break-words">
-                            {imapTestResult.message}（{imapTestResult.durationMs} ms）
+                            {maskTextEmails(imapTestResult.message, privacyMode)}（{imapTestResult.durationMs} ms）
                           </div>
                           {imapTestResult.mailboxes.length > 0 && (
                             <div className="truncate tabular-mono text-[11px] opacity-85">
@@ -1933,7 +1996,7 @@ export function SettingsPanel({
                 <p>
                   将移除发件人{' '}
                   <span className="tabular-mono font-medium text-foreground">
-                    {deleteSenderTarget?.email}
+                    {maskEmail(deleteSenderTarget?.email, privacyMode)}
                   </span>
                   {deleteSenderTarget?.hasSmtpPassword
                     ? ' 及其保存的 SMTP 认证凭据'
@@ -1950,7 +2013,7 @@ export function SettingsPanel({
                   <Alert variant="destructive">
                     <XCircle />
                     <AlertDescription className="break-words">
-                      {deleteSenderError}
+                      {maskTextEmails(deleteSenderError, privacyMode)}
                     </AlertDescription>
                   </Alert>
                 )}
@@ -1992,7 +2055,7 @@ export function SettingsPanel({
                 <p>
                   将从常用列表移除{' '}
                   <span className="tabular-mono font-medium text-foreground">
-                    {deleteRecipientTarget?.email}
+                    {maskEmail(deleteRecipientTarget?.email, privacyMode)}
                   </span>
                   {deleteRecipientTarget?.imapEnabled
                     ? ' 及其关联的 IMAP 凭据配置'
@@ -2003,7 +2066,7 @@ export function SettingsPanel({
                   <Alert variant="destructive">
                     <XCircle />
                     <AlertDescription className="break-words">
-                      {deleteRecipientError}
+                      {maskTextEmails(deleteRecipientError, privacyMode)}
                     </AlertDescription>
                   </Alert>
                 )}

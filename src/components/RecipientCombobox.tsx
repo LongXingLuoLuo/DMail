@@ -6,6 +6,12 @@ import {
   isValidEmail,
   normalizeEmail,
 } from '@/lib/dmail-utils'
+import {
+  maskEmail,
+  maskName,
+  PRIVACY_INPUT_MASK_CLASS,
+  usePrivacy,
+} from '@/lib/privacy'
 import { cn } from '@/lib/utils'
 import type { RecipientRecord } from '@/types/dmail'
 
@@ -28,6 +34,7 @@ export function RecipientCombobox({
   className,
   id,
 }: RecipientComboboxProps) {
+  const { privacyMode } = usePrivacy()
   const [open, setOpen] = React.useState(false)
   const [activeIndex, setActiveIndex] = React.useState(0)
   const containerRef = React.useRef<HTMLDivElement>(null)
@@ -157,7 +164,8 @@ export function RecipientCombobox({
             }}
             onKeyDown={handleKeyDown}
             className={cn(
-              'flex h-8 w-full rounded-md border border-input bg-surface pl-2.5 pr-14 py-1 text-[13px] text-foreground transition-colors placeholder:text-muted-foreground/75 focus-visible:outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50'
+              'flex h-8 w-full rounded-md border border-input bg-surface pl-2.5 pr-14 py-1 text-[13px] text-foreground transition-colors placeholder:text-muted-foreground/75 focus-visible:outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50',
+              privacyMode && Boolean(value.trim()) && PRIVACY_INPUT_MASK_CLASS
             )}
           />
           <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
@@ -261,7 +269,9 @@ export function RecipientCombobox({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="truncate font-medium text-foreground">
-                      {item.label || item.email}
+                      {item.label
+                        ? maskName(item.label, privacyMode)
+                        : maskEmail(item.email, privacyMode)}
                     </span>
                     {item.imapEnabled ? (
                       <Badge variant="cobalt" className="shrink-0">
@@ -274,7 +284,7 @@ export function RecipientCombobox({
                     )}
                   </div>
                   <div className="truncate tabular-mono text-[11px] text-muted-foreground">
-                    {item.email}
+                    {maskEmail(item.email, privacyMode)}
                   </div>
                 </div>
               </button>
@@ -312,7 +322,9 @@ export function RecipientCombobox({
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium">
                     使用临时邮箱{' '}
-                    <span className="tabular-mono text-cobalt">{value.trim()}</span>
+                    <span className="tabular-mono text-cobalt">
+                      {maskEmail(value.trim(), privacyMode)}
+                    </span>
                   </div>
                   <div className="text-[11px] text-muted-foreground">
                     {customValid

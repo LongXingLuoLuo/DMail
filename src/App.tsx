@@ -50,6 +50,14 @@ import {
   normalizeEmail,
 } from '@/lib/dmail-utils'
 import {
+  isPrivacyModeEnabled,
+  maskEmail,
+  maskSubject,
+  maskTextEmails,
+  PrivacyProvider,
+  usePrivacy,
+} from '@/lib/privacy'
+import {
   checkForAppUpdate,
   disposeUpdateHandle,
   downloadAppUpdate,
@@ -198,7 +206,8 @@ function BootstrapSkeleton() {
   )
 }
 
-export function App() {
+function AppContent() {
+  const { privacyMode, setPrivacyMode } = usePrivacy()
   const [runtimeState, setRuntimeState] = React.useState<
     'checking' | 'non_tauri' | 'loading' | 'ready' | 'error'
   >('checking')
@@ -399,7 +408,9 @@ export function App() {
       const msg = extractErrorMessage(err, '无法连接到 DMail 后端服务')
       setBootstrapError(msg)
       setRuntimeState('error')
-      toast.error('初始化加载失败', { description: msg })
+      toast.error('初始化加载失败', {
+        description: maskTextEmails(msg, isPrivacyModeEnabled()),
+      })
     }
   }, [])
 
@@ -564,6 +575,19 @@ export function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return
 
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'h'
+      ) {
+        e.preventDefault()
+        const next = !privacyMode
+        setPrivacyMode(next)
+        toast.info(next ? '已开启脱敏模式' : '已关闭脱敏模式')
+        return
+      }
+
       const target = e.target as HTMLElement | null
       const isTextInput =
         target?.tagName === 'INPUT' ||
@@ -629,6 +653,8 @@ export function App() {
     visibleTasks,
     selectedTaskId,
     selectedTask,
+    privacyMode,
+    setPrivacyMode,
   ])
 
   // -------------------------------------------------------------------------
@@ -667,12 +693,12 @@ export function App() {
         ...prev.filter((r) => r.id !== created.id),
       ])
       toast.success('已存为常用收件人', {
-        description: `${created.email}（默认未启用 IMAP，可随时在设置中开启）`,
+        description: `${maskEmail(created.email, isPrivacyModeEnabled())}（默认未启用 IMAP，可随时在设置中开启）`,
       })
       return created
     } catch (err) {
       toast.error('保存常用收件人失败', {
-        description: extractErrorMessage(err),
+        description: maskTextEmails(extractErrorMessage(err), isPrivacyModeEnabled()),
       })
       return null
     }
@@ -700,7 +726,9 @@ export function App() {
         })
         setTasks((prev) => upsertTaskById(prev, updated))
         setSelectedTaskId(updated.id)
-        toast.success('预约已更新', { description: updated.subject })
+        toast.success('预约已更新', {
+          description: maskSubject(updated.subject, isPrivacyModeEnabled()),
+        })
         return { ok: true }
       }
 
@@ -716,21 +744,22 @@ export function App() {
       setTasks((prev) => upsertTaskById(prev, created))
       setSelectedTaskId(created.id)
 
+      const maskedSubject = maskSubject(created.subject, isPrivacyModeEnabled())
       if (payload.mode === 'immediate') {
         setActiveView(getViewForTaskStatus(created.status))
         setWorkbenchFilter(DEFAULT_FILTER)
-        toast.info('已提交立即发送（认证 SMTP）', { description: created.subject })
+        toast.info('已提交立即发送（认证 SMTP）', { description: maskedSubject })
       } else {
         setActiveView('queue')
         toast.success('定时预约已创建', {
-          description: `${created.subject} · 已加入待发队列`,
+          description: `${maskedSubject} · 已加入待发队列`,
         })
       }
       return { ok: true }
     } catch (err) {
       const msg = extractErrorMessage(err, '提交邮件任务失败')
       toast.error(payload.editTaskId ? '更新预约失败' : '创建任务失败', {
-        description: msg,
+        description: maskTextEmails(msg, isPrivacyModeEnabled()),
       })
       return { ok: false, error: msg }
     }
@@ -743,10 +772,14 @@ export function App() {
     try {
       const updated = await cancelMailTask(target.id)
       setTasks((prev) => upsertTaskById(prev, updated))
-      toast.success('已取消该预约', { description: target.subject })
+      toast.success('已取消该预约', {
+        description: maskSubject(target.subject, isPrivacyModeEnabled()),
+      })
       setCancelTarget(null)
     } catch (err) {
-      toast.error('取消预约失败', { description: extractErrorMessage(err) })
+      toast.error('取消预约失败', {
+        description: maskTextEmails(extractErrorMessage(err), isPrivacyModeEnabled()),
+      })
     } finally {
       setCancellingTask(false)
     }
@@ -762,13 +795,17 @@ export function App() {
       const nextId = index < 0 ? null : (visibleTasks[index + 1] ?? visibleTasks[index - 1])?.id ?? null
       setTasks((prev) => prev.filter((task) => task.id !== target.id))
       setSelectedTaskId((prev) => prev === target.id ? nextId : prev)
-      toast.success('已删除邮件记录', { description: target.subject })
+      toast.success('已删除邮件记录', {
+        description: maskSubject(target.subject, isPrivacyModeEnabled()),
+      })
       setDeleteTarget(null)
       setDeleteTaskError(null)
     } catch (err) {
       const message = extractErrorMessage(err, '删除邮件记录失败')
       setDeleteTaskError(message)
-      toast.error('删除邮件记录失败', { description: message })
+      toast.error('删除邮件记录失败', {
+        description: maskTextEmails(message, isPrivacyModeEnabled()),
+      })
     } finally {
       setDeletingTask(false)
     }
@@ -780,6 +817,7 @@ export function App() {
     try {
       const updated = await recheckTaskImap(task.id)
       setTasks((prev) => upsertTaskById(prev, updated))
+      const privacy = isPrivacyModeEnabled()
       if (
         updated.imapStatus === 'found' &&
         typeof updated.imapReceivedAt === 'number'
@@ -792,19 +830,25 @@ export function App() {
         })
       } else if (updated.imapStatus === 'polling') {
         toast.info('已开始轮询收件邮箱实到时间', {
-          description: updated.recipientEmail,
+          description: maskEmail(updated.recipientEmail, privacy),
         })
       } else if (updated.imapStatus === 'error') {
         toast.error('重查 IMAP 失败', {
-          description: updated.imapReason || '无法连接或认证目标 IMAP 服务器',
+          description: updated.imapReason
+            ? maskTextEmails(updated.imapReason, privacy)
+            : '无法连接或认证目标 IMAP 服务器',
         })
       } else {
         toast.info('暂未在目标邮箱中查到匹配邮件', {
-          description: updated.imapReason || updated.recipientEmail,
+          description: updated.imapReason
+            ? maskTextEmails(updated.imapReason, privacy)
+            : maskEmail(updated.recipientEmail, privacy),
         })
       }
     } catch (err) {
-      toast.error('重查 IMAP 失败', { description: extractErrorMessage(err) })
+      toast.error('重查 IMAP 失败', {
+        description: maskTextEmails(extractErrorMessage(err), isPrivacyModeEnabled()),
+      })
     } finally {
       setRequeryingTaskIds((prev) => {
         const next = { ...prev }
@@ -833,11 +877,13 @@ export function App() {
       const saved = await upsertSender(input)
       mergeSavedSender(saved)
       toast.success(input.id ? '发件人已更新' : '已新增发件人', {
-        description: `${saved.email} · 认证 SMTP (${saved.smtpHost}:${saved.smtpPort})`,
+        description: `${maskEmail(saved.email, isPrivacyModeEnabled())} · 认证 SMTP (${saved.smtpHost}:${saved.smtpPort})`,
       })
       return true
     } catch (err) {
-      toast.error('保存发件人失败', { description: extractErrorMessage(err) })
+      toast.error('保存发件人失败', {
+        description: maskTextEmails(extractErrorMessage(err), isPrivacyModeEnabled()),
+      })
       return false
     }
   }
@@ -868,10 +914,14 @@ export function App() {
       const updatedSenders = await setDefaultSender(id)
       setSenders(updatedSenders)
       const target = updatedSenders.find((s) => s.id === id)
-      toast.success('已设为默认发件人', { description: target?.email })
+      toast.success('已设为默认发件人', {
+        description: target?.email
+          ? maskEmail(target.email, isPrivacyModeEnabled())
+          : undefined,
+      })
     } catch (err) {
       toast.error('设置默认发件人失败', {
-        description: extractErrorMessage(err),
+        description: maskTextEmails(extractErrorMessage(err), isPrivacyModeEnabled()),
       })
     }
   }
@@ -892,7 +942,9 @@ export function App() {
       return { ok: true }
     } catch (err) {
       const msg = extractErrorMessage(err, '删除发件人失败')
-      toast.error('删除发件人失败', { description: msg })
+      toast.error('删除发件人失败', {
+        description: maskTextEmails(msg, isPrivacyModeEnabled()),
+      })
       return { ok: false, error: msg }
     }
   }
@@ -911,11 +963,12 @@ export function App() {
         return [saved, ...prev]
       })
 
+      const maskedEmail = maskEmail(saved.email, isPrivacyModeEnabled())
       if (returnToTaskId) {
         toast.success(
           saved.imapEnabled ? '收件人已保存并启用 IMAP' : '收件人配置已保存',
           {
-            description: saved.email,
+            description: maskedEmail,
             action: {
               label: '返回记录',
               onClick: () => {
@@ -930,13 +983,15 @@ export function App() {
       } else {
         toast.success(input.id ? '收件人配置已保存' : '已新增常用收件人', {
           description: saved.imapEnabled
-            ? `${saved.email} · IMAP 已启用 (${saved.imapHost ?? ''})`
-            : `${saved.email} · 仅发信`,
+            ? `${maskedEmail} · IMAP 已启用 (${saved.imapHost ?? ''})`
+            : `${maskedEmail} · 仅发信`,
         })
       }
       return true
     } catch (err) {
-      toast.error('保存收件人失败', { description: extractErrorMessage(err) })
+      toast.error('保存收件人失败', {
+        description: maskTextEmails(extractErrorMessage(err), isPrivacyModeEnabled()),
+      })
       return false
     }
   }
@@ -951,7 +1006,9 @@ export function App() {
       return { ok: true }
     } catch (err) {
       const msg = extractErrorMessage(err, '删除收件人失败')
-      toast.error('删除收件人失败', { description: msg })
+      toast.error('删除收件人失败', {
+        description: maskTextEmails(msg, isPrivacyModeEnabled()),
+      })
       return { ok: false, error: msg }
     }
   }
@@ -961,16 +1018,19 @@ export function App() {
   ): Promise<ImapTestResult | null> => {
     try {
       const result = await testImapConnection(input)
+      const maskedMessage = maskTextEmails(result.message, isPrivacyModeEnabled())
       if (result.ok) {
         toast.success(`IMAP 连接测试通过 (${result.durationMs} ms)`, {
-          description: result.message,
+          description: maskedMessage,
         })
       } else {
-        toast.error('IMAP 连接测试失败', { description: result.message })
+        toast.error('IMAP 连接测试失败', { description: maskedMessage })
       }
       return result
     } catch (err) {
-      toast.error('IMAP 连接测试失败', { description: extractErrorMessage(err) })
+      toast.error('IMAP 连接测试失败', {
+        description: maskTextEmails(extractErrorMessage(err), isPrivacyModeEnabled()),
+      })
       return null
     }
   }
@@ -986,7 +1046,9 @@ export function App() {
         })
       } else {
         toast.error('本地发信调度引擎处于异常状态', {
-          description: status.errorReason || '请检查本地运行环境与网络设置',
+          description: status.errorReason
+            ? maskTextEmails(status.errorReason, isPrivacyModeEnabled())
+            : '请检查本地运行环境与网络设置',
         })
       }
     } catch (err) {
@@ -998,7 +1060,9 @@ export function App() {
         lastCheckedAt,
         errorReason,
       }))
-      toast.error('检查本地发信调度引擎状态失败', { description: errorReason })
+      toast.error('检查本地发信调度引擎状态失败', {
+        description: maskTextEmails(errorReason, isPrivacyModeEnabled()),
+      })
     } finally {
       setEngineChecking(false)
     }
@@ -1027,7 +1091,9 @@ export function App() {
       }
     } catch (err) {
       setSettings(previous)
-      toast.error('保存设置失败', { description: extractErrorMessage(err) })
+      toast.error('保存设置失败', {
+        description: maskTextEmails(extractErrorMessage(err), isPrivacyModeEnabled()),
+      })
     }
   }
 
@@ -1038,7 +1104,9 @@ export function App() {
       await confirmForceExit()
       setExitConfirmPayload(null)
     } catch (err) {
-      toast.error('退出应用失败', { description: extractErrorMessage(err) })
+      toast.error('退出应用失败', {
+        description: maskTextEmails(extractErrorMessage(err), isPrivacyModeEnabled()),
+      })
     } finally {
       setForcingExit(false)
     }
@@ -1081,7 +1149,9 @@ export function App() {
       if (isMountedRef.current) {
         setUpdateStatusText('检查更新失败')
       }
-      toast.error(`检查更新失败：${extractErrorMessage(error)}`)
+      toast.error(
+        `检查更新失败：${maskTextEmails(extractErrorMessage(error), isPrivacyModeEnabled())}`
+      )
     } finally {
       if (updateOpRef.current === 'checking') {
         updateOpRef.current = 'idle'
@@ -1385,7 +1455,7 @@ export function App() {
             <AlertDialogHeader>
               <AlertDialogTitle>确认取消这条定时预约？</AlertDialogTitle>
               <AlertDialogDescription>
-                取消「{cancelTarget?.subject}」后将不会在预约时刻发送，该记录会保留在「异常与取消」中作为已取消历史。
+                取消「{maskSubject(cancelTarget?.subject, privacyMode)}」后将不会在预约时刻发送，该记录会保留在「异常与取消」中作为已取消历史。
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -1422,7 +1492,7 @@ export function App() {
                   <p className="break-words">
                     将永久删除「
                     <span className="font-medium text-foreground">
-                      {deleteTarget?.subject}
+                      {maskSubject(deleteTarget?.subject, privacyMode)}
                     </span>
                     」的投递记录与时序日志，删除后无法恢复。
                   </p>
@@ -1430,7 +1500,7 @@ export function App() {
                     <Alert variant="destructive">
                       <XCircle />
                       <AlertDescription className="break-words">
-                        {deleteTaskError}
+                        {maskTextEmails(deleteTaskError, privacyMode)}
                       </AlertDescription>
                     </Alert>
                   )}
@@ -1517,6 +1587,14 @@ export function App() {
         <Toaster theme={resolvedTheme} />
       </div>
     </TooltipProvider>
+  )
+}
+
+export function App() {
+  return (
+    <PrivacyProvider>
+      <AppContent />
+    </PrivacyProvider>
   )
 }
 

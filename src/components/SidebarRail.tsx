@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock3,
+  EyeOff,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -18,6 +19,7 @@ import {
 } from '@/components/ui/tooltip'
 import { useNow } from '@/hooks/useNow'
 import { formatClockHMS, getShortOffsetLabel } from '@/lib/dmail-utils'
+import { usePrivacy } from '@/lib/privacy'
 import { cn } from '@/lib/utils'
 import type { EngineStatus, NavView } from '@/types/dmail'
 
@@ -100,6 +102,7 @@ export function SidebarRail({
   wakeLockEnabled,
 }: SidebarRailProps) {
   const localNowMs = useNow(1000, true)
+  const { privacyMode } = usePrivacy()
 
   const navItems: Array<{
     id: NavView
@@ -374,6 +377,9 @@ export function SidebarRail({
                 <span className="tabular-mono text-[11px] leading-none text-muted-foreground">
                   {formatClockHMS(localNowMs).slice(0, 5)}
                 </span>
+                {privacyMode && (
+                  <EyeOff aria-hidden="true" className="h-3.5 w-3.5 text-cobalt" />
+                )}
               </>
             ) : (
               <>
@@ -387,7 +393,10 @@ export function SidebarRail({
                   >
                     {engineReady ? '本地发信引擎就绪' : '本地发信引擎异常'}
                   </span>
-                  <span className="ml-auto shrink-0">
+                  <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                    {privacyMode && (
+                      <EyeOff aria-hidden="true" className="h-3.5 w-3.5 text-cobalt" />
+                    )}
                     {wakeIcon}
                   </span>
                 </div>
@@ -417,6 +426,11 @@ export function SidebarRail({
                 ? '防休眠已开启（待命）'
                 : '防休眠已关闭'}
           </div>
+          {privacyMode && (
+            <div className="text-[11px] font-medium text-cobalt">
+              脱敏模式已开启（Ctrl+Shift+H 退出）
+            </div>
+          )}
         </TooltipContent>
       </Tooltip>
     </aside>
