@@ -75,8 +75,6 @@ import {
   getSmtpPresetForEmail,
   isValidEmail,
   normalizeEmail,
-  SMTP_PROVIDER_PRESETS,
-  type SmtpProviderPreset,
 } from '@/lib/dmail-utils'
 import { cn } from '@/lib/utils'
 import type {
@@ -374,23 +372,18 @@ export function SettingsPanel({
     invalidateSmtpTest()
   }
 
-  const applySmtpProviderPreset = (preset: SmtpProviderPreset) => {
-    setSenderForm((prev) => {
-      const currentUser = prev.smtpUsername.trim()
-      const nextUsername = preset.fixedUsername
-        ? preset.fixedUsername
-        : !currentUser || currentUser === 'resend'
-          ? prev.email.trim()
-          : prev.smtpUsername
-      return {
-        ...prev,
-        smtpHost: preset.host,
-        smtpPort: String(preset.port),
-        smtpSecurity: preset.security,
-        smtpUsername: nextUsername,
-      }
-    })
+  const applySenderDomainTemplate = () => {
+    const preset = getSmtpPresetForEmail(senderForm.email)
+    if (!preset) return
+    setSenderForm((prev) => ({
+      ...prev,
+      smtpHost: preset.host,
+      smtpPort: String(preset.port),
+      smtpSecurity: preset.security,
+      smtpUsername: prev.smtpUsername.trim() || prev.email.trim(),
+    }))
     invalidateSmtpTest()
+    toast.success(`已应用 ${preset.label} SMTP 模板`)
   }
 
   const handleSenderSecurityChange = (nextSec: SmtpSecurity) => {
@@ -790,6 +783,7 @@ export function SettingsPanel({
     await onUpdateSettings({ missedGraceSeconds: parsed })
   }
 
+  const matchedSmtpPreset = getSmtpPresetForEmail(senderForm.email)
   const matchedPreset = getImapPresetForEmail(recipientForm.email)
 
   const editingSender = React.useMemo(
@@ -1380,41 +1374,23 @@ export function SettingsPanel({
               <Separator />
 
               <div className="space-y-3">
-                    {/* Section Title + Compact Provider Preset Pills */}
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                          <Sparkles className="h-3.5 w-3.5 text-cobalt" />
-                          SMTP 服务器配置
-                        </span>
-                        <span className="text-[11px] text-muted-foreground">
-                          快捷预设
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {SMTP_PROVIDER_PRESETS.map((preset) => {
-                          const isMatched =
-                            senderForm.smtpHost.trim().toLowerCase() === preset.host &&
-                            senderForm.smtpPort.trim() === String(preset.port) &&
-                            senderForm.smtpSecurity === preset.security
-                          return (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              onClick={() => applySmtpProviderPreset(preset)}
-                              className={cn(
-                                'inline-flex h-6 items-center rounded-full border px-2.5 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
-                                isMatched
-                                  ? 'border-info/50 bg-info-subtle font-medium text-info-foreground'
-                                  : 'border-border bg-surface text-muted-foreground hover:bg-accent hover:text-foreground'
-                              )}
-                            >
-                              {preset.label}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
+                    {matchedSmtpPreset && (
+                      <Alert variant="info" className="py-2">
+                        <Sparkles />
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs">
+                            已识别 {matchedSmtpPreset.label} 域名模板
+                          </span>
+                          <button
+                            type="button"
+                            onClick={applySenderDomainTemplate}
+                            className="shrink-0 text-xs font-medium text-info-foreground underline-offset-4 hover:underline"
+                          >
+                            一键填入
+                          </button>
+                        </div>
+                      </Alert>
+                    )}
 
                     {/* SMTP Host + Port */}
                     <div className="grid grid-cols-[1fr_84px] gap-2.5">
@@ -1486,7 +1462,7 @@ export function SettingsPanel({
                             }))
                             invalidateSmtpTest()
                           }}
-                          placeholder="通常为发件邮箱，Resend 填 resend"
+                          placeholder="通常为发件邮箱"
                           className="tabular-mono text-xs"
                         />
                       </div>

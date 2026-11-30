@@ -299,59 +299,6 @@ export interface SmtpProviderPreset {
   fixedUsername?: string
 }
 
-export const SMTP_PROVIDER_PRESETS: SmtpProviderPreset[] = [
-  {
-    id: 'qq',
-    label: 'QQ 邮箱',
-    host: 'smtp.qq.com',
-    port: 465,
-    security: 'ssl',
-  },
-  {
-    id: '163',
-    label: '163 邮箱',
-    host: 'smtp.163.com',
-    port: 465,
-    security: 'ssl',
-  },
-  {
-    id: '126',
-    label: '126 邮箱',
-    host: 'smtp.126.com',
-    port: 465,
-    security: 'ssl',
-  },
-  {
-    id: 'exmail',
-    label: '腾讯企业邮',
-    host: 'smtp.exmail.qq.com',
-    port: 465,
-    security: 'ssl',
-  },
-  {
-    id: 'qiye-aliyun',
-    label: '阿里企业邮',
-    host: 'smtp.qiye.aliyun.com',
-    port: 465,
-    security: 'ssl',
-  },
-  {
-    id: 'gmail',
-    label: 'Gmail',
-    host: 'smtp.gmail.com',
-    port: 465,
-    security: 'ssl',
-  },
-  {
-    id: 'resend',
-    label: 'Resend',
-    host: 'smtp.resend.com',
-    port: 465,
-    security: 'ssl',
-    fixedUsername: 'resend',
-  },
-]
-
 const DOMAIN_SMTP_PRESETS: Record<string, SmtpProviderPreset> = {
   'qq.com': {
     id: 'qq',
@@ -369,14 +316,14 @@ const DOMAIN_SMTP_PRESETS: Record<string, SmtpProviderPreset> = {
   },
   '163.com': {
     id: '163',
-    label: '163 邮箱',
+    label: '网易 163 邮箱',
     host: 'smtp.163.com',
     port: 465,
     security: 'ssl',
   },
   '126.com': {
     id: '126',
-    label: '126 邮箱',
+    label: '网易 126 邮箱',
     host: 'smtp.126.com',
     port: 465,
     security: 'ssl',
@@ -404,8 +351,50 @@ const DOMAIN_SMTP_PRESETS: Record<string, SmtpProviderPreset> = {
   },
   'hotmail.com': {
     id: 'hotmail',
-    label: 'Hotmail / Microsoft 365',
+    label: 'Outlook / Microsoft 365',
     host: 'smtp.office365.com',
+    port: 587,
+    security: 'starttls',
+  },
+  'live.com': {
+    id: 'live',
+    label: 'Outlook / Microsoft 365',
+    host: 'smtp.office365.com',
+    port: 587,
+    security: 'starttls',
+  },
+  'aliyun.com': {
+    id: 'aliyun',
+    label: '阿里邮箱',
+    host: 'smtp.aliyun.com',
+    port: 465,
+    security: 'ssl',
+  },
+  'sina.com': {
+    id: 'sina',
+    label: '新浪邮箱',
+    host: 'smtp.sina.com',
+    port: 465,
+    security: 'ssl',
+  },
+  'sina.cn': {
+    id: 'sina-cn',
+    label: '新浪邮箱',
+    host: 'smtp.sina.com',
+    port: 465,
+    security: 'ssl',
+  },
+  'icloud.com': {
+    id: 'icloud',
+    label: 'iCloud 邮箱',
+    host: 'smtp.mail.me.com',
+    port: 587,
+    security: 'starttls',
+  },
+  'me.com': {
+    id: 'me',
+    label: 'iCloud 邮箱',
+    host: 'smtp.mail.me.com',
     port: 587,
     security: 'starttls',
   },
