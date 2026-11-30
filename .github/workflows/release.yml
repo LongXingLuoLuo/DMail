@@ -35,6 +35,8 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
+          shared-key: 'dmail-release'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: resolve-version
         id: meta
         env:
@@ -85,6 +87,7 @@ jobs:
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
+          args: --config .github/tauri-ci.conf.json
           retryAttempts: 2
       - name: build-imap-viewer
         run: npm run build:imap-viewer
