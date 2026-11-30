@@ -1,6 +1,7 @@
 import * as React from 'react'
 import {
   AlertTriangle,
+  Calendar as CalendarIcon,
   ChevronDown,
   Clock,
   Loader2,
@@ -11,6 +12,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react'
+import { zhCN } from 'react-day-picker/locale'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -23,6 +25,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Calendar } from '@/components/ui/calendar'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import {
   Dialog,
@@ -31,6 +34,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from '@/components/ui/dropdown-menu'
 import { Label } from '@/components/ui/label'
 import {
   Popover,
@@ -52,6 +62,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { PrecisionTimeInput } from '@/components/PrecisionTimeInput'
 import { RecipientCombobox } from '@/components/RecipientCombobox'
 import { useNow } from '@/hooks/useNow'
 import {
@@ -132,7 +143,8 @@ export function ComposeDialog({
 
   const [savingQuickRecipient, setSavingQuickRecipient] = React.useState(false)
 
-  // 快捷预设时间 Popover 开关
+  // 日期选择器 & 快捷预设时间 Popover 开关
+  const [datePickerOpen, setDatePickerOpen] = React.useState(false)
   const [presetOpen, setPresetOpen] = React.useState(false)
 
   // 仅在弹窗打开且为定时发送模式时启用 250ms 实时时钟，关闭或立即模式零定时器开销
@@ -197,6 +209,7 @@ export function ComposeDialog({
     setDiscardAction(null)
     setSubmitError(null)
     setSubmitting(false)
+    setDatePickerOpen(false)
     setPresetOpen(false)
   }, [open, request])
 
@@ -224,6 +237,30 @@ export function ComposeDialog({
     [senders, senderEmail]
   )
 
+  const selectedDateObj = React.useMemo(() => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim())
+    if (!m) return undefined
+    const y = Number(m[1])
+    const mo = Number(m[2])
+    const d = Number(m[3])
+    const dt = new Date(y, mo - 1, d)
+    if (
+      Number.isNaN(dt.getTime()) ||
+      dt.getFullYear() !== y ||
+      dt.getMonth() !== mo - 1 ||
+      dt.getDate() !== d
+    ) {
+      return undefined
+    }
+    return dt
+  }, [dateStr])
+
+  const todayDateStr = formatDatePart(liveNowMs)
+  const startOfToday = React.useMemo(() => {
+    const [y, mo, d] = todayDateStr.split('-').map(Number)
+    return new Date(y, mo - 1, d)
+  }, [todayDateStr])
+
   const parsedScheduledAt = React.useMemo(
     () => parseDateAndTimeMs(dateStr, timeMsStr),
     [dateStr, timeMsStr]
@@ -231,6 +268,9 @@ export function ComposeDialog({
 
   const timeValidationError = React.useMemo(() => {
     if (sendMode !== 'scheduled') return null
+    if (!dateStr.trim()) {
+      return '请先选择预约日期'
+    }
     if (parsedScheduledAt === null) {
       return '时间格式需为 HH:mm:ss.SSS（例如 14:30:00.000）'
     }
@@ -238,7 +278,14 @@ export function ComposeDialog({
       return '预约时刻必须晚于当前系统时间，请调整预设或时间'
     }
     return null
-  }, [sendMode, parsedScheduledAt, liveNowMs])
+  }, [sendMode, dateStr, parsedScheduledAt, liveNowMs])
+
+  const timeValidationShortLabel = React.useMemo(() => {
+    if (!timeValidationError) return null
+    if (!dateStr.trim()) return '请选择日期'
+    if (parsedScheduledAt === null) return '时间格式无效'
+    return '需晚于当前时间'
+  }, [timeValidationError, dateStr, parsedScheduledAt])
 
   const recipientSaved = React.useMemo(
     () =>
@@ -753,40 +800,87 @@ export function ComposeDialog({
                             'border-danger/60 focus-within:border-danger focus-within:ring-danger/30'
                         )}
                       >
-                        <Clock className="ml-2.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        <input
-                          type="date"
-                          aria-label="预约日期"
-                          aria-invalid={Boolean(timeValidationError)}
-                          value={dateStr}
-                          onChange={(e) => {
-                            setDateStr(e.target.value)
-                            setIsDirty(true)
-                            setSubmitError(null)
-                          }}
-                          className="h-full w-[126px] bg-transparent pl-1.5 pr-1 tabular-mono text-xs text-foreground outline-none"
-                        />
+                        <Popover
+                          open={datePickerOpen}
+                          onOpenChange={setDatePickerOpen}
+                        >
+                          <PopoverTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label="预约日期"
+                              aria-invalid={Boolean(timeValidationError)}
+                              className="inline-flex h-full items-center gap-1.5 rounded-l-[5px] px-2.5 tabular-mono text-xs text-foreground transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none"
+                            >
+                              <CalendarIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                              <span
+                                className={cn(
+                                  !dateStr && 'text-muted-foreground/75'
+                                )}
+                              >
+                                {dateStr || '选择日期'}
+                              </span>
+                            </button>
+                          </PopoverTrigger>
+                          <PopoverContent
+                            side="top"
+                            align="start"
+                            sideOffset={6}
+                            className="w-auto p-0"
+                          >
+                            <Calendar
+                              key={datePickerOpen ? dateStr : 'closed'}
+                              mode="single"
+                              locale={zhCN}
+                              weekStartsOn={1}
+                              selected={selectedDateObj}
+                              defaultMonth={selectedDateObj ?? startOfToday}
+                              disabled={{ before: startOfToday }}
+                              onSelect={(day) => {
+                                if (!day) return
+                                setDateStr(formatDatePart(day.getTime()))
+                                setIsDirty(true)
+                                setSubmitError(null)
+                                setDatePickerOpen(false)
+                              }}
+                            />
+                            <div className="flex items-center justify-between border-t border-border px-3 py-1.5">
+                              <span className="tabular-mono text-[11px] text-muted-foreground">
+                                今天 {todayDateStr}
+                              </span>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-6 px-2 text-xs text-cobalt hover:bg-info-subtle hover:text-info-foreground"
+                                onClick={() => {
+                                  setDateStr(formatDatePart(Date.now()))
+                                  setIsDirty(true)
+                                  setSubmitError(null)
+                                  setDatePickerOpen(false)
+                                }}
+                              >
+                                今天
+                              </Button>
+                            </div>
+                          </PopoverContent>
+                        </Popover>
                         <span
                           aria-hidden="true"
                           className="h-4 w-px shrink-0 bg-border"
                         />
-                        <input
-                          type="text"
-                          aria-label="触发时刻（精确到毫秒）"
-                          aria-invalid={Boolean(timeValidationError)}
+                        <PrecisionTimeInput
                           value={timeMsStr}
-                          onChange={(e) => {
-                            setTimeMsStr(e.target.value)
+                          aria-invalid={Boolean(timeValidationError)}
+                          onChange={(next) => {
+                            setTimeMsStr(next)
                             setIsDirty(true)
                             setSubmitError(null)
                           }}
-                          placeholder="HH:mm:ss.SSS"
-                          className="h-full w-[104px] bg-transparent px-2 tabular-mono text-xs text-foreground placeholder:text-muted-foreground/75 outline-none"
                         />
                       </div>
 
-                      <Popover open={presetOpen} onOpenChange={setPresetOpen}>
-                        <PopoverTrigger asChild>
+                      <DropdownMenu open={presetOpen} onOpenChange={setPresetOpen}>
+                        <DropdownMenuTrigger asChild>
                           <Button
                             type="button"
                             variant="outline"
@@ -801,73 +895,63 @@ export function ComposeDialog({
                               )}
                             />
                           </Button>
-                        </PopoverTrigger>
-                        <PopoverContent
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
                           align="start"
                           side="top"
                           sideOffset={6}
                           className="w-44 p-1"
                         >
-                          <button
-                            type="button"
-                            onClick={() =>
+                          <DropdownMenuItem
+                            onSelect={() =>
                               applyPresetTs(
                                 Math.floor((Date.now() + 15_000) / 1000) * 1000
                               )
                             }
-                            className="flex w-full items-center justify-between rounded-sm px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none"
                           >
                             <span>+15 秒</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() =>
                               applyPresetTs(
                                 Math.floor((Date.now() + 60_000) / 1000) * 1000
                               )
                             }
-                            className="flex w-full items-center justify-between rounded-sm px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none"
                           >
                             <span>+1 分钟</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() =>
                               applyPresetTs(
                                 Math.floor((Date.now() + 300_000) / 1000) * 1000
                               )
                             }
-                            className="flex w-full items-center justify-between rounded-sm px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none"
                           >
                             <span>+5 分钟</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() => {
                               const nextHour =
                                 Math.ceil((Date.now() + 1000) / 3_600_000) * 3_600_000
                               applyPresetTs(nextHour)
                             }}
-                            className="flex w-full items-center justify-between rounded-sm px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none"
                           >
                             <span>下个整点</span>
-                          </button>
-                          <Separator className="my-1" />
-                          <button
-                            type="button"
-                            onClick={() => {
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            onSelect={() => {
                               const base = parsedScheduledAt ?? Date.now() + 60_000
                               applyPresetTs(Math.floor(base / 1000) * 1000)
                             }}
-                            className="flex w-full items-center justify-between rounded-sm px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none"
                           >
                             <span className="tabular-mono">.000 毫秒归零</span>
-                          </button>
-                        </PopoverContent>
-                      </Popover>
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </div>
 
-                    {/* Right: Short Timezone Tooltip + Live Countdown Pill */}
+                    {/* Right: Short Timezone Tooltip + Zero-Layout-Shift Status Pill */}
                     <div className="flex shrink-0 items-center gap-2">
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -877,23 +961,28 @@ export function ComposeDialog({
                         </TooltipTrigger>
                         <TooltipContent>{timezone}</TooltipContent>
                       </Tooltip>
-                      {!timeValidationError && parsedScheduledAt ? (
-                        <span className="rounded-md bg-info-subtle px-2 py-1 tabular-mono text-[11px] font-medium text-info-foreground">
+                      {timeValidationError && timeValidationShortLabel ? (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span
+                              role="alert"
+                              className="inline-flex h-6 cursor-default items-center gap-1 rounded-md border border-danger/25 bg-danger-subtle px-2 text-[11px] font-medium leading-none text-danger-foreground"
+                            >
+                              <AlertTriangle className="h-3 w-3 shrink-0 text-danger" />
+                              <span>{timeValidationShortLabel}</span>
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent side="top">
+                            {timeValidationError}
+                          </TooltipContent>
+                        </Tooltip>
+                      ) : parsedScheduledAt ? (
+                        <span className="inline-flex h-6 items-center rounded-md border border-transparent bg-info-subtle px-2 tabular-mono text-[11px] font-medium leading-none text-info-foreground">
                           距触发 {formatCountdown(parsedScheduledAt - liveNowMs)}
                         </span>
                       ) : null}
                     </div>
                   </div>
-
-                  {timeValidationError && (
-                    <p
-                      role="alert"
-                      className="mt-1.5 flex items-center gap-1.5 text-[11px] text-danger-foreground"
-                    >
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger" />
-                      <span>{timeValidationError}</span>
-                    </p>
-                  )}
                 </div>
               </div>
             </CollapsibleContent>

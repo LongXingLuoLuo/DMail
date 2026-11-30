@@ -1291,12 +1291,10 @@ export function SettingsPanel({
                   <div className="flex shrink-0 items-center gap-2">
                     <Input
                       id="missed-grace-seconds"
-                      type="number"
-                      min={1}
-                      max={300}
-                      step={1}
+                      type="text"
+                      inputMode="numeric"
                       value={graceSecondsInput}
-                      onChange={(e) => setGraceSecondsInput(e.target.value)}
+                      onChange={(e) => setGraceSecondsInput(e.target.value.replace(/\D/g, ''))}
                       onBlur={() => void commitGraceSeconds()}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
