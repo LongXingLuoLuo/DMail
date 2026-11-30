@@ -942,8 +942,17 @@ export function SettingsPanel({
                               <span className="truncate text-[13px] font-medium text-foreground">
                                 {sender.displayName || sender.email}
                               </span>
-                              {sender.isDefault && (
+                              {sender.isDefault ? (
                                 <Badge variant="cobalt">默认发件人</Badge>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => void onSetDefaultSender(sender.id)}
+                                  className="inline-flex items-center gap-1 rounded-[5px] border border-border/80 bg-transparent px-1.5 py-0.5 text-[11px] font-medium leading-none text-muted-foreground transition-colors hover:border-info/35 hover:bg-info-subtle hover:text-info-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                                >
+                                  <Star className="h-3 w-3" />
+                                  设为默认
+                                </button>
                               )}
                               {!sender.hasSmtpPassword && (
                                 <Badge variant="warning">待填授权码</Badge>
@@ -975,16 +984,6 @@ export function SettingsPanel({
                             )}
                             测试连接
                           </Button>
-                          {!sender.isDefault && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => void onSetDefaultSender(sender.id)}
-                            >
-                              <Star className="h-3.5 w-3.5" />
-                              设为默认
-                            </Button>
-                          )}
                           <Button
                             variant="ghost"
                             size="sm"
