@@ -2,6 +2,7 @@
 name = "dmail"
 version = "0.2.1"
 edition = "2021"
+license = "MIT"
 default-run = "dmail"
 
 [[bin]]

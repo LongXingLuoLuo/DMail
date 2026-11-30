@@ -1,6 +1,7 @@
 # <img src="src-tauri/icons/app-icon.svg" alt="DMail 图标" width="32" height="32" align="absmiddle"> DMail
 
 [![Release](https://img.shields.io/github/v/release/LongXingLuoLuo/DMail?label=Release&color=2563EB)](https://github.com/LongXingLuoLuo/DMail/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E)](LICENSE)
 ![Platform](https://img.shields.io/badge/Platform-Windows-0078D6)
 ![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white)
 ![Rust](https://img.shields.io/badge/Rust-2021-000000?logo=rust&logoColor=white)
@@ -132,3 +133,9 @@ npm run tauri build
 - [项目文档总览](docs/README.md)
 - [已确认需求规格](docs/requirements/confirmed.md)
 - [新版原型设计与交互说明](docs/design/prototype-design.md)
+
+---
+
+## 开源协议
+
+本项目采用 [MIT License](LICENSE) 开源。

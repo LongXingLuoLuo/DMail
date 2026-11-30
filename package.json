@@ -2,6 +2,7 @@
   "name": "dmail",
   "version": "0.2.1",
   "private": true,
+  "license": "MIT",
   "description": "DMail — 高精度本地定时发信桌面工作台（Tauri v2 + React + TypeScript + shadcn/ui）",
   "scripts": {
     "dev": "vite",
