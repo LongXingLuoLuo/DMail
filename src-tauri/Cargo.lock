@@ -903,8 +903,8 @@ version = "0.2.3"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "dmail-core",
  "image",
- "rusqlite",
  "rustls",
  "serde",
  "serde_json",
@@ -921,6 +921,35 @@ dependencies = [
  "tokio-rustls",
  "uuid",
  "webpki-roots 0.26.11",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "dmail-core"
+version = "0.2.3"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "uuid",
+ "webpki-roots 0.26.11",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "dmail-imap-viewer"
+version = "0.2.3"
+dependencies = [
+ "chrono",
+ "dmail-core",
+ "serde",
+ "serde_json",
+ "tokio",
  "windows-sys 0.59.0",
 ]
 

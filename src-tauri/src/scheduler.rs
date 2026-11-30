@@ -1,6 +1,7 @@
 use std::{sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
 use tokio::sync::Notify;
-use crate::{attachments::AttachmentStore, credentials, db::Database, imap::{self, ImapCredentials, ImapLookupOutcome}, models::*, smtp::{self, DeliveryOutcome, RelayAttachment, RelayMailRequest}, win32::{HighResTimerGuard, WakeLockManager}};
+use crate::{attachments::AttachmentStore, credentials, db::Database, imap::{self, ImapLookupOutcome}, models::*, smtp::{self, DeliveryOutcome, RelayAttachment, RelayMailRequest}, win32::{HighResTimerGuard, WakeLockManager}};
+pub use crate::imap::recipient_credentials;
 
 pub trait EventSink: Send + Sync + 'static {
     fn task_updated(&self, task: &MailTask);
@@ -57,11 +58,6 @@ impl AppState {
     pub fn notify(&self, title: &str, body: &str) {
         if self.db.get_settings().is_ok_and(|s| s.desktop_notifications) { self.events.notify(title, body); }
     }
-}
-
-pub fn recipient_credentials(recipient: &RecipientRecord) -> Result<ImapCredentials, String> {
-    let password = credentials::get_imap_password(&recipient.id)?.filter(|s| !s.is_empty()).ok_or("缺少 IMAP 密码")?;
-    Ok(ImapCredentials { host: recipient.imap_host.clone().filter(|s| !s.trim().is_empty()).ok_or("缺少 IMAP 主机")?, port: recipient.imap_port.ok_or("缺少 IMAP 端口")?, security: recipient.imap_security, username: recipient.imap_username.clone().filter(|s| !s.trim().is_empty()).ok_or("缺少 IMAP 用户名")?, password })
 }
 
 pub fn save_imap_outcome(state: &AppState, id: &str, outcome: ImapLookupOutcome) -> Result<(), String> {

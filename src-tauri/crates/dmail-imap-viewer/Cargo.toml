@@ -1,0 +1,19 @@
+[package]
+name = "dmail-imap-viewer"
+version = "0.2.3"
+edition = "2021"
+license = "MIT"
+
+[[bin]]
+name = "dmail-imap-viewer"
+path = "src/main.rs"
+
+[dependencies]
+dmail-core = { path = "../dmail-core" }
+chrono.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Console"] }

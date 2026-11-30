@@ -1,8 +1,5 @@
-pub mod credentials;
+pub use dmail_core::{credentials, db, imap, models};
 pub mod commands;
-pub mod db;
-pub mod imap;
-pub mod models;
 pub mod smtp;
 pub mod scheduler;
 pub mod win32;

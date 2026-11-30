@@ -1,0 +1,22 @@
+[package]
+name = "dmail-core"
+version = "0.2.3"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+rusqlite = { workspace = true, features = ["bundled"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
+tokio-rustls = { workspace = true, default-features = false, features = ["ring", "tls12"] }
+rustls = { workspace = true, default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots.workspace = true
+chrono = { workspace = true, features = ["serde"] }
+base64.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+
+[dev-dependencies]
+uuid = { workspace = true, features = ["v4"] }

@@ -1,4 +1,4 @@
-use crate::models::{ImapSecurity, ImapTestResult};
+use crate::models::{ImapSecurity, ImapTestResult, RecipientRecord};
 use chrono::DateTime;
 use std::{sync::Arc, time::{Duration, Instant}};
 use tokio::{io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader}, net::TcpStream, time::{timeout, sleep_until, Instant as TokioInstant}};
@@ -6,6 +6,11 @@ use tokio_rustls::{rustls::{ClientConfig, RootCertStore, pki_types::ServerName},
 
 #[derive(Clone, Debug)]
 pub struct ImapCredentials { pub host: String, pub port: u16, pub security: ImapSecurity, pub username: String, pub password: String }
+
+pub fn recipient_credentials(recipient: &RecipientRecord) -> Result<ImapCredentials, String> {
+    let password = crate::credentials::get_imap_password(&recipient.id)?.filter(|s| !s.is_empty()).ok_or("缺少 IMAP 密码")?;
+    Ok(ImapCredentials { host: recipient.imap_host.clone().filter(|s| !s.trim().is_empty()).ok_or("缺少 IMAP 主机")?, port: recipient.imap_port.ok_or("缺少 IMAP 端口")?, security: recipient.imap_security, username: recipient.imap_username.clone().filter(|s| !s.trim().is_empty()).ok_or("缺少 IMAP 用户名")?, password })
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImapLookupOutcome { Found { received_at_ms: i64, folder: String }, NotFound { reason: String }, Error { reason: String } }
 

@@ -1,6 +1,6 @@
 use std::{io::{self, Write}, path::PathBuf};
 use chrono::{Local, TimeZone};
-use dmail_lib::{db::Database, imap::{fetch_recent_messages, normalize_message_id, RecentImapMail}, models::{MailTask, RecipientRecord}, scheduler::recipient_credentials};
+use dmail_core::{db::Database, imap::{fetch_recent_messages, normalize_message_id, recipient_credentials, RecentImapMail}, models::{MailTask, RecipientRecord}};
 use serde::Serialize;
 
 const HELP: &str = "DMail IMAP 只读查看器\n用法：dmail-imap-viewer [选项]\n  -h, --help             显示帮助\n  --db <PATH>            数据库路径\n  -r, --recipient <值>   收件人 ID、邮箱或 all\n  -n, --limit <N>        最近邮件数量（1-100，默认 15）\n  --only-matched         仅显示 DMail 邮件\n  --list-recipients      列出收件人与凭据状态，不联网\n  --json                 输出 JSON\n  -i, --interactive      交互模式\n无参数时自动进入交互模式。";
