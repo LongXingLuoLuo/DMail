@@ -1340,35 +1340,33 @@ export function SettingsPanel({
             className="flex min-h-0 flex-1 flex-col"
           >
             <div className="space-y-3.5 overflow-y-auto px-5 py-4">
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1.35fr_1fr]">
-                <div className="space-y-1.5">
-                  <Label htmlFor="sender-email">发件邮箱 *</Label>
-                  <Input
-                    id="sender-email"
-                    type="email"
-                    required
-                    value={senderForm.email}
-                    onChange={(e) => handleSenderEmailChange(e.target.value)}
-                    placeholder="name@qq.com"
-                    className="tabular-mono text-xs"
-                  />
-                </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="sender-email">发件邮箱 *</Label>
+                <Input
+                  id="sender-email"
+                  type="email"
+                  required
+                  value={senderForm.email}
+                  onChange={(e) => handleSenderEmailChange(e.target.value)}
+                  placeholder="name@qq.com"
+                  className="tabular-mono text-xs"
+                />
+              </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="sender-name">显示名称（可选）</Label>
-                  <Input
-                    id="sender-name"
-                    value={senderForm.displayName}
-                    onChange={(e) =>
-                      setSenderForm((prev) => ({
-                        ...prev,
-                        displayName: e.target.value,
-                      }))
-                    }
-                    placeholder="例如 林深"
-                    className="text-xs"
-                  />
-                </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="sender-name">显示名称（可选）</Label>
+                <Input
+                  id="sender-name"
+                  value={senderForm.displayName}
+                  onChange={(e) =>
+                    setSenderForm((prev) => ({
+                      ...prev,
+                      displayName: e.target.value,
+                    }))
+                  }
+                  placeholder="例如 林深"
+                  className="text-xs"
+                />
               </div>
 
               <Separator />
