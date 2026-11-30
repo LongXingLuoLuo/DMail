@@ -1344,7 +1344,6 @@ export function App() {
               onUpdateSettings={handleUpdateSettings}
               recipientSheetIntent={recipientSheetIntent}
               onConsumeRecipientSheetIntent={() => setRecipientSheetIntent(null)}
-              scheduledCount={scheduledCount}
               appVersion={appVersion}
               checkingUpdate={checkingUpdate}
               updateBusy={updateBusy}

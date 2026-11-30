@@ -324,6 +324,7 @@ export function SidebarRail({
           <TooltipTrigger asChild>
             <button
               type="button"
+              aria-label="设置"
               aria-current={activeView === 'settings' ? 'page' : undefined}
               onClick={() => onSelectView('settings')}
               className={cn(
@@ -343,11 +344,11 @@ export function SidebarRail({
                   activeView === 'settings' ? 'text-foreground' : 'text-muted-foreground'
                 )}
               />
-              {!collapsed && <span className="truncate">发件人与设置</span>}
+              {!collapsed && <span className="truncate">设置</span>}
             </button>
           </TooltipTrigger>
           <TooltipContent side="right" className="flex items-center gap-1.5">
-            <span>发件人与设置</span>
+            <span>设置</span>
             <span className="tabular-mono text-muted-foreground">Ctrl+4</span>
           </TooltipContent>
         </Tooltip>

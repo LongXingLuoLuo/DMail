@@ -9,7 +9,7 @@
 | `hero-workbench-light.png` | 主工作台（浅色主题） | `README.md` 顶部首屏浅色主图 |
 | `hero-workbench-dark.png` | 主工作台（深色主题，同视角） | `README.md` 顶部首屏深色主图（支持 GitHub 自动适配亮/暗主题） |
 | `compose-scheduled.png` | 新建邮件弹窗（居中专注撰写器，展示毫秒级定时控制栏） | `README.md`「界面预览」章节展示 |
-| `settings-sender.png` | 发件人与设置（认证 SMTP 发件人配置） | `README.md`「界面预览」章节展示 |
+| `settings-sender.png` | 设置（认证 SMTP 发件人配置） | `README.md`「界面预览」章节展示 |
 | `delivery-timeline.png` | 已发送详情页（展开精密时序标尺、实际到达时间与 SMTP 简录） | `README.md`「追踪邮件到达时间（可选）」章节展示 |
 
 ## 截图注意事项

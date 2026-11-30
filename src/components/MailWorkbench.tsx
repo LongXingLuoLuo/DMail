@@ -99,7 +99,6 @@ const MODE_META: Record<
   MailWorkbenchProps['mode'],
   {
     title: string
-    subtitle: string
     listboxLabel: string
     emptyTitle: string
     emptyDesc: string
@@ -107,21 +106,18 @@ const MODE_META: Record<
 > = {
   queue: {
     title: '待发队列',
-    subtitle: '毫秒级定时触发 · 本地守护',
     listboxLabel: '待发队列列表',
     emptyTitle: '当前待发队列为空',
     emptyDesc: '按 Ctrl+N 新建定时预约或立即发送邮件',
   },
   sent: {
     title: '已发送',
-    subtitle: '已受理的历史邮件与投递存档',
     listboxLabel: '已发送列表',
     emptyTitle: '暂无已发送记录',
     emptyDesc: '尝试清空搜索关键词或重置筛选条件',
   },
   issues: {
     title: '异常与取消',
-    subtitle: '投递失败、错过窗口、待确认与已取消记录',
     listboxLabel: '异常与取消列表',
     emptyTitle: '暂无异常或取消记录',
     emptyDesc: '当前投递状态正常，或尝试重置搜索与筛选条件',
@@ -1539,18 +1535,10 @@ export function MailWorkbench({
   return (
     <div className="flex h-full min-w-0 flex-col bg-surface">
       {/* Top Panel Title Bar */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-5">
-        <div className="flex min-w-0 items-baseline gap-2.5">
-          <h1 className="shrink-0 text-[15px] font-semibold tracking-tight text-foreground">
-            {modeMeta.title}
-          </h1>
-          <span className="truncate text-xs text-muted-foreground">
-            {modeMeta.subtitle}
-          </span>
-        </div>
-        <span className="shrink-0 tabular-mono text-[11px] text-muted-foreground">
-          {tasks.length} 条记录
-        </span>
+      <header className="flex h-12 shrink-0 items-center border-b border-border bg-surface px-5">
+        <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground">
+          {modeMeta.title}
+        </h1>
       </header>
 
       {/* Resizable Master-Detail Split */}

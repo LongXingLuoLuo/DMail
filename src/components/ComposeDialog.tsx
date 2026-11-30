@@ -22,7 +22,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { badgeVariants } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import {
@@ -404,8 +403,6 @@ export function ComposeDialog({
     !isEditing ||
     tasks.find((t) => t.id === request?.task?.id)?.status === 'scheduled'
 
-  const headerModeBadge = isEditing ? '更新原预约' : '认证 SMTP'
-
   return (
     <>
       <Dialog
@@ -437,7 +434,7 @@ export function ComposeDialog({
         >
           {/* Header */}
           <div className="flex h-12 shrink-0 items-center justify-between border-b border-border/80 px-5">
-            <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex min-w-0 items-center">
               <DialogTitle>
                 {isEditing
                   ? '编辑预约'
@@ -445,13 +442,8 @@ export function ComposeDialog({
                     ? '复制预约'
                     : '新建邮件'}
               </DialogTitle>
-              <DialogDescription
-                className={cn(
-                  badgeVariants({ variant: 'neutral' }),
-                  'shrink-0'
-                )}
-              >
-                {headerModeBadge}
+              <DialogDescription className="sr-only">
+                {isEditing ? '修改待发送预约的内容与触发时间' : '撰写邮件并选择定时预约或立即发送'}
               </DialogDescription>
             </div>
             <div className="flex items-center gap-1">

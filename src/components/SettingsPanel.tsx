@@ -118,7 +118,6 @@ interface SettingsPanelProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>
   recipientSheetIntent: RecipientSheetIntent | null
   onConsumeRecipientSheetIntent: () => void
-  scheduledCount: number
   appVersion: string
   checkingUpdate: boolean
   updateBusy: boolean
@@ -178,7 +177,6 @@ export function SettingsPanel({
   onUpdateSettings,
   recipientSheetIntent,
   onConsumeRecipientSheetIntent,
-  scheduledCount,
   appVersion,
   checkingUpdate,
   updateBusy,
@@ -850,15 +848,10 @@ export function SettingsPanel({
   return (
     <div className="flex h-full flex-col bg-surface">
       {/* Header */}
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-border px-6">
-        <div className="flex min-w-0 items-baseline gap-2.5">
-          <h1 className="shrink-0 text-[15px] font-semibold tracking-tight text-foreground">
-            发件人与设置
-          </h1>
-          <span className="truncate text-xs text-muted-foreground">
-            发件人身份、常用收件人、外观运行、软件更新与快捷键
-          </span>
-        </div>
+      <header className="flex h-12 shrink-0 items-center border-b border-border px-6">
+        <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground">
+          设置
+        </h1>
       </header>
 
       <ScrollArea className="min-h-0 flex-1">
@@ -895,13 +888,8 @@ export function SettingsPanel({
 
             {/* Tab 1: Senders */}
             <TabsContent value="senders" className="mt-6 space-y-4">
-              <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0 flex-1">
-                  <h2 className="text-sm font-semibold text-foreground">发件人配置</h2>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    管理认证 SMTP 发件账号，授权码由 Windows 凭据加密保存
-                  </p>
-                </div>
+              <div className="flex items-center justify-between gap-4">
+                <h2 className="text-sm font-semibold text-foreground">发件人配置</h2>
                 <Button size="sm" className="shrink-0" onClick={() => openSenderSheet()}>
                   <Plus className="h-3.5 w-3.5" />
                   新增发件人
@@ -1014,13 +1002,8 @@ export function SettingsPanel({
 
             {/* Tab 2: Recipients */}
             <TabsContent value="recipients" className="mt-6 space-y-4">
-              <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0 flex-1">
-                  <h2 className="text-sm font-semibold text-foreground">常用收件人</h2>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    管理常用收件人与可选 IMAP 实到追踪配置
-                  </p>
-                </div>
+              <div className="flex items-center justify-between gap-4">
+                <h2 className="text-sm font-semibold text-foreground">常用收件人</h2>
                 <Button size="sm" className="shrink-0" onClick={() => openRecipientSheet()}>
                   <Plus className="h-3.5 w-3.5" />
                   新增收件人
@@ -1132,14 +1115,9 @@ export function SettingsPanel({
             {/* Tab 3: Runtime & Appearance */}
             <TabsContent value="appearance" className="mt-6 space-y-5">
               {/* Theme Switcher */}
-              <Card className="p-5">
+              <Card className="px-5 py-4">
                 <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <h2 className="text-sm font-semibold text-foreground">外观主题</h2>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      选择跟随系统、浅色或深色界面，修改后实时生效
-                    </p>
-                  </div>
+                  <h2 className="text-sm font-semibold text-foreground">外观主题</h2>
 
                   <Tabs
                     value={settings.theme}
@@ -1220,11 +1198,8 @@ export function SettingsPanel({
 
                 <div className="flex items-center justify-between gap-4 px-5 py-4">
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 text-[13px] font-medium text-foreground">
-                      <span>防休眠保护</span>
-                      <Badge variant={settings.wakeLockEnabled ? 'cobalt' : 'secondary'}>
-                        待发 {scheduledCount} 条
-                      </Badge>
+                    <div className="text-[13px] font-medium text-foreground">
+                      防休眠保护
                     </div>
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       队列存在待发任务时阻止系统休眠

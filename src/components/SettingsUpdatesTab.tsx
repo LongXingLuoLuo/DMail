@@ -171,6 +171,9 @@ export function SettingsUpdatesTab({
               <Badge variant="secondary" className="tabular-mono">
                 {formatVersionTag(appVersion)}
               </Badge>
+              <Badge variant="outline" className="text-muted-foreground">
+                MIT
+              </Badge>
               {hasAvailableUpdate ? (
                 <Badge variant="cobalt" className="gap-1">
                   <span className="h-1.5 w-1.5 rounded-full bg-info" />
@@ -186,9 +189,6 @@ export function SettingsUpdatesTab({
                 </Badge>
               ) : null}
             </div>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              检查 GitHub Releases 最新正式版并在应用内安全下载安装
-            </p>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -294,21 +294,9 @@ export function SettingsUpdatesTab({
 
       {/* Local Changelog Timeline */}
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3.5">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <ScrollText className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <h2 className="text-sm font-semibold text-foreground">更新日志</h2>
-            </div>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              记录 DMail 各版本的功能演进、体验优化与问题修复
-            </p>
-          </div>
-          {CHANGELOG_RELEASES.length > 0 && (
-            <span className="shrink-0 tabular-mono text-[11px] text-muted-foreground">
-              共 {CHANGELOG_RELEASES.length} 条版本记录
-            </span>
-          )}
+        <div className="flex items-center gap-2 border-b border-border px-5 py-3.5">
+          <ScrollText className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <h2 className="text-sm font-semibold text-foreground">更新日志</h2>
         </div>
 
         {CHANGELOG_RELEASES.length === 0 ? (
