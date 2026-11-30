@@ -143,9 +143,10 @@ export function ComposeDialog({
 
   const [savingQuickRecipient, setSavingQuickRecipient] = React.useState(false)
 
-  // 日期选择器 & 快捷预设时间 Popover 开关
+  // 日期选择器 & 快捷预设时间菜单开关
   const [datePickerOpen, setDatePickerOpen] = React.useState(false)
   const [presetOpen, setPresetOpen] = React.useState(false)
+  const bodyTextareaRef = React.useRef<HTMLTextAreaElement | null>(null)
 
   // 仅在弹窗打开且为定时发送模式时启用 250ms 实时时钟，关闭或立即模式零定时器开销
   const liveNowMs = useNow(250, open && sendMode === 'scheduled')
@@ -468,6 +469,10 @@ export function ComposeDialog({
       >
         <DialogContent
           hideCloseButton
+          onOpenAutoFocus={(e) => {
+            e.preventDefault()
+            bodyTextareaRef.current?.focus()
+          }}
           onEscapeKeyDown={(e) => {
             if (isDirty) {
               e.preventDefault()
@@ -768,6 +773,7 @@ export function ComposeDialog({
                 )}
               >
                 <Textarea
+                  ref={bodyTextareaRef}
                   value={body}
                   onChange={(e) => {
                     setBody(e.target.value)
@@ -1065,9 +1071,15 @@ export function ComposeDialog({
                       立即发送
                     </>
                   ) : isEditing ? (
-                    '保存修改'
+                    <>
+                      {!submitting && <Clock className="h-3.5 w-3.5" />}
+                      保存修改
+                    </>
                   ) : (
-                    '创建定时预约'
+                    <>
+                      {!submitting && <Clock className="h-3.5 w-3.5" />}
+                      创建定时预约
+                    </>
                   )}
                 </Button>
               </div>
