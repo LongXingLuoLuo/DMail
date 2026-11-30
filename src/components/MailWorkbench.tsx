@@ -1120,76 +1120,6 @@ export function MailWorkbench({
               </section>
             </div>
 
-            {/* Attachments Card (rendered when task includes attachments) */}
-            {taskAttachments.length > 0 && (
-              <section className="min-w-0 overflow-hidden rounded-md border border-border bg-surface">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-panel/60 px-3.5 py-2 text-xs">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                    <Paperclip className="h-3.5 w-3.5 text-muted-foreground" />
-                    <span>附件</span>
-                    <span className="tabular-mono text-[11px] font-normal text-muted-foreground">
-                      · {taskAttachments.length} 个 · 总计 {formatFileSize(totalAttachmentBytes)}
-                    </span>
-                  </span>
-                  <span className="text-[11px] text-muted-foreground">点击打开附件</span>
-                </div>
-                <div className="flex flex-wrap gap-2 p-3">
-                  {taskAttachments.map((att) => {
-                    const displayFileName = maskFileName(att.fileName, privacyMode)
-                    const isCompressedSmaller =
-                      att.compressed && att.originalSizeBytes > att.sizeBytes
-                    const savedPercent = isCompressedSmaller
-                      ? Math.max(
-                          1,
-                          Math.round(
-                            ((att.originalSizeBytes - att.sizeBytes) /
-                              att.originalSizeBytes) *
-                              100
-                          )
-                        )
-                      : 0
-                    const tooltipText = isCompressedSmaller
-                      ? `点击打开 · 已压缩：${formatFileSize(att.originalSizeBytes)} → ${formatFileSize(att.sizeBytes)}（节省 ${savedPercent}%）`
-                      : `点击打开 ${displayFileName}（${formatFileSize(att.sizeBytes)}）`
-
-                    return (
-                      <Tooltip key={att.id}>
-                        <TooltipTrigger asChild>
-                          <button
-                            type="button"
-                            onClick={() => onOpenAttachment(task, att)}
-                            className="group inline-flex max-w-full items-center gap-2 rounded-md border border-border bg-panel/75 px-2.5 py-1.5 text-left transition-colors hover:border-cobalt/40 hover:bg-info-subtle/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-                          >
-                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-border/80 bg-surface text-muted-foreground transition-colors group-hover:border-cobalt/30 group-hover:text-cobalt">
-                              {renderAttachmentTypeIcon(att.fileName, att.mimeType)}
-                            </span>
-                            <span className="min-w-0">
-                              <span className="block max-w-[200px] truncate text-xs font-medium text-foreground">
-                                {displayFileName}
-                              </span>
-                              <span className="mt-0.5 flex items-center gap-1.5 tabular-mono text-[11px] leading-none text-muted-foreground">
-                                <span>{formatFileSize(att.sizeBytes)}</span>
-                                {isCompressedSmaller && (
-                                  <Badge
-                                    variant="success"
-                                    className="px-1 py-0 text-[10px] leading-tight"
-                                  >
-                                    已压缩
-                                  </Badge>
-                                )}
-                              </span>
-                            </span>
-                            <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground/60 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
-                          </button>
-                        </TooltipTrigger>
-                        <TooltipContent>{tooltipText}</TooltipContent>
-                      </Tooltip>
-                    )
-                  })}
-                </div>
-              </section>
-            )}
-
             {/* Block 2: Single-Line Precision Telemetry Summary Bar + Expandable 4-Node Timeline & SMTP Log */}
             <Collapsible open={telemetryOpen} onOpenChange={setTelemetryOpen}>
               <div className="min-w-0 overflow-hidden rounded-md border border-border bg-surface">
@@ -1673,7 +1603,12 @@ export function MailWorkbench({
                   <TooltipContent>复制邮件正文</TooltipContent>
                 </Tooltip>
               </div>
-              <div className="min-h-[160px] select-text whitespace-pre-wrap break-words px-4 py-4 text-[13.5px] leading-7 text-foreground/95">
+              <div
+                className={cn(
+                  'select-text whitespace-pre-wrap break-words px-4 py-4 text-[13.5px] leading-7 text-foreground/95',
+                  taskAttachments.length > 0 ? 'min-h-[88px]' : 'min-h-[160px]'
+                )}
+              >
                 {task.body ? (
                   maskBody(task.body, privacyMode)
                 ) : (
@@ -1681,6 +1616,76 @@ export function MailWorkbench({
                 )}
               </div>
             </section>
+
+            {/* Block 4: Attachments Card (rendered when task includes attachments) */}
+            {taskAttachments.length > 0 && (
+              <section className="min-w-0 overflow-hidden rounded-md border border-border bg-surface">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-panel/60 px-3.5 py-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                    <Paperclip className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span>附件</span>
+                    <span className="tabular-mono text-[11px] font-normal text-muted-foreground">
+                      · {taskAttachments.length} 个 · 总计 {formatFileSize(totalAttachmentBytes)}
+                    </span>
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">点击打开附件</span>
+                </div>
+                <div className="flex flex-wrap gap-2 p-3">
+                  {taskAttachments.map((att) => {
+                    const displayFileName = maskFileName(att.fileName, privacyMode)
+                    const isCompressedSmaller =
+                      att.compressed && att.originalSizeBytes > att.sizeBytes
+                    const savedPercent = isCompressedSmaller
+                      ? Math.max(
+                          1,
+                          Math.round(
+                            ((att.originalSizeBytes - att.sizeBytes) /
+                              att.originalSizeBytes) *
+                              100
+                          )
+                        )
+                      : 0
+                    const tooltipText = isCompressedSmaller
+                      ? `点击打开 · 已压缩：${formatFileSize(att.originalSizeBytes)} → ${formatFileSize(att.sizeBytes)}（节省 ${savedPercent}%）`
+                      : `点击打开 ${displayFileName}（${formatFileSize(att.sizeBytes)}）`
+
+                    return (
+                      <Tooltip key={att.id}>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            onClick={() => onOpenAttachment(task, att)}
+                            className="group inline-flex max-w-full items-center gap-2 rounded-md border border-border bg-panel/75 px-2.5 py-1.5 text-left transition-colors hover:border-cobalt/40 hover:bg-info-subtle/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                          >
+                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-border/80 bg-surface text-muted-foreground transition-colors group-hover:border-cobalt/30 group-hover:text-cobalt">
+                              {renderAttachmentTypeIcon(att.fileName, att.mimeType)}
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block max-w-[200px] truncate text-xs font-medium text-foreground">
+                                {displayFileName}
+                              </span>
+                              <span className="mt-0.5 flex items-center gap-1.5 tabular-mono text-[11px] leading-none text-muted-foreground">
+                                <span>{formatFileSize(att.sizeBytes)}</span>
+                                {isCompressedSmaller && (
+                                  <Badge
+                                    variant="success"
+                                    className="px-1 py-0 text-[10px] leading-tight"
+                                  >
+                                    已压缩
+                                  </Badge>
+                                )}
+                              </span>
+                            </span>
+                            <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground/60 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent>{tooltipText}</TooltipContent>
+                      </Tooltip>
+                    )
+                  })}
+                </div>
+              </section>
+            )}
           </div>
         </ScrollArea>
       </div>
