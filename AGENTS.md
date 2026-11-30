@@ -6,3 +6,4 @@
 - 决策地图和开发工作票据存放于 `.scratch/dmail/`。
 - GitHub 调研默认仅在对话中呈现，不自动创建研究报告、缓存或比较文件。
 - 创建任何交互组件前，须遵循 [UI 组件复用规则](docs/ui-component-reuse.md)。新增组件库前须说明原因、兼容性和影响，并等待确认。
+- 当改动涉及前端主工作台、撰写器、时序详情或设置页等 README 展示页面的显著视觉/交互变化时，构建通过后须运行 `npm run screenshots:readme -- --build`（或 `--only=...`，默认开启脱敏模式）自动更新受影响的 `docs/images/*.png` 截图，并按 [README 截图自动化维护指南](docs/images/capture-guide.md) 看图核对无异常后一并提交。

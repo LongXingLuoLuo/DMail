@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "screenshots:readme": "node scripts/capture-readme-screenshots.mjs",
     "tauri": "tauri",
     "build:imap-viewer": "cargo build --manifest-path src-tauri/Cargo.toml --release --bin dmail-imap-viewer"
   },
