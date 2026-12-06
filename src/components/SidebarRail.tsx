@@ -159,21 +159,28 @@ export function SidebarRail({
   return (
     <aside
       className={cn(
-        'flex h-full shrink-0 flex-col border-r border-border bg-background transition-[width] duration-200 select-none',
-        collapsed ? 'w-[56px]' : 'w-[216px]'
+        'flex h-full shrink-0 flex-col bg-background transition-[width] duration-200 select-none',
+        collapsed ? 'w-[58px]' : 'w-[216px]'
       )}
     >
-      {/* Brand header — height aligns with MailWorkbench header (h-12) */}
+      {/* Brand header — drag-enabled, borderless */}
       <div
+        data-tauri-drag-region
         className={cn(
-          'flex h-12 shrink-0 items-center border-b border-border',
-          collapsed ? 'justify-center px-2' : 'justify-between px-3.5'
+          'flex h-14 shrink-0 items-center pt-1',
+          collapsed ? 'justify-center px-2' : 'justify-between px-4'
         )}
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div
+          data-tauri-drag-region
+          className="flex min-w-0 items-center gap-2.5"
+        >
           <SidebarBrandMark />
           {!collapsed && (
-            <span className="truncate text-[14px] font-semibold tracking-tight text-foreground">
+            <span
+              data-tauri-drag-region
+              className="truncate text-[14px] font-semibold tracking-tight text-foreground"
+            >
               DMail
             </span>
           )}
@@ -185,7 +192,7 @@ export function SidebarRail({
                 type="button"
                 onClick={onToggleCollapse}
                 aria-label="收起导航栏"
-                className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                className="rounded-[7px] p-1.5 text-zinc-400 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:text-zinc-500 dark:hover:bg-white/[0.06] dark:hover:text-foreground"
               >
                 <PanelLeftClose className="h-4 w-4" />
               </button>
@@ -197,14 +204,14 @@ export function SidebarRail({
 
       {/* Collapsed expand trigger — anchored in top region directly beneath brand mark */}
       {collapsed && (
-        <div className="px-2 pt-2.5">
+        <div className="px-2 pb-1">
           <Tooltip>
             <TooltipTrigger asChild>
               <button
                 type="button"
                 onClick={onToggleCollapse}
                 aria-label="展开导航栏"
-                className="flex h-8 w-full items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                className="flex h-8 w-full items-center justify-center rounded-[8px] text-zinc-400 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:text-zinc-500 dark:hover:bg-white/[0.06] dark:hover:text-foreground"
               >
                 <PanelLeftOpen className="h-4 w-4" />
               </button>
@@ -214,15 +221,15 @@ export function SidebarRail({
         </div>
       )}
 
-      {/* Primary Compose CTA */}
-      <div className={cn('px-2.5 pt-3 pb-2', collapsed && 'px-2 pt-1.5')}>
+      {/* Primary Compose CTA — crisp brand cobalt focal point */}
+      <div className={cn('px-3 pt-1 pb-3', collapsed && 'px-2 pt-1 pb-2')}>
         {collapsed ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
-                variant="default"
+                variant="cobalt"
                 size="icon"
-                className="h-8 w-full"
+                className="h-9 w-full rounded-[8px] shadow-[0_1px_2px_rgba(37,99,235,0.22)]"
                 onClick={onOpenCompose}
                 aria-label="新建邮件"
               >
@@ -230,33 +237,28 @@ export function SidebarRail({
               </Button>
             </TooltipTrigger>
             <TooltipContent side="right">
-              新建邮件 <span className="ml-1 tabular-mono text-muted-foreground">Ctrl+N</span>
+              新建邮件 <span className="ml-1 text-zinc-400">Ctrl+N</span>
             </TooltipContent>
           </Tooltip>
         ) : (
           <Button
-            variant="default"
-            className="h-8 w-full justify-between px-3"
+            variant="cobalt"
+            className="h-9 w-full justify-between rounded-[8px] px-3 text-[13px] font-medium shadow-[0_1px_2px_rgba(37,99,235,0.22)]"
             onClick={onOpenCompose}
           >
-            <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-2">
               <Plus className="h-3.5 w-3.5" />
               新建邮件
             </span>
-            <kbd className="rounded bg-primary-foreground/15 px-1.5 py-0.5 tabular-mono text-[11px] font-normal leading-none text-primary-foreground/85">
+            <span className="text-[11px] font-normal text-white/75">
               Ctrl+N
-            </kbd>
+            </span>
           </Button>
         )}
       </div>
 
       {/* Main Nav — 3 mutually exclusive buckets */}
-      {!collapsed && (
-        <div className="px-3.5 pt-2 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground/80">
-          工作台
-        </div>
-      )}
-      <nav aria-label="主导航" className={cn('space-y-0.5 px-2', collapsed && 'pt-1')}>
+      <nav aria-label="主导航" className={cn('space-y-0.5 px-2.5', collapsed && 'px-2 pt-0.5')}>
         {navItems.map((item) => {
           const Icon = item.icon
           const active = activeView === item.id
@@ -267,20 +269,19 @@ export function SidebarRail({
               aria-current={active ? 'page' : undefined}
               onClick={() => onSelectView(item.id)}
               className={cn(
-                'relative flex h-8 w-full items-center rounded-md text-[13px] transition-colors',
+                'relative flex h-[34px] w-full items-center rounded-[8px] text-[13px] transition-colors',
                 collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
                 active
-                  ? 'bg-secondary font-medium text-foreground'
-                  : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
+                  ? 'bg-[#EFF6FF] font-medium text-[#18181B] dark:bg-blue-500/[0.14] dark:text-[#FAFAFA]'
+                  : 'text-zinc-600 hover:bg-black/[0.04] hover:text-[#18181B] dark:text-zinc-400 dark:hover:bg-white/[0.05] dark:hover:text-[#FAFAFA]'
               )}
             >
-              {active && (
-                <span className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-cobalt" />
-              )}
               <Icon
                 className={cn(
                   'h-4 w-4 shrink-0',
-                  active ? 'text-foreground' : 'text-muted-foreground'
+                  active
+                    ? 'text-cobalt'
+                    : 'text-zinc-500 dark:text-zinc-400'
                 )}
               />
               {!collapsed && (
@@ -288,12 +289,12 @@ export function SidebarRail({
                   <span className="truncate">{item.label}</span>
                   <span
                     className={cn(
-                      'ml-auto shrink-0 tabular-mono text-[11px]',
+                      'ml-auto shrink-0 tabular-nums',
                       item.badgeTone === 'cobalt'
-                        ? 'rounded-full border border-cobalt/20 bg-info-subtle px-1.5 py-0.5 font-medium leading-none text-cobalt'
+                        ? 'rounded-full bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium leading-none text-cobalt dark:bg-blue-500/15 dark:text-blue-300'
                         : item.badgeTone === 'danger'
-                          ? 'rounded-full border border-danger/25 bg-danger-subtle px-1.5 py-0.5 font-medium leading-none text-danger-foreground'
-                          : 'text-muted-foreground'
+                          ? 'rounded-full bg-red-50 px-1.5 py-0.5 text-[11px] font-medium leading-none text-red-600 dark:bg-red-500/15 dark:text-red-300'
+                          : 'text-[12px] text-zinc-400 dark:text-zinc-500'
                     )}
                   >
                     {item.count}
@@ -314,7 +315,7 @@ export function SidebarRail({
                   {item.label}
                   {collapsed ? ` (${item.count})` : ''}
                 </span>
-                <span className="tabular-mono text-muted-foreground">{item.shortcut}</span>
+                <span className="text-zinc-400">{item.shortcut}</span>
               </TooltipContent>
             </Tooltip>
           )
@@ -322,7 +323,7 @@ export function SidebarRail({
       </nav>
 
       {/* Bottom Settings */}
-      <div className="mt-auto px-2 pb-2">
+      <div className={cn('mt-auto px-2.5 pb-1.5', collapsed && 'px-2')}>
         <Tooltip delayDuration={collapsed ? 200 : 500}>
           <TooltipTrigger asChild>
             <button
@@ -331,20 +332,19 @@ export function SidebarRail({
               aria-current={activeView === 'settings' ? 'page' : undefined}
               onClick={() => onSelectView('settings')}
               className={cn(
-                'relative flex h-8 w-full items-center rounded-md text-[13px] transition-colors',
+                'relative flex h-[34px] w-full items-center rounded-[8px] text-[13px] transition-colors',
                 collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
                 activeView === 'settings'
-                  ? 'bg-secondary font-medium text-foreground'
-                  : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
+                  ? 'bg-[#EFF6FF] font-medium text-[#18181B] dark:bg-blue-500/[0.14] dark:text-[#FAFAFA]'
+                  : 'text-zinc-600 hover:bg-black/[0.04] hover:text-[#18181B] dark:text-zinc-400 dark:hover:bg-white/[0.05] dark:hover:text-[#FAFAFA]'
               )}
             >
-              {activeView === 'settings' && (
-                <span className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-cobalt" />
-              )}
               <Settings2
                 className={cn(
                   'h-4 w-4 shrink-0',
-                  activeView === 'settings' ? 'text-foreground' : 'text-muted-foreground'
+                  activeView === 'settings'
+                    ? 'text-cobalt'
+                    : 'text-zinc-500 dark:text-zinc-400'
                 )}
               />
               {!collapsed && <span className="truncate">设置</span>}
@@ -352,12 +352,12 @@ export function SidebarRail({
           </TooltipTrigger>
           <TooltipContent side="right" className="flex items-center gap-1.5">
             <span>设置</span>
-            <span className="tabular-mono text-muted-foreground">Ctrl+4</span>
+            <span className="text-zinc-400">Ctrl+4</span>
           </TooltipContent>
         </Tooltip>
       </div>
 
-      {/* Engine Heartbeat Footer */}
+      {/* Minimal single-line Engine Heartbeat Footer (borderless) */}
       <Tooltip>
         <TooltipTrigger asChild>
           <div
@@ -365,47 +365,41 @@ export function SidebarRail({
             aria-label="本地发信引擎状态"
             tabIndex={0}
             className={cn(
-              'border-t border-border focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+              'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
               collapsed
-                ? 'flex flex-col items-center gap-1.5 px-1 py-3'
-                : 'px-3.5 py-2.5'
+                ? 'flex flex-col items-center gap-1.5 px-1 pb-3 pt-2'
+                : 'px-4 pb-3.5 pt-2'
             )}
           >
             {collapsed ? (
               <>
-                <span aria-hidden="true" className={cn('h-2 w-2 rounded-full', statusDotClass)} />
-                <span className="tabular-mono text-[11px] leading-none text-muted-foreground">
+                <span aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full', statusDotClass)} />
+                <span className="tabular-nums text-[10px] leading-none text-zinc-400 dark:text-zinc-500">
                   {formatClockHMS(localNowMs).slice(0, 5)}
                 </span>
                 {privacyMode && (
-                  <EyeOff aria-hidden="true" className="h-3.5 w-3.5 text-cobalt" />
+                  <EyeOff aria-hidden="true" className="h-3 w-3 text-cobalt" />
                 )}
               </>
             ) : (
-              <>
-                <div className="flex items-center gap-1.5 text-[11px]">
-                  <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', statusDotClass)} />
-                  <span
-                    className={cn(
-                      'truncate font-medium',
-                      engineReady ? 'text-foreground' : 'text-danger-foreground'
-                    )}
-                  >
-                    {engineReady ? '本地发信引擎就绪' : '本地发信引擎异常'}
-                  </span>
-                  <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                    {privacyMode && (
-                      <EyeOff aria-hidden="true" className="h-3.5 w-3.5 text-cobalt" />
-                    )}
-                    {wakeIcon}
-                  </span>
-                </div>
-
-                <div className="mt-1 flex items-center justify-between tabular-mono text-[11px] text-muted-foreground">
-                  <span>{formatClockHMS(localNowMs)}</span>
-                  <span className="text-muted-foreground/80">{offsetLabel}</span>
-                </div>
-              </>
+              <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 dark:text-zinc-500">
+                <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', statusDotClass)} />
+                <span
+                  className={cn(
+                    'truncate',
+                    !engineReady && 'font-medium text-danger-foreground'
+                  )}
+                >
+                  {engineReady ? '引擎就绪' : '引擎异常'}
+                </span>
+                <span className="ml-auto flex shrink-0 items-center gap-1.5 tabular-nums">
+                  <span>{formatClockHMS(localNowMs).slice(0, 5)}</span>
+                  {privacyMode && (
+                    <EyeOff aria-hidden="true" className="h-3 w-3 text-cobalt" />
+                  )}
+                  {wakeIcon}
+                </span>
+              </div>
             )}
           </div>
         </TooltipTrigger>
@@ -425,6 +419,9 @@ export function SidebarRail({
               : wakeLockEnabled
                 ? '防休眠已开启（待命）'
                 : '防休眠已关闭'}
+          </div>
+          <div className="tabular-nums text-[11px] text-muted-foreground">
+            {formatClockHMS(localNowMs)} ({offsetLabel})
           </div>
           {privacyMode && (
             <div className="text-[11px] font-medium text-cobalt">

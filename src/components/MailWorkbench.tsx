@@ -14,12 +14,16 @@ import {
   Inbox,
   Info,
   Loader2,
+  MailCheck,
   Paperclip,
+  Radio,
   RefreshCw,
   Search,
   Send,
+  Server,
   SlidersHorizontal,
   Terminal,
+  Timer,
   Trash2,
   User,
   X,
@@ -27,8 +31,8 @@ import {
   Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { WindowControls } from '@/components/WindowControls'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge, badgeVariants } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
@@ -166,6 +170,103 @@ const IMAP_FILTER_OPTIONS: Array<{
   { value: 'unverified', label: '未核验' },
 ]
 
+function formatCompactRowTime(ts: number, nowMs: number): string {
+  const date = new Date(ts)
+  const now = new Date(nowMs)
+  const hh = String(date.getHours()).padStart(2, '0')
+  const mm = String(date.getMinutes()).padStart(2, '0')
+  if (
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  ) {
+    return `${hh}:${mm}`
+  }
+  const mo = String(date.getMonth() + 1).padStart(2, '0')
+  const dd = String(date.getDate()).padStart(2, '0')
+  return `${mo}-${dd} ${hh}:${mm}`
+}
+
+const NEUTRAL_TAG_CLASS =
+  'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border-0 bg-[#F4F4F5] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[#71717A] dark:bg-zinc-800/80 dark:text-zinc-400'
+
+const ICE_BLUE_TAG_CLASS =
+  'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border-0 bg-blue-50/90 px-1.5 py-0.5 text-[11px] font-medium leading-none text-blue-600 dark:bg-blue-500/15 dark:text-blue-300'
+
+const STATUS_SOFT_PILL_CLASS: Record<MailTask['status'], string> = {
+  accepted:
+    'bg-emerald-50/85 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
+  scheduled:
+    'bg-blue-50/90 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300',
+  sending:
+    'bg-blue-50/90 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300',
+  failed: 'bg-red-50/90 text-red-600 dark:bg-red-500/15 dark:text-red-300',
+  missed:
+    'bg-amber-50/90 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300',
+  uncertain:
+    'bg-amber-50/90 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300',
+  cancelled:
+    'bg-[#F4F4F5] text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-300',
+}
+
+type DriftTone = 'excellent' | 'moderate' | 'high'
+
+function getDriftTone(kind: 'sec' | 'ms', value: number): DriftTone {
+  const abs = Math.abs(value)
+  if (kind === 'sec') {
+    if (abs <= 2) return 'excellent'
+    if (abs <= 5) return 'moderate'
+    return 'high'
+  }
+  if (abs <= 100) return 'excellent'
+  if (abs <= 500) return 'moderate'
+  return 'high'
+}
+
+const DRIFT_BADGE_TONE_CLASS: Record<DriftTone, string> = {
+  excellent:
+    'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
+  moderate:
+    'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300',
+  high: 'bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300',
+}
+
+const DRIFT_TEXT_TONE_CLASS: Record<DriftTone, string> = {
+  excellent: 'text-emerald-600 dark:text-emerald-400',
+  moderate: 'text-amber-600 dark:text-amber-400',
+  high: 'text-red-600 dark:text-red-400',
+}
+
+function resolveTaskDriftMetric(task: MailTask): {
+  kind: 'sec' | 'ms'
+  compactLabel: string
+  tone: DriftTone
+  tooltip: string
+} | null {
+  if (task.status !== 'accepted') return null
+  const arrivalDriftSec = getTaskArrivalDriftSec(task)
+  if (task.imapStatus === 'found' && typeof arrivalDriftSec === 'number') {
+    const compactLabel = formatSignedSec(arrivalDriftSec).replace(/\s+/g, '')
+    return {
+      kind: 'sec',
+      compactLabel,
+      tone: getDriftTone('sec', arrivalDriftSec),
+      tooltip: `实际到达偏差 ${compactLabel}`,
+    }
+  }
+  const triggerDriftMs = getTaskTriggerDriftMs(task)
+  if (typeof triggerDriftMs === 'number') {
+    const compactLabel = formatSignedMs(triggerDriftMs).replace(/\s+/g, '')
+    return {
+      kind: 'ms',
+      compactLabel,
+      tone: getDriftTone('ms', triggerDriftMs),
+      tooltip: `触发偏差 ${compactLabel}`,
+    }
+  }
+  return null
+}
+
 function getInitialMonogram(name?: string, email?: string): string {
   const trimmedName = name?.trim()
   if (trimmedName) {
@@ -177,6 +278,18 @@ function getInitialMonogram(name?: string, email?: string): string {
   }
   return 'M'
 }
+
+const DRIFT_RAIL_TONE_CLASS: Record<DriftTone, string> = {
+  excellent: 'bg-emerald-500/80',
+  moderate: 'bg-amber-500/80',
+  high: 'bg-red-500/80',
+}
+
+const INSPECTOR_ACTION_BTN_CLASS =
+  'rounded-[7px] bg-zinc-100/75 text-zinc-700 hover:bg-zinc-200/80 hover:text-zinc-900 dark:bg-white/[0.06] dark:text-zinc-200 dark:hover:bg-white/[0.1] dark:hover:text-white'
+
+const INSPECTOR_DANGER_BTN_CLASS =
+  'rounded-[7px] bg-zinc-100/75 text-zinc-600 hover:bg-red-50 hover:text-red-600 dark:bg-white/[0.06] dark:text-zinc-300 dark:hover:bg-red-500/15 dark:hover:text-red-400'
 
 function renderAttachmentTypeIcon(fileName: string, mimeType: string) {
   const lowerMime = mimeType.toLowerCase()
@@ -363,50 +476,42 @@ export function MailWorkbench({
     return { profile, currentlyEnabled }
   }
 
-  const renderRowMetric = (task: MailTask) => {
+  const renderRowTime = (task: MailTask) => {
     if (task.status === 'scheduled') {
       const diff = getTaskBaseTimestamp(task) - effectiveNowMs
-      const urgent = diff > 0 && diff <= 60_000
       return (
-        <span
-          className={cn(
-            'shrink-0 tabular-mono text-[11px] font-medium',
-            urgent ? 'text-cobalt' : 'text-foreground/85'
-          )}
-        >
+        <span className="shrink-0 tabular-nums text-[12px] font-medium text-cobalt">
           {formatCountdown(diff)}
         </span>
       )
     }
     if (task.status === 'sending') {
       return (
-        <span className="shrink-0 tabular-mono text-[11px] font-medium text-cobalt">
+        <span className="shrink-0 text-[12px] font-medium text-cobalt">
           投递中…
         </span>
       )
     }
-    if (task.status === 'accepted') {
-      const triggerDriftMs = getTaskTriggerDriftMs(task)
-      const arrivalDriftSec = getTaskArrivalDriftSec(task)
-      const drift =
-        typeof triggerDriftMs === 'number'
-          ? formatSignedMs(triggerDriftMs).replace(' ', '')
-          : '立即'
-      const arrival =
-        task.imapStatus === 'found' && typeof arrivalDriftSec === 'number'
-          ? formatSignedSec(arrivalDriftSec).replace(' ', '')
-          : task.imapStatus === 'polling'
-            ? '轮询中'
-            : '未知'
-      return (
-        <span className="shrink-0 tabular-mono text-[11px] text-muted-foreground">
-          {drift} / {arrival}
-        </span>
-      )
-    }
+    const ts = getTaskBaseTimestamp(task)
     return (
-      <span className="shrink-0 text-[11px] text-muted-foreground">
-        {STATUS_META[task.status].label}
+      <span className="shrink-0 tabular-nums text-[12px] text-[#A1A1AA] dark:text-zinc-500">
+        {formatCompactRowTime(ts, effectiveNowMs)}
+      </span>
+    )
+  }
+
+  const renderRowDriftBadge = (task: MailTask) => {
+    const metric = resolveTaskDriftMetric(task)
+    if (!metric) return null
+    return (
+      <span
+        title={metric.tooltip}
+        className={cn(
+          'shrink-0 tabular-nums rounded-[5px] px-1.5 py-0.5 text-[11px] font-semibold leading-none',
+          DRIFT_BADGE_TONE_CLASS[metric.tone]
+        )}
+      >
+        {metric.compactLabel}
       </span>
     )
   }
@@ -468,9 +573,8 @@ export function MailWorkbench({
           <TooltipTrigger asChild>
             <span
               className={cn(
-                badgeVariants({ variant: 'cobalt' }),
-                'shrink-0 whitespace-nowrap',
-                compact ? 'gap-0.5 px-1.5 py-0.5 text-[10px]' : 'gap-1 px-1.5 py-0.5'
+                NEUTRAL_TAG_CLASS,
+                compact ? 'gap-0.5 text-[10px]' : 'gap-1'
               )}
             >
               <Zap className="h-2.5 w-2.5 shrink-0" />
@@ -484,11 +588,6 @@ export function MailWorkbench({
       ) : null
     const imapFolderLabel = task.imapFolder
       ? formatImapFolderLabel(task.imapFolder)
-      : undefined
-    const compactFolderLabel = task.imapFolder
-      ? task.imapFolder.trim().toLowerCase() === 'inbox'
-        ? 'INBOX'
-        : imapFolderLabel
       : undefined
 
     const abnormalDescription = (() => {
@@ -641,106 +740,218 @@ export function MailWorkbench({
       0
     )
 
+    const precisionRailClass = (() => {
+      if (task.status === 'accepted') {
+        if (hasActualArrival && typeof arrivalDriftSec === 'number') {
+          return DRIFT_RAIL_TONE_CLASS[getDriftTone('sec', arrivalDriftSec)]
+        }
+        if (typeof triggerDriftMs === 'number') {
+          return DRIFT_RAIL_TONE_CLASS[getDriftTone('ms', triggerDriftMs)]
+        }
+        return 'bg-emerald-500/80'
+      }
+      if (task.status === 'scheduled' || task.status === 'sending') {
+        return 'bg-cobalt/80'
+      }
+      if (task.status === 'failed') {
+        return 'bg-red-500/80'
+      }
+      if (task.status === 'missed' || task.status === 'uncertain') {
+        return 'bg-amber-500/80'
+      }
+      return 'bg-zinc-300 dark:bg-zinc-600'
+    })()
+
     const renderTelemetrySummary = () => {
       if (task.status === 'accepted') {
-        if (hasActualArrival && typeof task.imapReceivedAt === 'number') {
-          return (
-            <>
-              <span className="tabular-mono font-semibold text-cobalt">
-                实到 {formatClockHMS(task.imapReceivedAt)}
-              </span>
-              <span className="tabular-mono text-[11px] font-medium text-foreground/85">
-                (
-                {typeof arrivalDriftSec === 'number'
-                  ? formatSignedSec(arrivalDriftSec)
-                  : '已核验'}
-                )
-              </span>
-              <span aria-hidden="true" className="text-border">
-                ·
-              </span>
-              <span className="tabular-mono text-muted-foreground">
-                {typeof triggerDriftMs === 'number'
-                  ? `触发 ${formatSignedMs(triggerDriftMs)}`
-                  : '立即触发'}
-              </span>
-              <span aria-hidden="true" className="text-border">
-                ·
-              </span>
-              <span className="tabular-mono text-muted-foreground">
-                SMTP {smtpDurationMs ?? 0} ms
-              </span>
-              {renderPreconnectedBadge(true)}
-            </>
-          )
-        }
+        const hasArrivalDrift =
+          hasActualArrival &&
+          typeof task.imapReceivedAt === 'number' &&
+          typeof arrivalDriftSec === 'number'
+        const hasTriggerDrift = typeof triggerDriftMs === 'number'
+        const heroValue = hasArrivalDrift
+          ? formatSignedSec(arrivalDriftSec!).replace(/\s+/g, '')
+          : hasTriggerDrift
+            ? formatSignedMs(triggerDriftMs!).replace(/\s+/g, '')
+            : '立即'
+        const heroLabel = hasArrivalDrift
+          ? '实到偏差'
+          : hasTriggerDrift
+            ? '触发偏差'
+            : '已受理'
+        const heroToneClass = hasArrivalDrift
+          ? DRIFT_TEXT_TONE_CLASS[getDriftTone('sec', arrivalDriftSec!)]
+          : hasTriggerDrift
+            ? DRIFT_TEXT_TONE_CLASS[getDriftTone('ms', triggerDriftMs!)]
+            : 'text-emerald-600 dark:text-emerald-400'
+        const arrivalTimeDisplay =
+          hasActualArrival && typeof task.imapReceivedAt === 'number'
+            ? formatDatePart(baseTs) === formatDatePart(task.imapReceivedAt)
+              ? formatClockHMS(task.imapReceivedAt)
+              : formatDateTimeSec(task.imapReceivedAt)
+            : null
 
         return (
-          <>
-            <span className="tabular-mono font-medium text-foreground">
-              {typeof triggerDriftMs === 'number'
-                ? `触发 ${formatSignedMs(triggerDriftMs)}`
-                : '立即触发'}
-            </span>
-            {typeof triggerDriftMs === 'number' && (
+          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">
+            {/* Hero Metric */}
+            <span className="flex shrink-0 flex-col items-start leading-none">
               <span
                 className={cn(
-                  'text-[11px] font-medium',
-                  triggerOk ? 'text-success-foreground' : 'text-warning-foreground'
+                  'tabular-nums text-[22px] font-bold tracking-tight',
+                  heroToneClass
                 )}
               >
-                {triggerOk ? '(达标)' : '(超 100ms)'}
+                {heroValue}
               </span>
-            )}
-            <span aria-hidden="true" className="text-border">
-              ·
-            </span>
-            <span className="tabular-mono text-muted-foreground">
-              SMTP {smtpDurationMs ?? 0} ms
-            </span>
-            {renderPreconnectedBadge(true)}
-            <span aria-hidden="true" className="text-border">
-              ·
-            </span>
-            {task.imapStatus === 'polling' ? (
-              <span className="inline-flex items-center gap-1 text-cobalt">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                入箱 轮询中
+              <span className="mt-1 text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
+                {heroLabel}
               </span>
-            ) : (
-              <span className="text-muted-foreground">入箱 未知</span>
-            )}
-          </>
+            </span>
+
+            <span
+              aria-hidden="true"
+              className="hidden h-8 w-px shrink-0 bg-black/[0.07] dark:bg-white/[0.08] sm:inline-block"
+            />
+
+            {/* Single-Source Two-Row Time Flow & Technical Telemetry */}
+            <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+              {/* Row 1: Time Flow (Scheduled/Submitted -> Actual Arrival) */}
+              <span className="flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-1 text-[12px]">
+                <span className="inline-flex items-center gap-1.5 text-zinc-600 dark:text-zinc-300">
+                  <Clock
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500"
+                  />
+                  <span className="text-zinc-400 dark:text-zinc-500">
+                    {task.mode === 'scheduled' ? '预约' : '提交'}
+                  </span>
+                  <span className="tabular-nums font-medium text-foreground">
+                    {formatDateTimeMs(baseTs)}
+                  </span>
+                </span>
+
+                <span className="inline-flex items-center gap-1.5">
+                  <MailCheck
+                    aria-hidden="true"
+                    className={cn(
+                      'h-3.5 w-3.5 shrink-0',
+                      hasActualArrival
+                        ? 'text-emerald-500 dark:text-emerald-400'
+                        : 'text-zinc-400 dark:text-zinc-500'
+                    )}
+                  />
+                  <span className="text-zinc-400 dark:text-zinc-500">实际到达</span>
+                  {arrivalTimeDisplay ? (
+                    <span className="tabular-nums font-semibold text-foreground">
+                      {arrivalTimeDisplay}
+                    </span>
+                  ) : task.imapStatus === 'polling' ? (
+                    <span className="inline-flex items-center gap-1 font-medium text-cobalt">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      轮询中…
+                    </span>
+                  ) : currentlyEnabled ? (
+                    <span className="font-medium text-zinc-500 dark:text-zinc-400">
+                      {isRequerying ? '检索中…' : '未知'}
+                    </span>
+                  ) : (
+                    <span className="text-zinc-400 dark:text-zinc-500">
+                      未启用 IMAP
+                    </span>
+                  )}
+                </span>
+              </span>
+
+              {/* Row 2: Technical Metrics (each appears once) */}
+              <span className="flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+                <span className="inline-flex items-center gap-1 tabular-nums">
+                  <Zap
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500"
+                  />
+                  {hasTriggerDrift
+                    ? `触发 ${formatSignedMs(triggerDriftMs!)}`
+                    : '立即触发'}
+                </span>
+                <span className="inline-flex items-center gap-1 tabular-nums">
+                  <Timer
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500"
+                  />
+                  SMTP {smtpDurationMs ?? 0} ms
+                </span>
+                {imapFolderLabel && (
+                  <span
+                    title={task.imapFolder}
+                    className="inline-flex items-center gap-1 truncate"
+                  >
+                    <FolderOpen
+                      aria-hidden="true"
+                      className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500"
+                    />
+                    {imapFolderLabel}
+                  </span>
+                )}
+                {renderPreconnectedBadge(true)}
+              </span>
+            </span>
+          </span>
         )
       }
 
       if (task.status === 'scheduled') {
         return (
-          <>
-            <span className="tabular-mono font-medium text-cobalt">
-              待触发 (距 {formatCountdown(baseTs - effectiveNowMs)})
+          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">
+            <span className="flex shrink-0 flex-col items-start leading-none">
+              <span className="tabular-nums text-[20px] font-bold tracking-tight text-cobalt">
+                {formatCountdown(baseTs - effectiveNowMs)}
+              </span>
+              <span className="mt-1 text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
+                距触发
+              </span>
             </span>
-            <span aria-hidden="true" className="text-border">
-              ·
+            <span
+              aria-hidden="true"
+              className="hidden h-7 w-px shrink-0 bg-black/[0.07] dark:bg-white/[0.08] sm:inline-block"
+            />
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-zinc-500 dark:text-zinc-400">
+              <span className="inline-flex items-center gap-1.5">
+                <Clock
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500"
+                />
+                <span className="text-zinc-400 dark:text-zinc-500">预约</span>
+                <span className="tabular-nums font-medium text-foreground">
+                  {formatDateTimeMs(baseTs)}
+                </span>
+              </span>
+              <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
+                ·
+              </span>
+              <span>{currentlyEnabled ? 'IMAP 已就绪' : '仅发信'}</span>
             </span>
-            <span className="text-muted-foreground">
-              {currentlyEnabled ? 'IMAP 已就绪' : '仅发信'}
-            </span>
-          </>
+          </span>
         )
       }
 
       if (task.status === 'sending') {
         return (
-          <>
+          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+            <span
+              className={cn(
+                'h-1.5 w-1.5 shrink-0 rounded-full',
+                summaryDotClass
+              )}
+            />
             <span className="font-medium text-cobalt">投递中…</span>
-            <span aria-hidden="true" className="text-border">
+            <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
               ·
             </span>
-            <span className="truncate tabular-mono text-muted-foreground">
-              {compactRouteText}
+            <span className="inline-flex items-center gap-1.5 text-zinc-500 dark:text-zinc-400">
+              <Clock aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+              <span className="tabular-nums">{formatDateTimeMs(baseTs)}</span>
             </span>
-          </>
+          </span>
         )
       }
 
@@ -756,59 +967,76 @@ export function MailWorkbench({
               : '触发前已主动取消'
 
       return (
-        <>
-          <span
-            className={cn(
-              'font-medium',
-              task.status === 'failed'
-                ? 'text-danger-foreground'
-                : task.status === 'missed' || task.status === 'uncertain'
-                  ? 'text-warning-foreground'
-                  : 'text-muted-foreground'
+        <span className="flex min-w-0 flex-1 flex-col gap-1 text-xs">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span
+              className={cn(
+                'h-1.5 w-1.5 shrink-0 rounded-full',
+                summaryDotClass
+              )}
+            />
+            <span
+              className={cn(
+                'font-medium',
+                task.status === 'failed'
+                  ? 'text-danger-foreground'
+                  : task.status === 'missed' || task.status === 'uncertain'
+                    ? 'text-warning-foreground'
+                    : 'text-zinc-500 dark:text-zinc-400'
+              )}
+            >
+              {issueSummary}
+            </span>
+            {typeof smtpDurationMs === 'number' && smtpDurationMs > 0 && (
+              <>
+                <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
+                  ·
+                </span>
+                <span className="inline-flex items-center gap-1 tabular-nums text-zinc-500 dark:text-zinc-400">
+                  <Timer aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                  耗时 {smtpDurationMs} ms
+                </span>
+              </>
             )}
-          >
-            {issueSummary}
           </span>
-          {typeof smtpDurationMs === 'number' && smtpDurationMs > 0 && (
-            <>
-              <span aria-hidden="true" className="text-border">
-                ·
-              </span>
-              <span className="tabular-mono text-muted-foreground">
-                耗时 {smtpDurationMs} ms
-              </span>
-            </>
-          )}
-        </>
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 dark:text-zinc-500">
+            <Clock aria-hidden="true" className="h-3 w-3 shrink-0" />
+            <span>{task.mode === 'scheduled' ? '预约' : '提交'}</span>
+            <span className="tabular-nums">{formatDateTimeMs(baseTs)}</span>
+          </span>
+        </span>
       )
     }
 
     return (
       <div className="flex h-full min-w-0 flex-col bg-surface">
-        {/* Top Action Bar — strictly single-line h-12 */}
-        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+        {/* Top Action Bar — soft tinted status pill + task ID + subtle tinted action buttons */}
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 px-6">
           <div className="flex min-w-0 items-center gap-2 overflow-hidden">
-            <Badge
-              variant={meta.badgeVariant}
-              className="shrink-0 gap-1.5 whitespace-nowrap px-2 py-1"
+            <span
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium leading-none',
+                STATUS_SOFT_PILL_CLASS[task.status]
+              )}
             >
               <span className={cn('h-1.5 w-1.5 rounded-full', meta.dotClass)} />
               {meta.label}
-            </Badge>
-            {task.status === 'scheduled' && (
-              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-mono text-xs font-medium text-cobalt">
-                <Clock className="h-3.5 w-3.5 shrink-0" />
-                距触发 {formatCountdown(baseTs - effectiveNowMs)}
-              </span>
-            )}
+            </span>
+            <span
+              title={`任务 ID: ${task.id}`}
+              className="shrink-0 select-text tabular-nums text-[11px] text-[#A1A1AA] dark:text-zinc-500"
+            >
+              #{shortTaskId}
+            </span>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
             {task.status === 'scheduled' && (
               <>
                 <Button
-                  variant="outline"
+                  variant="ghost"
                   size="sm"
+                  className={INSPECTOR_ACTION_BTN_CLASS}
                   onClick={() => onEditTask(task)}
                 >
                   <Edit3 className="h-3.5 w-3.5" />
@@ -817,7 +1045,7 @@ export function MailWorkbench({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="text-danger-foreground hover:bg-danger-subtle hover:text-danger-foreground"
+                  className={INSPECTOR_DANGER_BTN_CLASS}
                   onClick={() => onRequestCancelTask(task)}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -827,8 +1055,9 @@ export function MailWorkbench({
             )}
             {canRequeryImap && (
               <Button
-                variant="outline"
+                variant="ghost"
                 size="sm"
+                className={INSPECTOR_ACTION_BTN_CLASS}
                 disabled={isRequerying}
                 onClick={() => onRequeryImap(task)}
               >
@@ -837,8 +1066,9 @@ export function MailWorkbench({
               </Button>
             )}
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
+              className={INSPECTOR_ACTION_BTN_CLASS}
               onClick={() => onCopyTask(task)}
             >
               <Copy className="h-3.5 w-3.5" />
@@ -848,7 +1078,7 @@ export function MailWorkbench({
               <Button
                 variant="ghost"
                 size="sm"
-                className="text-danger-foreground hover:bg-danger-subtle hover:text-danger-foreground"
+                className={INSPECTOR_DANGER_BTN_CLASS}
                 onClick={() => onRequestDeleteTask(task)}
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -858,18 +1088,18 @@ export function MailWorkbench({
           </div>
         </div>
 
-        {/* Detail Scroll Content — Mail-First Hierarchy (4A) */}
+        {/* Detail Scroll Content — Airy, Modern Desktop Mail Client Hierarchy */}
         <ScrollArea className="min-h-0 flex-1">
-          <div className="w-full min-w-0 space-y-4 px-4 py-4 sm:px-5 sm:py-5">
-            {/* Block 1: Complete Mail Envelope Header */}
-            <div className="min-w-0 space-y-3">
+          <div className="w-full min-w-0 px-6 pb-10 pt-2 sm:px-7">
+            {/* Block 1: Title & Modern Mail Person Envelope Header */}
+            <div className="min-w-0">
               <h2 className="select-text break-words text-[18px] font-semibold leading-snug tracking-tight text-foreground">
                 {maskSubject(task.subject, privacyMode)}
               </h2>
 
               {/* Clock Jump Detected Alert */}
               {task.clockJumpDetected && (
-                <Alert variant="warning">
+                <Alert variant="warning" className="mt-4">
                   <AlertTriangle className="h-4 w-4" />
                   <AlertTitle>本次触发检测到系统时钟跳变</AlertTitle>
                   <AlertDescription className="break-words">
@@ -886,6 +1116,7 @@ export function MailWorkbench({
                   task.status === 'failed' ||
                   task.status === 'cancelled') && (
                   <Alert
+                    className="mt-4"
                     variant={
                       task.status === 'missed'
                         ? 'warning'
@@ -918,252 +1149,133 @@ export function MailWorkbench({
                   </Alert>
                 )}
 
-              {/* Envelope Card */}
-              <section className="min-w-0 divide-y divide-border/70 overflow-hidden rounded-md border border-border bg-surface text-xs">
-                {/* Sender */}
-                <div className="flex min-w-0 items-center justify-between gap-2 px-3.5 py-2.5">
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <span className="w-16 shrink-0 text-muted-foreground">发件人</span>
-                    <span
-                      aria-hidden="true"
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-panel text-[11px] font-semibold text-foreground/85"
-                    >
-                      {privacyMode ? (
-                        <User className="h-3.5 w-3.5 text-muted-foreground" />
-                      ) : (
-                        getInitialMonogram(task.senderDisplayName, task.senderEmail)
-                      )}
-                    </span>
-                    <div className="min-w-0 flex-1 select-text break-all">
-                      {task.senderDisplayName && (
-                        <span className="mr-1.5 font-medium text-foreground">
-                          {maskName(task.senderDisplayName, privacyMode)}
-                        </span>
-                      )}
-                      <span className="tabular-mono text-muted-foreground">
-                        {maskEmail(task.senderEmail, privacyMode)}
-                      </span>
-                    </div>
-                  </div>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className="shrink-0"
-                        onClick={() => copyText(task.senderEmail, '发件邮箱', 'email')}
-                        aria-label="复制发件邮箱"
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>复制发件邮箱</TooltipContent>
-                  </Tooltip>
-                </div>
-
-                {/* Recipient */}
-                <div className="flex min-w-0 items-center justify-between gap-2 px-3.5 py-2.5">
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <span className="w-16 shrink-0 text-muted-foreground">收件人</span>
-                    <span
-                      aria-hidden="true"
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-secondary text-[11px] font-semibold text-foreground"
-                    >
-                      {privacyMode ? (
-                        <User className="h-3.5 w-3.5 text-muted-foreground" />
-                      ) : (
-                        getInitialMonogram(recipientName, task.recipientEmail)
-                      )}
-                    </span>
-                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 select-text">
-                      {recipientName ? (
-                        <span className="break-words font-medium text-foreground">
-                          {maskName(recipientName, privacyMode)}
-                        </span>
-                      ) : null}
-                      <span className="break-all tabular-mono text-muted-foreground">
-                        {maskEmail(task.recipientEmail, privacyMode)}
-                      </span>
-                      <Badge
-                        variant={currentlyEnabled ? 'cobalt' : 'secondary'}
-                        className="shrink-0"
-                      >
-                        {currentlyEnabled ? 'IMAP 已启用' : '仅发信'}
-                      </Badge>
-                    </div>
-                  </div>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className="shrink-0"
-                        onClick={() => copyText(task.recipientEmail, '收件邮箱', 'email')}
-                        aria-label="复制收件邮箱"
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>复制收件邮箱</TooltipContent>
-                  </Tooltip>
-                </div>
-
-                {/* Time & Delivery Channel */}
-                <div className="flex min-w-0 items-center justify-between gap-2 px-3.5 py-2.5">
-                  <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
-                    <span className="w-16 shrink-0 text-muted-foreground">时刻与通道</span>
-                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="select-text tabular-mono font-medium text-foreground">
-                        {formatDateTimeMs(baseTs)}
-                      </span>
-                      <span aria-hidden="true" className="text-border">
-                        ·
-                      </span>
-                      <span className="shrink-0 text-muted-foreground">
-                        {task.mode === 'scheduled' ? '定时预约' : '立即发送'}
-                      </span>
-                      <span aria-hidden="true" className="text-border">
-                        ·
-                      </span>
-                      <span
-                        className="min-w-0 truncate tabular-mono text-muted-foreground"
-                        title={smtpRouteText}
-                      >
-                        {compactRouteText}
-                      </span>
-                    </div>
-                  </div>
-                  <span
-                    title={`任务 ID: ${task.id}`}
-                    className="shrink-0 select-text tabular-mono text-[11px] text-muted-foreground/75"
-                  >
-                    #{shortTaskId}
-                  </span>
-                </div>
-
-                {/* Actual Arrival Row — prominent above-the-fold timestamp for accepted mails */}
-                {task.status === 'accepted' && (
+              {/* Compact Mail Person Header (34px Monogram Avatar + 2-Row Sender/Recipient) */}
+              <section className="mt-4 min-w-0">
+                <div className="flex min-w-0 items-start gap-3">
+                  {/* 34px Circular Initial Monogram Anchor */}
                   <div
-                    className={cn(
-                      'flex min-w-0 items-center justify-between gap-2 px-3.5 py-2.5',
-                      hasActualArrival && 'bg-info-subtle/45'
-                    )}
+                    aria-hidden="true"
+                    className="mt-0.5 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-blue-50 text-[13px] font-semibold text-cobalt ring-1 ring-inset ring-blue-500/10 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-400/20"
                   >
-                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                      <span
-                        className={cn(
-                          'w-16 shrink-0',
-                          hasActualArrival
-                            ? 'font-medium text-cobalt'
-                            : 'text-muted-foreground'
-                        )}
-                      >
-                        实际到达
-                      </span>
-                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-                        {hasActualArrival && typeof task.imapReceivedAt === 'number' ? (
-                          <>
-                            <span className="inline-flex select-text items-center rounded-md border border-cobalt/25 bg-info-subtle px-2 py-0.5 tabular-mono text-[14px] font-semibold leading-tight tracking-tight text-cobalt">
-                              {formatDateTimeSec(task.imapReceivedAt)}
+                    {privacyMode ? (
+                      <User className="h-4 w-4" />
+                    ) : (
+                      getInitialMonogram(task.senderDisplayName, task.senderEmail)
+                    )}
+                  </div>
+
+                  {/* Two-Row Clean Envelope */}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    {/* Row 1: Sender + Channel/Mode */}
+                    <div className="group flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
+                      <div className="flex min-w-0 items-center gap-1.5 text-[13px]">
+                        <span className="min-w-0 select-text truncate">
+                          {task.senderDisplayName && (
+                            <span className="mr-1.5 font-medium text-foreground">
+                              {maskName(task.senderDisplayName, privacyMode)}
                             </span>
-                            {typeof arrivalDriftSec === 'number' && (
-                              <Badge variant="cobalt" className="shrink-0 tabular-mono">
-                                偏差 {formatSignedSec(arrivalDriftSec)}
-                              </Badge>
+                          )}
+                          <span
+                            className={cn(
+                              task.senderDisplayName
+                                ? 'text-zinc-500 dark:text-zinc-400'
+                                : 'font-medium text-foreground'
                             )}
-                            {imapFolderLabel && (
-                              <Badge
-                                variant="outline"
-                                title={task.imapFolder}
-                                className="inline-flex shrink-0 items-center gap-1 tabular-mono text-muted-foreground"
-                              >
-                                <FolderOpen className="h-3 w-3 text-cobalt" />
-                                {imapFolderLabel}
-                              </Badge>
-                            )}
-                          </>
-                        ) : task.imapStatus === 'polling' ? (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-cobalt">
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            正在轮询收件箱实到时间（60s）…
+                          >
+                            {maskEmail(task.senderEmail, privacyMode)}
                           </span>
-                        ) : currentlyEnabled ? (
-                          <>
-                            <span className="font-medium text-muted-foreground">未知</span>
-                            <span className="min-w-0 truncate text-[11px] text-muted-foreground">
-                              {isRequerying
-                                ? '正在连接 IMAP 检索…'
-                                : task.imapStatus === 'error'
-                                  ? (task.imapReason
-                                      ? maskTextEmails(task.imapReason, privacyMode)
-                                      : '') || 'IMAP 查询异常，可点击顶栏重查'
-                                  : task.imapReason && task.imapStatus !== 'not_configured'
-                                    ? maskTextEmails(task.imapReason, privacyMode)
-                                    : '暂未匹配到邮件，可点击顶栏「重查 IMAP」'}
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            <span className="text-muted-foreground">
-                              未启用 IMAP 追踪
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => onGoEnableImap(task)}
-                              className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-cobalt hover:underline"
+                        </span>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                              onClick={() => copyText(task.senderEmail, '发件邮箱', 'email')}
+                              aria-label="复制发件邮箱"
                             >
-                              去启用 IMAP
-                              <ArrowRight className="h-3 w-3" />
-                            </button>
-                          </>
-                        )}
+                              <Copy className="h-3 w-3" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>复制发件邮箱</TooltipContent>
+                        </Tooltip>
                       </div>
+
+                      <span
+                        title={smtpRouteText}
+                        className="inline-flex shrink-0 items-center gap-1.5 truncate text-[12px] text-zinc-400 dark:text-zinc-500"
+                      >
+                        <Server aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-zinc-400/80 dark:text-zinc-500" />
+                        <span>
+                          {task.mode === 'scheduled' ? '定时预约' : '立即发送'}
+                          {smtpHost ? ` · ${smtpHost}:${task.smtpPort}` : ''}
+                        </span>
+                      </span>
                     </div>
-                    {hasActualArrival && typeof task.imapReceivedAt === 'number' && (
+
+                    {/* Row 2: To + Recipient + IMAP Badge */}
+                    <div className="group flex min-w-0 items-center gap-1.5 text-[13px]">
+                      <span className="shrink-0 text-[12px] text-zinc-400 dark:text-zinc-500">
+                        发往
+                      </span>
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 select-text">
+                        {recipientName && (
+                          <span className="break-words font-medium text-zinc-700 dark:text-zinc-200">
+                            {maskName(recipientName, privacyMode)}
+                          </span>
+                        )}
+                        <span className="break-all text-zinc-600 dark:text-zinc-300">
+                          {maskEmail(task.recipientEmail, privacyMode)}
+                        </span>
+                        <span
+                          className={
+                            currentlyEnabled ? ICE_BLUE_TAG_CLASS : NEUTRAL_TAG_CLASS
+                          }
+                        >
+                          {currentlyEnabled && (
+                            <Radio aria-hidden="true" className="h-3 w-3 shrink-0" />
+                          )}
+                          {currentlyEnabled ? 'IMAP 已启用' : '仅发信'}
+                        </span>
+                      </div>
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button
                             variant="ghost"
                             size="icon-sm"
-                            className="shrink-0"
-                            onClick={() =>
-                              copyText(
-                                formatDateTimeSec(task.imapReceivedAt!),
-                                '实际到达时间'
-                              )
-                            }
-                            aria-label="复制实际到达时间"
+                            className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                            onClick={() => copyText(task.recipientEmail, '收件邮箱', 'email')}
+                            aria-label="复制收件邮箱"
                           >
-                            <Copy className="h-3.5 w-3.5" />
+                            <Copy className="h-3 w-3" />
                           </Button>
                         </TooltipTrigger>
-                        <TooltipContent>复制实际到达时间</TooltipContent>
+                        <TooltipContent>复制收件邮箱</TooltipContent>
                       </Tooltip>
-                    )}
+                    </div>
                   </div>
-                )}
+                </div>
               </section>
             </div>
 
-            {/* Block 2: Single-Line Precision Telemetry Summary Bar + Expandable 4-Node Timeline & SMTP Log */}
-            <Collapsible open={telemetryOpen} onOpenChange={setTelemetryOpen}>
-              <div className="min-w-0 overflow-hidden rounded-md border border-border bg-surface">
-                <div className="flex min-w-0 items-center justify-between gap-2 bg-panel/70 px-3.5 py-2.5 transition-colors hover:bg-panel">
+            {/* Block 2: Single-Source Precision Telemetry Card with 3px Semantic Accent Rail */}
+            <Collapsible open={telemetryOpen} onOpenChange={setTelemetryOpen} className="mt-4">
+              <div className="relative min-w-0 overflow-hidden rounded-[10px] border border-black/[0.05] bg-[#F8FAFC] dark:border-white/[0.06] dark:bg-white/[0.03]">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'pointer-events-none absolute inset-y-0 left-0 w-[3px]',
+                    precisionRailClass
+                  )}
+                />
+                <div className="flex min-w-0 items-center justify-between gap-2 py-3 pl-5 pr-4 transition-colors hover:bg-[#F1F5F9]/80 dark:hover:bg-white/[0.055]">
                   <CollapsibleTrigger asChild>
                     <button
                       type="button"
                       className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left outline-none"
                     >
-                      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                        <span
-                          className={cn(
-                            'h-1.5 w-1.5 shrink-0 rounded-full',
-                            summaryDotClass
-                          )}
-                        />
-                        {renderTelemetrySummary()}
-                      </span>
-                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium text-muted-foreground">
+                      {renderTelemetrySummary()}
+                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] px-1.5 py-1 text-[11px] font-medium text-zinc-500 transition-colors hover:text-foreground dark:text-zinc-400 dark:hover:text-foreground">
                         <span>{telemetryOpen ? '收起时序' : '展开时序'}</span>
                         <ChevronRight
                           className={cn(
@@ -1176,73 +1288,85 @@ export function MailWorkbench({
                   </CollapsibleTrigger>
                 </div>
 
+                {canEnableImap && !telemetryOpen && (
+                  <div className="flex items-center justify-between gap-2 border-t border-black/[0.04] py-2 pl-5 pr-4 text-[11px] text-zinc-500 dark:border-white/[0.05] dark:text-zinc-400">
+                    <span>启用收件人 IMAP 追踪后，可自动核验秒级实际到达时间</span>
+                    <button
+                      type="button"
+                      onClick={() => onGoEnableImap(task)}
+                      className="inline-flex shrink-0 items-center gap-1 font-medium text-cobalt hover:underline"
+                    >
+                      去启用 IMAP
+                      <ArrowRight className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+
                 <CollapsibleContent>
-                  <div className="space-y-4 border-t border-border bg-surface p-3.5 sm:p-4">
-                    {/* Precision Metrics Dual Card */}
-                    <div className="grid grid-cols-[repeat(auto-fit,minmax(176px,1fr))] gap-px overflow-hidden rounded-md border border-border bg-border">
-                      <div className="min-w-0 bg-panel px-4 py-3.5">
-                        <div className="text-[11px] font-medium text-muted-foreground">
+                  <div className="space-y-5 border-t border-black/[0.05] px-4 py-4 dark:border-white/[0.06]">
+                    {/* Precision Metrics Dual Summary */}
+                    <div className="grid grid-cols-[repeat(auto-fit,minmax(176px,1fr))] gap-3">
+                      <div className="min-w-0 rounded-[8px] bg-surface px-3.5 py-3 dark:bg-white/[0.03]">
+                        <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
                           触发精度（开始调用 SMTP）
                         </div>
                         <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
                           {typeof triggerDriftMs === 'number' ? (
                             <>
-                              <span className="tabular-mono text-[19px] font-semibold leading-tight tracking-tight text-foreground">
+                              <span className="tabular-nums text-[18px] font-semibold leading-tight tracking-tight text-foreground">
                                 {formatSignedMs(triggerDriftMs)}
                               </span>
-                              <Badge variant={triggerOk ? 'success' : 'warning'}>
+                              <span className={NEUTRAL_TAG_CLASS}>
                                 {triggerOk ? '≤100ms 达标' : '超出 100ms'}
-                              </Badge>
+                              </span>
                             </>
                           ) : task.mode === 'immediate' && task.status === 'accepted' ? (
-                            <span className="tabular-mono text-[19px] font-semibold leading-tight tracking-tight text-foreground">
+                            <span className="text-[18px] font-semibold leading-tight tracking-tight text-foreground">
                               立即触发
                             </span>
                           ) : task.status === 'scheduled' ? (
                             <>
-                              <span className="tabular-mono text-[19px] font-semibold leading-tight tracking-tight text-foreground/90">
+                              <span className="text-[18px] font-semibold leading-tight tracking-tight text-foreground/90">
                                 待触发
                               </span>
-                              <span className="text-[11px] text-muted-foreground">
+                              <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
                                 到点自动执行
                               </span>
                             </>
                           ) : task.status === 'sending' ? (
-                            <span className="tabular-mono text-[19px] font-semibold leading-tight tracking-tight text-cobalt">
+                            <span className="text-[18px] font-semibold leading-tight tracking-tight text-cobalt">
                               投递中
                             </span>
                           ) : (
-                            <span className="tabular-mono text-[19px] font-semibold leading-tight tracking-tight text-muted-foreground">
+                            <span className="tabular-nums text-[18px] font-semibold leading-tight tracking-tight text-zinc-400">
                               —
                             </span>
                           )}
                         </div>
                       </div>
 
-                      <div className="min-w-0 bg-panel px-4 py-3.5">
-                        <div className="text-[11px] font-medium text-muted-foreground">
+                      <div className="min-w-0 rounded-[8px] bg-surface px-3.5 py-3 dark:bg-white/[0.03]">
+                        <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
                           实际到达时间（IMAP 秒级）
                         </div>
                         {hasActualArrival && typeof task.imapReceivedAt === 'number' ? (
                           <>
                             <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
-                              <span className="select-text tabular-mono text-[19px] font-semibold leading-tight tracking-tight text-cobalt">
+                              <span className="select-text tabular-nums text-[18px] font-semibold leading-tight tracking-tight text-foreground">
                                 {formatClockHMS(task.imapReceivedAt)}
                               </span>
                               {typeof arrivalDriftSec === 'number' && (
-                                <span className="tabular-mono text-xs font-medium text-foreground">
+                                <span className="tabular-nums text-xs text-zinc-500 dark:text-zinc-400">
                                   偏差 {formatSignedSec(arrivalDriftSec)}
                                 </span>
                               )}
-                              <Badge variant="cobalt">已核验</Badge>
+                              <span className={NEUTRAL_TAG_CLASS}>已核验</span>
                             </div>
-                            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-mono text-[11px] text-muted-foreground">
+                            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500">
                               <span>{formatDatePart(task.imapReceivedAt)}</span>
                               {imapFolderLabel && (
                                 <>
-                                  <span aria-hidden="true" className="text-border">
-                                    ·
-                                  </span>
+                                  <span aria-hidden="true">·</span>
                                   <span>{imapFolderLabel}</span>
                                 </>
                               )}
@@ -1257,19 +1381,19 @@ export function MailWorkbench({
                               </span>
                             ) : task.status === 'scheduled' ? (
                               <>
-                                <span className="tabular-mono text-[19px] font-semibold leading-tight tracking-tight text-foreground/90">
+                                <span className="text-[18px] font-semibold leading-tight tracking-tight text-foreground/90">
                                   待回查
                                 </span>
-                                <span className="text-[11px] text-muted-foreground">
+                                <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
                                   {currentlyEnabled ? '发信后自动追踪' : '未启用 IMAP'}
                                 </span>
                               </>
                             ) : (
                               <>
-                                <span className="tabular-mono text-[19px] font-semibold leading-tight tracking-tight text-muted-foreground">
+                                <span className="text-[18px] font-semibold leading-tight tracking-tight text-zinc-400">
                                   未知
                                 </span>
-                                <span className="text-[11px] text-muted-foreground">
+                                <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
                                   {task.status === 'accepted'
                                     ? currentlyEnabled
                                       ? isRequerying
@@ -1287,18 +1411,18 @@ export function MailWorkbench({
                       </div>
                     </div>
 
-                    {/* 4-Node Precision Timeline */}
-                    <section className="min-w-0 overflow-hidden rounded-md border border-border bg-surface">
-                      <div className="flex items-center justify-between gap-2 border-b border-border bg-panel/60 px-3.5 py-2.5">
+                    {/* 4-Node Precision Timeline — borderless clean structure */}
+                    <section className="min-w-0">
+                      <div className="mb-3 flex items-center justify-between gap-2">
                         <h3 className="text-xs font-semibold text-foreground">
                           四节点时序标尺
                         </h3>
-                        <span className="max-w-full truncate tabular-mono text-[11px] text-muted-foreground">
+                        <span className="max-w-full truncate text-[11px] text-zinc-400 dark:text-zinc-500">
                           {task.timezone}
                         </span>
                       </div>
 
-                      <div className="px-3.5 py-4">
+                      <div className="px-0.5">
                         {(
                           [
                             {
@@ -1381,14 +1505,13 @@ export function MailWorkbench({
                               sub: imapReasonText,
                               subBadge:
                                 task.imapStatus === 'found' && imapFolderLabel ? (
-                                  <Badge
-                                    variant="outline"
+                                  <span
                                     title={task.imapFolder}
-                                    className="inline-flex shrink-0 items-center gap-1 px-1.5 py-0.5 tabular-mono"
+                                    className={NEUTRAL_TAG_CLASS}
                                   >
-                                    <FolderOpen className="h-3 w-3 text-cobalt" />
+                                    <FolderOpen className="h-3 w-3 text-zinc-400 dark:text-zinc-500" />
                                     {imapFolderLabel}
-                                  </Badge>
+                                  </span>
                                 ) : null,
                               subNote: null as string | null,
                               subIcon:
@@ -1412,38 +1535,38 @@ export function MailWorkbench({
                             key={node.num}
                             className={cn(
                               'relative flex min-w-0 gap-3',
-                              index < arr.length - 1 && 'pb-5'
+                              index < arr.length - 1 && 'pb-4'
                             )}
                           >
                             {index < arr.length - 1 && (
                               <span
                                 className={cn(
-                                  'absolute left-3.5 top-7 bottom-0 w-px -translate-x-1/2',
-                                  node.state === 'done'
-                                    ? 'bg-border'
-                                    : node.state === 'failed'
-                                      ? 'bg-danger/30'
-                                      : node.state === 'uncertain'
-                                        ? 'bg-warning/30'
-                                        : 'bg-border/60'
+                                  'absolute left-3 top-6 bottom-0 w-px -translate-x-1/2',
+                                  node.state === 'failed'
+                                    ? 'bg-danger/25'
+                                    : node.state === 'uncertain'
+                                      ? 'bg-warning/25'
+                                      : 'bg-black/[0.07] dark:bg-white/[0.08]'
                                 )}
                               />
                             )}
                             <div
                               className={cn(
-                                'z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border tabular-mono text-[11px] font-semibold',
+                                'z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-full tabular-nums text-[10px] font-semibold',
                                 node.state === 'done'
-                                  ? 'border-cobalt/35 bg-info-subtle text-cobalt'
+                                  ? node.num === '04'
+                                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                    : 'bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300'
                                   : node.state === 'failed'
-                                    ? 'border-danger/40 bg-danger-subtle text-danger-foreground'
+                                    ? 'bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300'
                                     : node.state === 'uncertain'
-                                      ? 'border-warning/40 bg-warning-subtle text-warning-foreground'
-                                      : 'border-border bg-panel text-muted-foreground'
+                                      ? 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
+                                      : 'bg-zinc-200/60 text-zinc-400 dark:bg-white/[0.05] dark:text-zinc-500'
                               )}
                             >
                               {node.num}
                             </div>
-                            <div className="min-w-0 flex-1 pt-1">
+                            <div className="min-w-0 flex-1 pt-0.5">
                               <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3">
                                 <span
                                   title={node.titleTooltip}
@@ -1453,14 +1576,14 @@ export function MailWorkbench({
                                 </span>
                                 <span
                                   className={cn(
-                                    'shrink-0 select-text whitespace-nowrap tabular-mono text-xs',
+                                    'shrink-0 select-text whitespace-nowrap tabular-nums text-xs',
                                     node.state === 'done'
                                       ? 'font-medium text-foreground'
                                       : node.state === 'failed'
                                         ? 'font-medium text-danger-foreground'
                                         : node.state === 'uncertain'
                                           ? 'font-medium text-warning-foreground'
-                                          : 'text-muted-foreground'
+                                          : 'text-zinc-400 dark:text-zinc-500'
                                   )}
                                 >
                                   {node.time}
@@ -1473,7 +1596,7 @@ export function MailWorkbench({
                                     ? 'text-danger-foreground'
                                     : node.state === 'uncertain'
                                       ? 'text-warning-foreground'
-                                      : 'text-muted-foreground'
+                                      : 'text-zinc-500 dark:text-zinc-400'
                                 )}
                               >
                                 <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 break-words">
@@ -1484,7 +1607,7 @@ export function MailWorkbench({
                                 {node.extra}
                               </div>
                               {node.subNote && (
-                                <div className="mt-0.5 text-[11px] text-muted-foreground/85">
+                                <div className="mt-0.5 text-[11px] text-zinc-400 dark:text-zinc-500">
                                   {node.subNote}
                                 </div>
                               )}
@@ -1496,19 +1619,19 @@ export function MailWorkbench({
 
                     {/* Collapsible SMTP Transcript */}
                     <Collapsible open={smtpLogOpen} onOpenChange={setSmtpLogOpen}>
-                      <div className="min-w-0 overflow-hidden rounded-md border border-border">
+                      <div className="min-w-0 overflow-hidden rounded-[8px] bg-surface dark:bg-white/[0.03]">
                         <CollapsibleTrigger asChild>
                           <button
                             type="button"
-                            className="flex w-full min-w-0 items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-panel"
+                            className="flex w-full min-w-0 items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.03]"
                           >
                             <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
                               <span className="inline-flex shrink-0 items-center gap-1.5">
-                                <Terminal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                <Terminal className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
                                 认证 SMTP 投递简录
                               </span>
                               {task.smtpTranscript.length > 0 ? (
-                                <span className="min-w-0 break-all tabular-mono text-[11px] font-normal text-muted-foreground">
+                                <span className="min-w-0 break-all tabular-nums text-[11px] font-normal text-zinc-500 dark:text-zinc-400">
                                   {task.smtpTranscript.length} 步 ·{' '}
                                   {smtpDurationMs ?? 0} ms
                                   {lastTranscript
@@ -1516,30 +1639,30 @@ export function MailWorkbench({
                                     : ''}
                                 </span>
                               ) : (
-                                <span className="text-[11px] font-normal text-muted-foreground">
+                                <span className="text-[11px] font-normal text-zinc-400 dark:text-zinc-500">
                                   暂无投递日志
                                 </span>
                               )}
                             </span>
                             <ChevronRight
                               className={cn(
-                                'h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150',
+                                'h-4 w-4 shrink-0 text-zinc-400 transition-transform duration-150',
                                 smtpLogOpen && 'rotate-90'
                               )}
                             />
                           </button>
                         </CollapsibleTrigger>
                         <CollapsibleContent>
-                          <div className="space-y-2.5 overflow-x-auto border-t border-border bg-panel px-3.5 py-3">
-                            <div className="min-w-0 select-text space-y-1 tabular-mono text-[11px]">
+                          <div className="space-y-2.5 overflow-x-auto border-t border-black/[0.05] px-3.5 py-3 dark:border-white/[0.06]">
+                            <div className="min-w-0 select-text space-y-1 text-[11px]">
                               <div className="grid grid-cols-[76px_minmax(0,1fr)] gap-x-2">
-                                <span className="text-muted-foreground">Message-ID</span>
-                                <span className="min-w-0 break-all text-foreground">
+                                <span className="text-zinc-500 dark:text-zinc-400">Message-ID</span>
+                                <span className="min-w-0 break-all font-mono text-foreground">
                                   {maskTextEmails(task.messageId, privacyMode)}
                                 </span>
                               </div>
                               <div className="grid grid-cols-[76px_minmax(0,1fr)] gap-x-2">
-                                <span className="text-muted-foreground">投递路由</span>
+                                <span className="text-zinc-500 dark:text-zinc-400">投递路由</span>
                                 <span className="min-w-0 break-words text-foreground">
                                   {smtpRouteText}
                                 </span>
@@ -1547,28 +1670,28 @@ export function MailWorkbench({
                             </div>
 
                             {task.smtpTranscript.length > 0 ? (
-                              <div className="space-y-1.5 border-t border-border pt-2.5 select-text tabular-mono text-[11px]">
+                              <div className="space-y-1.5 border-t border-black/[0.05] pt-2.5 select-text font-mono text-[11px] dark:border-white/[0.06]">
                                 {task.smtpTranscript.map((entry, idx) => {
                                   const stageLabel = formatSmtpStageLabel(entry.stage)
                                   return (
                                     <div
                                       key={`${entry.stage}-${idx}`}
-                                      className="rounded border border-border bg-surface px-2.5 py-1.5"
+                                      className="rounded-[6px] bg-zinc-50/90 px-2.5 py-2 dark:bg-white/[0.03]"
                                     >
                                       <div className="flex flex-wrap items-center justify-between gap-2">
                                         <span className="inline-flex flex-wrap items-center gap-1.5 font-sans font-medium text-foreground">
                                           <span>{stageLabel}</span>
                                           {stageLabel !== entry.stage && (
-                                            <span className="tabular-mono text-[11px] font-normal text-muted-foreground">
+                                            <span className="font-mono text-[11px] font-normal text-zinc-400 dark:text-zinc-500">
                                               · {entry.stage}
                                             </span>
                                           )}
                                         </span>
                                         <span
                                           className={cn(
-                                            'text-[11px] font-medium',
+                                            'tabular-nums text-[11px] font-medium',
                                             entry.ok
-                                              ? 'text-success-foreground'
+                                              ? 'text-zinc-500 dark:text-zinc-400'
                                               : 'text-danger-foreground'
                                           )}
                                         >
@@ -1576,7 +1699,7 @@ export function MailWorkbench({
                                         </span>
                                       </div>
                                       {entry.command && (
-                                        <div className="mt-0.5 break-all text-muted-foreground">
+                                        <div className="mt-0.5 break-all text-zinc-500 dark:text-zinc-400">
                                           &gt; {maskTextEmails(entry.command, privacyMode)}
                                         </div>
                                       )}
@@ -1595,7 +1718,7 @@ export function MailWorkbench({
                                 })}
                               </div>
                             ) : (
-                              <p className="break-words text-[11px] text-muted-foreground">
+                              <p className="break-words text-[11px] text-zinc-400 dark:text-zinc-500">
                                 当前任务尚未产生 SMTP 会话简录，触发完成后将在此展示逐阶段命令、响应与耗时。
                               </p>
                             )}
@@ -1608,54 +1731,53 @@ export function MailWorkbench({
               </div>
             </Collapsible>
 
-            {/* Block 3: Email Body — Primary Visual Focus Above the Fold */}
-            <section className="min-w-0 overflow-hidden rounded-md border border-border bg-surface">
-              <div className="flex items-center justify-between border-b border-border bg-panel/60 px-3.5 py-2 text-xs font-medium text-foreground">
-                <span>邮件正文</span>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="shrink-0"
-                      disabled={!task.body}
-                      onClick={() => copyText(task.body, '邮件正文', 'body')}
-                      aria-label="复制邮件正文"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>复制邮件正文</TooltipContent>
-                </Tooltip>
-              </div>
+            {/* Block 3: Email Body — Direct on White Canvas, Generous Breathing Room */}
+            <section className="group/body relative mt-7 border-t border-black/[0.06] pt-6 dark:border-white/[0.07]">
+              {task.body && (
+                <div className="absolute right-0 top-5 opacity-0 transition-opacity group-hover/body:opacity-100 focus-within:opacity-100">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="h-7 w-7"
+                        onClick={() => copyText(task.body, '邮件正文', 'body')}
+                        aria-label="复制邮件正文"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>复制邮件正文</TooltipContent>
+                  </Tooltip>
+                </div>
+              )}
               <div
                 className={cn(
-                  'select-text whitespace-pre-wrap break-words px-4 py-4 text-[13.5px] leading-7 text-foreground/95',
+                  'select-text whitespace-pre-wrap break-words text-[14px] leading-[1.75] text-foreground/95',
                   taskAttachments.length > 0 ? 'min-h-[88px]' : 'min-h-[160px]'
                 )}
               >
                 {task.body ? (
                   maskBody(task.body, privacyMode)
                 ) : (
-                  <span className="text-muted-foreground">（无正文内容）</span>
+                  <span className="text-zinc-400 dark:text-zinc-500">（无正文内容）</span>
                 )}
               </div>
             </section>
 
-            {/* Block 4: Attachments Card (rendered when task includes attachments) */}
+            {/* Block 4: Attachments — Borderless Light Gray Items */}
             {taskAttachments.length > 0 && (
-              <section className="min-w-0 overflow-hidden rounded-md border border-border bg-surface">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-panel/60 px-3.5 py-2 text-xs">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                    <Paperclip className="h-3.5 w-3.5 text-muted-foreground" />
+              <section className="mt-8 min-w-0">
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-zinc-600 dark:text-zinc-300">
+                    <Paperclip className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
                     <span>附件</span>
-                    <span className="tabular-mono text-[11px] font-normal text-muted-foreground">
+                    <span className="tabular-nums text-[11px] font-normal text-zinc-400 dark:text-zinc-500">
                       · {taskAttachments.length} 个 · 总计 {formatFileSize(totalAttachmentBytes)}
                     </span>
                   </span>
-                  <span className="text-[11px] text-muted-foreground">点击打开附件</span>
                 </div>
-                <div className="flex flex-wrap gap-2 p-3">
+                <div className="flex flex-wrap gap-2">
                   {taskAttachments.map((att) => {
                     const displayFileName = maskFileName(att.fileName, privacyMode)
                     const isCompressedSmaller =
@@ -1680,28 +1802,25 @@ export function MailWorkbench({
                           <button
                             type="button"
                             onClick={() => onOpenAttachment(task, att)}
-                            className="group inline-flex max-w-full items-center gap-2 rounded-md border border-border bg-panel/75 px-2.5 py-1.5 text-left transition-colors hover:border-cobalt/40 hover:bg-info-subtle/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                            className="group inline-flex max-w-full items-center gap-2.5 rounded-[8px] bg-[#F4F4F5]/85 px-3 py-2 text-left transition-colors hover:bg-[#EAECEF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
                           >
-                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-border/80 bg-surface text-muted-foreground transition-colors group-hover:border-cobalt/30 group-hover:text-cobalt">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[7px] border border-black/[0.05] bg-white text-zinc-500 dark:border-white/[0.06] dark:bg-white/[0.06] dark:text-zinc-400">
                               {renderAttachmentTypeIcon(att.fileName, att.mimeType)}
                             </span>
                             <span className="min-w-0">
                               <span className="block max-w-[200px] truncate text-xs font-medium text-foreground">
                                 {displayFileName}
                               </span>
-                              <span className="mt-0.5 flex items-center gap-1.5 tabular-mono text-[11px] leading-none text-muted-foreground">
+                              <span className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
                                 <span>{formatFileSize(att.sizeBytes)}</span>
                                 {isCompressedSmaller && (
-                                  <Badge
-                                    variant="success"
-                                    className="px-1 py-0 text-[10px] leading-tight"
-                                  >
-                                    已压缩
-                                  </Badge>
+                                  <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
+                                    · 已压缩
+                                  </span>
                                 )}
                               </span>
                             </span>
-                            <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground/60 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                            <ExternalLink className="h-3 w-3 shrink-0 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
                           </button>
                         </TooltipTrigger>
                         <TooltipContent>{tooltipText}</TooltipContent>
@@ -1719,36 +1838,43 @@ export function MailWorkbench({
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-surface">
-      {/* Top Panel Title Bar */}
-      <header className="flex h-12 shrink-0 items-center border-b border-border bg-surface px-5">
-        <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground">
+      {/* Top Panel Title Bar — drag-enabled, borderless, 22px SemiBold + WindowControls */}
+      <header
+        data-tauri-drag-region
+        className="flex h-14 shrink-0 items-center justify-between gap-4 bg-surface px-6 pt-1"
+      >
+        <h1
+          data-tauri-drag-region
+          className="truncate text-[22px] font-semibold tracking-tight text-foreground"
+        >
           {modeMeta.title}
         </h1>
+        <WindowControls className="-mr-2 shrink-0" />
       </header>
 
       {/* Resizable Master-Detail Split */}
       <div className="min-h-0 flex-1">
         <ResizablePanelGroup direction="horizontal" autoSaveId={`dmail-split-${mode}`}>
-          {/* Left Master List — bg-panel for 3-layer contrast */}
+          {/* Left Master List — integrated into pure white floating canvas */}
           <ResizablePanel defaultSize={40} minSize={26} maxSize={58} className="min-w-0">
-            <div className="flex h-full flex-col bg-panel">
-              {/* Compact Single-Row Search + Filter Popover (2A) */}
-              <div className="shrink-0 border-b border-border px-3.5 py-2.5">
+            <div className="flex h-full flex-col bg-surface">
+              {/* Minimal Search + Filter Popover (borderless) */}
+              <div className="shrink-0 px-3.5 pb-2.5 pt-1">
                 <div className="flex items-center gap-1.5">
                   <div className="relative min-w-0 flex-1">
-                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
                     <Input
                       value={searchQuery}
                       onChange={(e) => onSearchChange(e.target.value)}
                       placeholder="搜索主题、收发邮箱或附件名…"
-                      className="h-8 pl-8 pr-7 text-xs"
+                      className="h-8 rounded-[8px] border-transparent bg-[#F4F4F5]/80 pl-8 pr-7 text-xs placeholder:text-zinc-400 focus-visible:border-black/[0.1] focus-visible:bg-surface dark:bg-white/[0.05] dark:placeholder:text-zinc-500 dark:focus-visible:border-white/[0.12] dark:focus-visible:bg-surface"
                     />
                     {searchQuery && (
                       <button
                         type="button"
                         onClick={() => onSearchChange('')}
                         aria-label="清空搜索"
-                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-400 hover:text-foreground"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -1758,28 +1884,29 @@ export function MailWorkbench({
                   {mode !== 'queue' && <Popover>
                     <PopoverTrigger asChild>
                       <Button
-                        variant="outline"
+                        variant="ghost"
                         size="sm"
                         aria-label="筛选条件"
                         className={cn(
-                          'h-8 shrink-0 gap-1 px-2.5 text-xs',
-                          hasActiveFilter &&
-                            'border-cobalt/40 bg-info-subtle/60 text-cobalt hover:bg-info-subtle hover:text-cobalt'
+                          'h-8 shrink-0 gap-1 rounded-[8px] px-2.5 text-xs',
+                          hasActiveFilter
+                            ? 'bg-[#F4F4F5] text-foreground dark:bg-white/[0.08]'
+                            : 'text-zinc-500 hover:bg-[#F4F4F5] hover:text-foreground dark:text-zinc-400 dark:hover:bg-white/[0.06]'
                         )}
                       >
                         <SlidersHorizontal className="h-3.5 w-3.5" />
                         <span>筛选</span>
                         {hasActiveFilter && (
-                          <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-cobalt px-1 tabular-mono text-[11px] font-medium leading-none text-cobalt-foreground">
+                          <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full border-0 bg-[#F4F4F5] px-1 tabular-nums text-[11px] font-medium leading-none text-[#71717A] dark:bg-zinc-800/80 dark:text-zinc-400">
                             1
                           </span>
                         )}
                       </Button>
                     </PopoverTrigger>
-                    <PopoverContent align="end" sideOffset={6} className="w-60 space-y-3 p-3">
+                    <PopoverContent align="end" sideOffset={6} className="w-60 space-y-3 border-black/[0.08] p-3 dark:border-white/[0.09]">
                       {mode === 'issues' && (
                         <div className="space-y-1.5">
-                          <div className="text-[11px] font-medium text-muted-foreground">
+                          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
                             状态细分
                           </div>
                           <div className="flex flex-wrap gap-1.5">
@@ -1798,21 +1925,21 @@ export function MailWorkbench({
                                     })
                                   }
                                   className={cn(
-                                    'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors',
+                                    'inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors',
                                     active
-                                      ? 'border-primary bg-primary text-primary-foreground'
-                                      : 'border-border bg-surface text-muted-foreground hover:bg-accent hover:text-foreground'
+                                      ? 'bg-primary text-primary-foreground'
+                                      : 'bg-[#F4F4F5] text-zinc-600 hover:bg-[#EAECEF] hover:text-foreground dark:bg-white/[0.06] dark:text-zinc-400 dark:hover:bg-white/[0.1] dark:hover:text-foreground'
                                   )}
                                 >
                                   <span>{opt.label}</span>
                                   <span
                                     className={cn(
-                                      'tabular-mono text-[11px]',
+                                      'tabular-nums text-[11px]',
                                       active
                                         ? 'text-primary-foreground/75'
                                         : count > 0
-                                          ? 'text-muted-foreground/85'
-                                          : 'text-muted-foreground/50'
+                                          ? 'text-zinc-400 dark:text-zinc-500'
+                                          : 'text-zinc-400/60 dark:text-zinc-600'
                                     )}
                                   >
                                     {count}
@@ -1826,7 +1953,7 @@ export function MailWorkbench({
 
                       {mode === 'sent' && (
                         <div className="space-y-1.5">
-                          <div className="text-[11px] font-medium text-muted-foreground">
+                          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
                             IMAP 核验
                           </div>
                           <div className="flex flex-wrap gap-1.5">
@@ -1844,10 +1971,10 @@ export function MailWorkbench({
                                     })
                                   }
                                   className={cn(
-                                    'rounded-md border px-2 py-1 text-[11px] font-medium transition-colors',
+                                    'rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors',
                                     active
-                                      ? 'border-primary bg-primary text-primary-foreground'
-                                      : 'border-border bg-surface text-muted-foreground hover:bg-accent hover:text-foreground'
+                                      ? 'bg-primary text-primary-foreground'
+                                      : 'bg-[#F4F4F5] text-zinc-600 hover:bg-[#EAECEF] hover:text-foreground dark:bg-white/[0.06] dark:text-zinc-400 dark:hover:bg-white/[0.1] dark:hover:text-foreground'
                                   )}
                                 >
                                   {opt.label}
@@ -1859,11 +1986,11 @@ export function MailWorkbench({
                       )}
 
                       {hasActiveFilter && (
-                        <div className="border-t border-border pt-2">
+                        <div className="border-t border-black/[0.06] pt-2 dark:border-white/[0.07]">
                           <Button
                             variant="ghost"
                             size="xs"
-                            className="w-full justify-center text-muted-foreground hover:text-foreground"
+                            className="w-full justify-center text-zinc-500 hover:text-foreground"
                             onClick={handleResetFilter}
                           >
                             重置筛选
@@ -1875,15 +2002,15 @@ export function MailWorkbench({
                 </div>
               </div>
 
-              {/* Task Rows — visual structure preserved as-is */}
+              {/* Task Rows — Minimal 3-layer independent rounded items */}
               <ScrollArea className="min-h-0 flex-1">
                 {tasks.length === 0 ? (
                   <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-                    <Inbox className="h-7 w-7 text-muted-foreground/50" />
+                    <Inbox className="h-7 w-7 text-zinc-300 dark:text-zinc-600" />
                     <p className="mt-3 text-xs font-medium text-foreground">
                       {modeMeta.emptyTitle}
                     </p>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
+                    <p className="mt-1 text-[11px] text-zinc-400 dark:text-zinc-500">
                       {modeMeta.emptyDesc}
                     </p>
                     {mode === 'queue' && (
@@ -1902,12 +2029,12 @@ export function MailWorkbench({
                   <div
                     role="listbox"
                     aria-label={modeMeta.listboxLabel}
-                    className="divide-y divide-border/70"
+                    className="space-y-1 px-2.5 pb-3"
                   >
                     {tasks.map((task, index) => {
                       const isSelected = selectedTask?.id === task.id
                       const meta = STATUS_META[task.status]
-                      const { profile, currentlyEnabled } = resolveRecipientImap(task)
+                      const { profile } = resolveRecipientImap(task)
                       const recipientName = profile?.label || task.recipientLabel
                       const displayRecipientName = recipientName
                         ? maskName(recipientName, privacyMode)
@@ -1925,7 +2052,9 @@ export function MailWorkbench({
                           ? `${displayRecipientName} <${displayRecipientEmail}>`
                           : displayRecipientEmail
                       }`
-                      const baseTs = getTaskBaseTimestamp(task)
+                      const recipientSummary = displayRecipientName
+                        ? `${displayRecipientName} · ${displayRecipientEmail}`
+                        : displayRecipientEmail
 
                       return (
                         <div
@@ -1964,93 +2093,46 @@ export function MailWorkbench({
                             }
                           }}
                           className={cn(
-                            'relative cursor-pointer px-4 py-3 text-left transition-colors outline-none focus-visible:bg-accent/70',
+                            'cursor-pointer rounded-[8px] px-[14px] py-[12px] text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring/50',
                             isSelected
-                              ? 'bg-info-subtle/80 dark:bg-info-subtle/75'
-                              : 'hover:bg-accent/60'
+                              ? 'bg-[#EFF6FF]/85 ring-1 ring-inset ring-blue-500/[0.12] dark:bg-blue-500/[0.12] dark:ring-blue-400/[0.16]'
+                              : 'hover:bg-[#F4F4F5]/60 dark:hover:bg-white/[0.04]'
                           )}
                         >
-                          {isSelected && (
-                            <span className="absolute inset-y-0 left-0 w-[2px] bg-cobalt" />
-                          )}
-
-                          {/* Line 1: Status dot + Subject + Core Metric */}
+                          {/* Layer 1 & 3: Status dot + Subject + Concise Time */}
                           <div className="flex items-center gap-2">
                             <span
                               className={cn('h-1.5 w-1.5 shrink-0 rounded-full', meta.dotClass)}
                             />
                             <span
                               title={maskSubject(task.subject, privacyMode)}
-                              className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground"
+                              className={cn(
+                                'min-w-0 flex-1 truncate text-[13.5px] text-foreground',
+                                isSelected ? 'font-semibold' : 'font-medium'
+                              )}
                             >
                               {maskSubject(task.subject, privacyMode)}
                             </span>
-                            {renderRowMetric(task)}
+                            {renderRowTime(task)}
                           </div>
 
-                          {/* Line 2: Recipient-first + Semantic mini tags */}
-                          <div className="mt-1.5 flex items-center justify-between gap-2 pl-3.5">
+                          {/* Layer 2: Recipient Summary + Concise Drift Badge */}
+                          <div className="mt-1 flex items-center gap-2 pl-3.5">
                             <span
                               title={routeTitle}
-                              className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground"
+                              className="min-w-0 flex-1 truncate text-[12px] text-[#71717A] dark:text-zinc-400"
                             >
-                              <span>至 </span>
-                              {displayRecipientName && (
-                                <>
-                                  <span className="font-medium text-foreground/80">
-                                    {displayRecipientName}
-                                  </span>
-                                  <span className="mx-1 text-muted-foreground/60">·</span>
-                                </>
-                              )}
-                              <span className="tabular-mono">{displayRecipientEmail}</span>
+                              {recipientSummary}
                             </span>
-
-                            <div className="flex shrink-0 items-center gap-1">
+                            <div className="flex shrink-0 items-center gap-1.5">
                               {(task.attachments?.length ?? 0) > 0 && (
-                                <span
-                                  title={`包含 ${task.attachments!.length} 个附件`}
-                                  className="inline-flex items-center gap-0.5 rounded border border-border/80 bg-surface px-1.5 py-px tabular-mono text-[11px] font-medium leading-tight text-muted-foreground"
-                                >
-                                  <Paperclip className="h-2.5 w-2.5 shrink-0" />
-                                  {task.attachments!.length}
-                                </span>
+                                <Paperclip
+                                  aria-hidden="true"
+                                  className="h-3 w-3 shrink-0 text-[#A1A1AA] dark:text-zinc-500"
+                                />
                               )}
-                              {task.clockJumpDetected && (
-                                <span
-                                  title="检测到时钟跳变"
-                                  className="rounded border border-warning/30 bg-warning-subtle px-1.5 py-px text-[11px] font-medium leading-tight text-warning-foreground"
-                                >
-                                  时钟跳变
-                                </span>
-                              )}
-                              {currentlyEnabled && (
-                                <span className="rounded border border-info/25 bg-info-subtle px-1.5 py-px text-[11px] font-medium leading-tight text-info-foreground">
-                                  IMAP
-                                </span>
-                              )}
+                              {renderRowDriftBadge(task)}
                             </div>
-                          </div>
-
-                          {/* Line 3: Scheduled Timestamp & Actual Arrival Highlight */}
-                          <div className="mt-1 flex items-center justify-between gap-2 pl-3.5 tabular-mono text-[11px] text-muted-foreground/85">
-                            <span className="min-w-0 truncate">
-                              {formatDateTimeMs(baseTs)}
-                            </span>
-                            {task.status === 'accepted' &&
-                            task.imapStatus === 'found' &&
-                            typeof task.imapReceivedAt === 'number' ? (
-                              <span
-                                title={`实际到达: ${formatDateTimeSec(task.imapReceivedAt)}`}
-                                className="shrink-0 whitespace-nowrap font-medium text-cobalt"
-                              >
-                                实到 {formatClockHMS(task.imapReceivedAt)}
-                              </span>
-                            ) : (
-                              <span className="shrink-0">
-                                {task.mode === 'immediate' ? '立即' : '定时'}
-                              </span>
-                            )}
                           </div>
                         </div>
                       )
@@ -2068,7 +2150,7 @@ export function MailWorkbench({
             {selectedTask ? (
               renderInspector(selectedTask)
             ) : (
-              <div className="flex h-full flex-col items-center justify-center bg-surface text-xs text-muted-foreground">
+              <div className="flex h-full flex-col items-center justify-center bg-surface text-xs text-zinc-400 dark:text-zinc-500">
                 选择左侧一条记录以查看邮件详情与投递时序
               </div>
             )}

@@ -386,6 +386,12 @@ function installTauriMock({ state, version }) {
         case 'plugin:event|unlisten':
           callbacks.delete(args.eventId)
           return
+        case 'plugin:window|is_maximized':
+          return false
+        case 'plugin:window|minimize':
+        case 'plugin:window|toggle_maximize':
+        case 'plugin:window|close':
+        case 'plugin:window|start_dragging':
         case 'plugin:updater|check':
           return null
         case 'inspect_attachment_paths': {

@@ -120,7 +120,7 @@ function KeyCombo({ segments }: { segments: KeySegment[] }) {
         seg.kind === 'key' ? (
           <kbd
             key={idx}
-            className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-[5px] border border-border bg-surface px-1.5 tabular-mono text-[11px] font-medium leading-none text-foreground shadow-[0_1px_0_hsl(var(--border))] dark:bg-zinc-800/90 dark:shadow-[0_1px_0_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.06)]"
+            className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-[5px] bg-[#F4F4F5] px-1.5 text-[11px] font-medium leading-none text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-300"
           >
             {seg.label}
           </kbd>
@@ -144,9 +144,9 @@ export function SettingsShortcutsTab() {
       {SHORTCUT_GROUPS.map((group) => {
         const Icon = group.icon
         return (
-          <Card key={group.id} className="divide-y divide-border overflow-hidden">
-            <div className="flex items-center gap-2 bg-muted/25 px-5 py-2.5 dark:bg-muted/30">
-              <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <Card key={group.id} className="divide-y divide-black/[0.05] overflow-hidden dark:divide-white/[0.06]">
+            <div className="flex items-center gap-2 bg-zinc-50/70 px-5 py-2.5 dark:bg-white/[0.02]">
+              <Icon className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
               <h3 className="text-xs font-semibold text-foreground">
                 {group.title}
               </h3>

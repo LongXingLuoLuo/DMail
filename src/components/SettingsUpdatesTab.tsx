@@ -54,7 +54,7 @@ function InlineFormattedText({ text }: { text: string }) {
           return (
             <code
               key={idx}
-              className="mx-0.5 rounded border border-border/80 bg-muted/75 px-1 py-0.5 tabular-mono text-[11px] text-foreground"
+              className="mx-0.5 rounded bg-[#F4F4F5] px-1.5 py-0.5 font-mono text-[11px] text-foreground dark:bg-zinc-800/80"
             >
               {token.value}
             </code>
@@ -158,22 +158,20 @@ export function SettingsUpdatesTab({
   return (
     <div className="space-y-5">
       {/* Software Update & About */}
-      <Card className="divide-y divide-border">
+      <Card className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
         <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold text-foreground">
                 软件更新与关于
               </h2>
-              <span className="text-xs font-medium text-muted-foreground">
+              <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
                 DMail
               </span>
-              <Badge variant="secondary" className="tabular-mono">
+              <Badge variant="secondary" className="tabular-nums">
                 {formatVersionTag(appVersion)}
               </Badge>
-              <Badge variant="outline" className="text-muted-foreground">
-                MIT
-              </Badge>
+              <Badge variant="secondary">MIT</Badge>
               {hasAvailableUpdate ? (
                 <Badge variant="cobalt" className="gap-1">
                   <span className="h-1.5 w-1.5 rounded-full bg-info" />
@@ -182,7 +180,7 @@ export function SettingsUpdatesTab({
               ) : updateStatusText ? (
                 <Badge
                   variant={
-                    updateStatusText.includes('失败') ? 'destructive' : 'neutral'
+                    updateStatusText.includes('失败') ? 'destructive' : 'secondary'
                   }
                 >
                   {updateStatusText}
@@ -255,20 +253,20 @@ export function SettingsUpdatesTab({
 
       {/* Highlighted Pending Update Release Notes */}
       {hasAvailableUpdate && availableUpdateSummary && (
-        <Card className="overflow-hidden border-info/35 bg-info-subtle/45 dark:bg-info-subtle/30">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-info/20 px-5 py-3.5">
+        <Card className="overflow-hidden border-info/25 bg-info-subtle/35 dark:bg-info-subtle/25">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-info/15 px-5 py-3.5">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-info/25 bg-surface text-info-foreground dark:bg-info-subtle">
+              <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-info-subtle text-info-foreground">
                 <Sparkles className="h-3.5 w-3.5" />
               </div>
               <h3 className="text-sm font-semibold text-foreground">
                 新版本更新说明
               </h3>
-              <Badge variant="cobalt" className="tabular-mono font-semibold">
+              <Badge variant="cobalt" className="tabular-nums font-semibold">
                 {formatVersionTag(availableUpdateSummary.version)}
               </Badge>
               {pendingReleaseDate && (
-                <span className="inline-flex items-center gap-1 tabular-mono text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 tabular-nums text-[11px] text-muted-foreground">
                   <Calendar className="h-3 w-3" />
                   {pendingReleaseDate}
                 </span>
@@ -294,8 +292,8 @@ export function SettingsUpdatesTab({
 
       {/* Local Changelog Timeline */}
       <Card className="overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-border px-5 py-3.5">
-          <ScrollText className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <div className="flex items-center gap-2 border-b border-black/[0.05] px-5 py-3.5 dark:border-white/[0.06]">
+          <ScrollText className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
           <h2 className="text-sm font-semibold text-foreground">更新日志</h2>
         </div>
 
@@ -332,7 +330,7 @@ export function SettingsUpdatesTab({
                       )}
                     />
                     {!isLast && (
-                      <span className="mt-1.5 w-px flex-1 bg-border" />
+                      <span className="mt-1.5 w-px flex-1 bg-black/[0.06] dark:bg-white/[0.07]" />
                     )}
                   </div>
 
@@ -342,36 +340,36 @@ export function SettingsUpdatesTab({
                       {release.isUnreleased ? (
                         <>
                           <Badge
-                            variant="outline"
-                            className="tabular-mono font-semibold"
+                            variant="secondary"
+                            className="font-semibold"
                           >
                             Unreleased
                           </Badge>
-                          <Badge variant="neutral">开发预览</Badge>
+                          <Badge variant="secondary">开发预览</Badge>
                         </>
                       ) : (
                         <>
                           <Badge
-                            variant={isCurrentVersion ? 'cobalt' : 'secondary'}
-                            className="tabular-mono font-semibold"
+                            variant="secondary"
+                            className="tabular-nums font-semibold text-foreground dark:text-zinc-200"
                           >
                             {formatVersionTag(release.version)}
                           </Badge>
                           {isCurrentVersion && (
-                            <Badge variant="success">当前版本</Badge>
+                            <Badge variant="secondary">当前版本</Badge>
                           )}
                         </>
                       )}
 
                       {release.date && (
-                        <span className="inline-flex items-center gap-1 tabular-mono text-[11px] text-muted-foreground">
+                        <span className="inline-flex items-center gap-1 tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500">
                           <Calendar className="h-3 w-3" />
                           {release.date}
                         </span>
                       )}
                     </div>
 
-                    <div className="mt-2.5 space-y-3.5 rounded-md border border-border/75 bg-muted/20 px-4 py-3.5 dark:bg-muted/25">
+                    <div className="mt-2.5 space-y-3.5 rounded-[8px] bg-zinc-50/80 px-4 py-3.5 dark:bg-white/[0.03]">
                       {release.looseItems.length > 0 && (
                         <ul className="space-y-1.5 select-text">
                           {release.looseItems.map((item, itemIdx) => (

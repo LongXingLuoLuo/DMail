@@ -12,6 +12,7 @@
   "app": {
     "windows": [{
       "title": "DMail",
+      "decorations": false,
       "visible": false,
       "width": 1120,
       "height": 740,

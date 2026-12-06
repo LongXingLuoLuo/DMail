@@ -6,36 +6,36 @@
   :root {
     color-scheme: light;
 
-    /* Light: Zinc Neutral Scale — 3-layer surface hierarchy */
-    --background: 240 5% 96.5%;      /* #F6F6F7 - rail & outer canvas */
-    --panel: 0 0% 98.5%;             /* #FBFBFB - middle list / secondary panel */
-    --surface: 0 0% 100%;            /* #FFFFFF - main workspace & detail panels */
+    /* Light: Modern macOS / Linear Minimalist Scale */
+    --background: 240 6% 97%;        /* #F7F7F8 - outer frame & sidebar rail */
+    --panel: 0 0% 100%;              /* #FFFFFF - secondary panel inside white canvas */
+    --surface: 0 0% 100%;            /* #FFFFFF - main floating workspace canvas */
     --surface-elevated: 0 0% 100%;   /* #FFFFFF - elevated interactive surface */
-    --foreground: 240 10% 3.9%;      /* #09090B */
+    --foreground: 240 5.9% 10%;      /* #18181B - primary text */
 
     --card: 0 0% 100%;
-    --card-foreground: 240 10% 3.9%;
+    --card-foreground: 240 5.9% 10%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 3.9%;
+    --popover-foreground: 240 5.9% 10%;
 
-    --primary: 240 5.9% 10%;         /* #18181B - high-contrast mono CTA */
+    --primary: 240 5.9% 10%;         /* #18181B */
     --primary-foreground: 0 0% 98%;  /* #FAFAFA */
 
     --secondary: 240 4.8% 95.9%;     /* #F4F4F5 */
     --secondary-foreground: 240 5.9% 10%;
 
-    --muted: 240 4.8% 95%;           /* #F1F1F3 */
+    --muted: 240 4.8% 95.9%;         /* #F4F4F5 */
     --muted-foreground: 240 3.8% 46.1%; /* #71717A */
 
-    --accent: 240 4.8% 94.5%;        /* #EFEFF1 */
+    --accent: 240 4.8% 95.9%;        /* #F4F4F5 */
     --accent-foreground: 240 5.9% 10%;
 
     --destructive: 0 72.2% 50.6%;
     --destructive-foreground: 0 0% 98%;
 
-    --border: 240 5.9% 90%;          /* #E4E4E7 */
-    --input: 240 5.9% 88%;           /* #DFDFE3 */
+    --border: 240 4% 92.5%;          /* ~rgba(0,0,0,0.06) on white */
+    --input: 240 4.5% 90%;
     --ring: 221.2 83.2% 53.3%;       /* #2563EB Cobalt Blue */
 
     --cobalt: 221.2 83.2% 53.3%;     /* #2563EB */
@@ -44,77 +44,77 @@
     /* Restrained semantic status tokens (Light) */
     --success: 158 64% 36%;
     --success-foreground: 161 76% 24%;
-    --success-subtle: 152 60% 96%;
+    --success-subtle: 152 45% 96%;
 
     --warning: 38 90% 44%;
     --warning-foreground: 32 81% 29%;
-    --warning-subtle: 46 92% 96%;
+    --warning-subtle: 46 80% 96%;
 
     --info: 221.2 83.2% 53.3%;
     --info-foreground: 224 76% 42%;
-    --info-subtle: 216 96% 97%;
+    --info-subtle: 216 80% 97%;
 
     --danger: 0 72.2% 50.6%;
     --danger-foreground: 0 74% 39%;
-    --danger-subtle: 0 86% 97%;
+    --danger-subtle: 0 75% 97%;
 
-    --radius: 0.45rem;
+    --radius: 0.5rem;
   }
 
   .dark {
     color-scheme: dark;
 
-    /* Dark: Zinc Neutral Scale — 3-layer surface hierarchy */
-    --background: 240 10% 3.9%;      /* #09090B - rail & outer canvas */
-    --panel: 240 6% 5.5%;            /* #0D0D0F - middle list / secondary panel */
-    --surface: 240 6% 7%;            /* #111113 - main workspace & detail panels */
-    --surface-elevated: 240 4.8% 14%; /* #222226 - elevated tabs & segmented controls */
+    /* Dark: Modern macOS / Linear Minimalist Scale */
+    --background: 240 8% 5%;         /* #0C0C0E - outer frame & sidebar rail */
+    --panel: 240 7% 7.5%;            /* #121215 - secondary panel */
+    --surface: 240 7% 7.5%;          /* #121215 - main floating canvas */
+    --surface-elevated: 240 5% 13%;  /* elevated controls */
     --foreground: 0 0% 98%;          /* #FAFAFA */
 
-    --card: 240 6% 7%;               /* #111113 */
+    --card: 240 7% 7.5%;             /* #121215 */
     --card-foreground: 0 0% 98%;
 
-    --popover: 240 5.5% 9.5%;
+    --popover: 240 6% 10%;
     --popover-foreground: 0 0% 98%;
 
-    --primary: 0 0% 98%;             /* #FAFAFA - high-contrast mono CTA */
+    --primary: 0 0% 98%;             /* #FAFAFA */
     --primary-foreground: 240 5.9% 10%;
 
-    --secondary: 240 3.7% 15.9%;     /* #27272A */
+    --secondary: 240 4.5% 14.5%;
     --secondary-foreground: 0 0% 98%;
 
-    --muted: 240 5.9% 10%;           /* #18181B */
+    --muted: 240 5% 13%;
     --muted-foreground: 240 5% 64.9%; /* #A1A1AA */
 
-    --accent: 240 4.8% 13.5%;
+    --accent: 240 5% 14%;
     --accent-foreground: 0 0% 98%;
 
     --destructive: 0 62.8% 48%;
     --destructive-foreground: 0 0% 98%;
 
-    --border: 240 3.7% 15.9%;        /* #27272A */
-    --input: 240 3.7% 19%;
+    --border: 240 4% 15.5%;          /* ~rgba(255,255,255,0.07) */
+    --input: 240 4% 18.5%;
     --ring: 213.1 93.9% 67.8%;       /* #60A5FA Cobalt Blue */
 
-    --cobalt: 213.1 93.9% 67.8%;     /* #60A5FA */
-    --cobalt-foreground: 240 10% 3.9%;
+    --cobalt: 217.2 91.2% 59.8%;     /* #3B82F6 */
+    --cobalt-foreground: 0 0% 100%;  /* #FFFFFF */
 
     /* Restrained semantic status tokens (Dark) */
     --success: 156 64% 52%;
     --success-foreground: 154 70% 70%;
-    --success-subtle: 158 38% 11%;
+    --success-subtle: 158 34% 11%;
 
     --warning: 43 96% 56%;
     --warning-foreground: 44 92% 70%;
-    --warning-subtle: 38 42% 11%;
+    --warning-subtle: 38 38% 11%;
 
     --info: 213.1 93.9% 67.8%;
     --info-foreground: 213 94% 76%;
-    --info-subtle: 221 44% 13%;
+    --info-subtle: 221 40% 13%;
 
     --danger: 0 84% 62%;
     --danger-foreground: 0 88% 75%;
-    --danger-subtle: 0 38% 12%;
+    --danger-subtle: 0 34% 12%;
   }
 }
 

@@ -9,9 +9,9 @@ const config: Config = {
       fontFamily: {
         sans: [
           '"Segoe UI Variable"',
-          '"Segoe UI"',
-          'Inter',
           '"Microsoft YaHei UI"',
+          'Inter',
+          '"Segoe UI"',
           'system-ui',
           '-apple-system',
           'sans-serif',

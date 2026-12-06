@@ -27,6 +27,7 @@ import {
 import { toast } from 'sonner'
 import { SettingsShortcutsTab } from '@/components/SettingsShortcutsTab'
 import { SettingsUpdatesTab } from '@/components/SettingsUpdatesTab'
+import { WindowControls } from '@/components/WindowControls'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -869,15 +870,22 @@ export function SettingsPanel({
 
   return (
     <div className="flex h-full flex-col bg-surface">
-      {/* Header */}
-      <header className="flex h-12 shrink-0 items-center border-b border-border px-6">
-        <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground">
+      {/* Header — drag-enabled, borderless, 22px SemiBold + WindowControls */}
+      <header
+        data-tauri-drag-region
+        className="flex h-14 shrink-0 items-center justify-between gap-4 px-6 pt-1"
+      >
+        <h1
+          data-tauri-drag-region
+          className="truncate text-[22px] font-semibold tracking-tight text-foreground"
+        >
           设置
         </h1>
+        <WindowControls className="-mr-2 shrink-0" />
       </header>
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto max-w-4xl px-6 py-6">
+        <div className="mx-auto max-w-4xl px-6 pb-10 pt-3">
           <Tabs
             value={activeTab}
             onValueChange={(v) => onTabChange(v as SettingsTab)}
@@ -885,13 +893,13 @@ export function SettingsPanel({
             <TabsList className="h-auto max-w-full flex-wrap justify-start gap-0.5">
               <TabsTrigger value="senders">
                 发件人
-                <span className="tabular-mono text-[11px] text-muted-foreground">
+                <span className="tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500">
                   {senders.length}
                 </span>
               </TabsTrigger>
               <TabsTrigger value="recipients">
                 收件人
-                <span className="tabular-mono text-[11px] text-muted-foreground">
+                <span className="tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500">
                   {recipients.length}
                 </span>
               </TabsTrigger>
@@ -912,20 +920,20 @@ export function SettingsPanel({
             <TabsContent value="senders" className="mt-6 space-y-4">
               <div className="flex items-center justify-between gap-4">
                 <h2 className="text-sm font-semibold text-foreground">发件人配置</h2>
-                <Button size="sm" className="shrink-0" onClick={() => openSenderSheet()}>
+                <Button size="sm" variant="cobalt" className="shrink-0" onClick={() => openSenderSheet()}>
                   <Plus className="h-3.5 w-3.5" />
                   新增发件人
                 </Button>
               </div>
 
-              <Card className="divide-y divide-border">
+              <Card className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
                 {senders.length === 0 ? (
                   <div className="px-6 py-12 text-center">
-                    <Mail className="mx-auto h-6 w-6 text-muted-foreground/50" />
+                    <Mail className="mx-auto h-6 w-6 text-zinc-300 dark:text-zinc-600" />
                     <p className="mt-2.5 text-xs font-medium text-foreground">
                       尚未配置发件人
                     </p>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
+                    <p className="mt-1 text-[11px] text-zinc-400 dark:text-zinc-500">
                       点击「新增发件人」配置 SMTP 服务器和授权码
                     </p>
                   </div>
@@ -943,7 +951,7 @@ export function SettingsPanel({
                       >
                         <div className="flex min-w-0 items-center gap-3">
                           <div
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-info/25 bg-info-subtle text-xs font-semibold text-info-foreground"
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#F4F4F5] text-xs font-semibold text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-300"
                           >
                             {privacyMode ? (
                               <User className="h-4 w-4" aria-hidden="true" />
@@ -964,7 +972,7 @@ export function SettingsPanel({
                                 <button
                                   type="button"
                                   onClick={() => void onSetDefaultSender(sender.id)}
-                                  className="inline-flex items-center gap-1 rounded-[5px] border border-border/80 bg-transparent px-1.5 py-0.5 text-[11px] font-medium leading-none text-muted-foreground transition-colors hover:border-info/35 hover:bg-info-subtle hover:text-info-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                                  className="inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium leading-none text-zinc-400 transition-colors hover:bg-[#F4F4F5] hover:text-foreground dark:text-zinc-500 dark:hover:bg-white/[0.06] dark:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
                                 >
                                   <Star className="h-3 w-3" />
                                   设为默认
@@ -974,11 +982,11 @@ export function SettingsPanel({
                                 <Badge variant="warning">待填授权码</Badge>
                               )}
                             </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                              <span className="truncate select-text tabular-mono">
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                              <span className="truncate select-text">
                                 {maskEmail(sender.email, privacyMode)}
                               </span>
-                              <span className="tabular-mono text-[11px] text-muted-foreground/80">
+                              <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
                                 · {smtpEndpoint || '未配置 SMTP 服务器'}
                                 {sender.smtpAllowInvalidTls ? ' · 忽略自签名 TLS' : ''}
                               </span>
@@ -988,7 +996,7 @@ export function SettingsPanel({
 
                         <div className="flex shrink-0 items-center gap-1">
                           <Button
-                            variant="outline"
+                            variant="ghost"
                             size="sm"
                             disabled={quickTestingSenderId !== null}
                             onClick={() => void runQuickListSenderSmtpTest(sender)}
@@ -1011,7 +1019,7 @@ export function SettingsPanel({
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="text-danger-foreground hover:bg-danger-subtle hover:text-danger-foreground"
+                            className="text-zinc-500 hover:bg-red-50 hover:text-red-600 dark:text-zinc-400 dark:hover:bg-red-500/15 dark:hover:text-red-400"
                             onClick={() => {
                               setDeleteSenderError(null)
                               setDeleteSenderTarget(sender)
@@ -1032,20 +1040,20 @@ export function SettingsPanel({
             <TabsContent value="recipients" className="mt-6 space-y-4">
               <div className="flex items-center justify-between gap-4">
                 <h2 className="text-sm font-semibold text-foreground">常用收件人</h2>
-                <Button size="sm" className="shrink-0" onClick={() => openRecipientSheet()}>
+                <Button size="sm" variant="cobalt" className="shrink-0" onClick={() => openRecipientSheet()}>
                   <Plus className="h-3.5 w-3.5" />
                   新增收件人
                 </Button>
               </div>
 
-              <Card className="divide-y divide-border">
+              <Card className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
                 {recipients.length === 0 ? (
                   <div className="px-6 py-12 text-center">
-                    <UserCheck className="mx-auto h-6 w-6 text-muted-foreground/50" />
+                    <UserCheck className="mx-auto h-6 w-6 text-zinc-300 dark:text-zinc-600" />
                     <p className="mt-2.5 text-xs font-medium text-foreground">
                       暂无常用收件人
                     </p>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
+                    <p className="mt-1 text-[11px] text-zinc-400 dark:text-zinc-500">
                       可在写信时临时输入任意邮箱并一键「+ 存为常用」，或在此手动添加
                     </p>
                   </div>
@@ -1057,14 +1065,7 @@ export function SettingsPanel({
                         className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
                       >
                         <div className="flex min-w-0 items-center gap-3">
-                          <div
-                            className={cn(
-                              'flex h-8 w-8 shrink-0 items-center justify-center rounded-md border text-xs font-semibold',
-                              rec.imapEnabled
-                                ? 'border-info/25 bg-info-subtle text-info-foreground'
-                                : 'border-border bg-muted/60 text-muted-foreground'
-                            )}
-                          >
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#F4F4F5] text-xs font-semibold text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-300">
                             {privacyMode ? (
                               <User className="h-4 w-4" aria-hidden="true" />
                             ) : (
@@ -1078,24 +1079,16 @@ export function SettingsPanel({
                                   ? maskName(rec.label, privacyMode)
                                   : maskEmail(rec.email, privacyMode)}
                               </span>
-                              {rec.imapEnabled ? (
-                                <Badge variant="cobalt" className="gap-1">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-info" />
-                                  IMAP 已启用
-                                </Badge>
-                              ) : (
-                                <Badge variant="secondary" className="gap-1">
-                                  <span className="h-1.5 w-1.5 rounded-full border border-muted-foreground" />
-                                  仅发信
-                                </Badge>
-                              )}
+                              <Badge variant={rec.imapEnabled ? 'cobalt' : 'secondary'}>
+                                {rec.imapEnabled ? 'IMAP 已启用' : '仅发信'}
+                              </Badge>
                             </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                              <span className="select-text tabular-mono">
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                              <span className="select-text">
                                 {maskEmail(rec.email, privacyMode)}
                               </span>
                               {rec.imapEnabled && rec.imapHost && (
-                                <span className="tabular-mono text-[11px] text-muted-foreground/80">
+                                <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
                                   · {rec.imapHost}:{rec.imapPort ?? 993} (
                                   {formatImapSecurityLabel(rec.imapSecurity)})
                                 </span>
@@ -1107,7 +1100,7 @@ export function SettingsPanel({
                         <div className="flex shrink-0 items-center gap-1">
                           {rec.imapEnabled && (
                             <Button
-                              variant="outline"
+                              variant="ghost"
                               size="sm"
                               disabled={quickTestingId === rec.id}
                               onClick={() => void runQuickListImapTest(rec)}
@@ -1131,7 +1124,7 @@ export function SettingsPanel({
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="text-danger-foreground hover:bg-danger-subtle hover:text-danger-foreground"
+                            className="text-zinc-500 hover:bg-red-50 hover:text-red-600 dark:text-zinc-400 dark:hover:bg-red-500/15 dark:hover:text-red-400"
                             onClick={() => {
                               setDeleteRecipientError(null)
                               setDeleteRecipientTarget(rec)
@@ -1151,7 +1144,7 @@ export function SettingsPanel({
             {/* Tab 3: Runtime & Appearance */}
             <TabsContent value="appearance" className="mt-6 space-y-5">
               {/* Theme Switcher & Screenshot Privacy Mode */}
-              <Card className="divide-y divide-border">
+              <Card className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
                 <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
                   <h2 className="text-sm font-semibold text-foreground">外观主题</h2>
 
@@ -1185,7 +1178,7 @@ export function SettingsPanel({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 text-[13px] font-medium text-foreground">
                       <span>脱敏模式</span>
-                      {privacyMode && <Badge variant="cobalt">已开启</Badge>}
+                      {privacyMode && <Badge variant="success">已开启</Badge>}
                     </div>
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       隐藏邮箱前缀、显示名称、登录账号、附件名及邮件主题和正文，仅影响界面显示，不影响实际发信（Ctrl + Shift + H）
@@ -1199,8 +1192,8 @@ export function SettingsPanel({
               </Card>
 
               {/* Windows Runtime Protection */}
-              <Card className="divide-y divide-border">
-                <div className="px-5 py-3">
+              <Card className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                <div className="px-5 py-3.5">
                   <h2 className="mb-2 text-sm font-semibold text-foreground">Windows 运行保护</h2>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -1208,15 +1201,15 @@ export function SettingsPanel({
                       <Badge variant={engineStatus.ready ? 'success' : 'destructive'}>
                         {engineStatus.ready ? '就绪' : '异常'}
                       </Badge>
-                      <span className="tabular-mono text-muted-foreground">
+                      <span className="tabular-nums text-zinc-500 dark:text-zinc-400">
                         待发 {engineStatus.scheduledCount} 条 · 发送中 {engineStatus.sendingCount} 条
                       </span>
-                      <span className="tabular-mono text-muted-foreground">
+                      <span className="tabular-nums text-zinc-400 dark:text-zinc-500">
                         上次检查：{formatDateTimeSec(engineStatus.lastCheckedAt)}
                       </span>
                     </div>
                     <Button
-                      variant="outline"
+                      variant="ghost"
                       size="sm"
                       disabled={engineChecking}
                       onClick={() => void onRecheckEngine()}
@@ -1237,7 +1230,7 @@ export function SettingsPanel({
                     <div className="flex items-center gap-2 text-[13px] font-medium text-foreground">
                       <span>开机自动启动</span>
                       {settings.autoStartEnabled && (
-                        <Badge variant="cobalt">已开启</Badge>
+                        <Badge variant="success">已开启</Badge>
                       )}
                     </div>
                     <p className="mt-0.5 text-xs text-muted-foreground">
@@ -1365,7 +1358,7 @@ export function SettingsPanel({
                           void commitGraceSeconds()
                         }
                       }}
-                      className="h-8 w-24 tabular-mono text-right text-xs"
+                      className="h-8 w-24 tabular-nums text-right text-xs"
                     />
                     <span className="text-xs text-muted-foreground">秒</span>
                   </div>
@@ -1378,7 +1371,7 @@ export function SettingsPanel({
                       <div className="flex items-center gap-2 text-[13px] font-medium text-foreground">
                         <span>SMTP 提前建连预热</span>
                         {settings.smtpPreconnectEnabled && (
-                          <Badge variant="cobalt">已开启</Badge>
+                          <Badge variant="success">已开启</Badge>
                         )}
                       </div>
                       <p className="mt-0.5 text-xs text-muted-foreground">
@@ -1395,7 +1388,7 @@ export function SettingsPanel({
                   </div>
 
                   {settings.smtpPreconnectEnabled && (
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border/80 bg-panel/60 px-3.5 py-2.5">
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[8px] bg-zinc-50/90 px-3.5 py-2.5 dark:bg-white/[0.03]">
                       <div className="min-w-0 flex-1">
                         <Label
                           htmlFor="settings-smtp-preconnect-lead"
@@ -1443,7 +1436,7 @@ export function SettingsPanel({
               </Card>
 
               {/* Attachments & Image Compression */}
-              <Card className="divide-y divide-border">
+              <Card className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
                 <div className="px-5 py-3.5">
                   <h2 className="text-sm font-semibold text-foreground">
                     附件与图片压缩
@@ -1455,7 +1448,7 @@ export function SettingsPanel({
                     <div className="flex items-center gap-2 text-[13px] font-medium text-foreground">
                       <span>发送时自动调整图片大小并压缩</span>
                       {settings.imageCompressEnabled && (
-                        <Badge variant="cobalt">已开启</Badge>
+                        <Badge variant="success">已开启</Badge>
                       )}
                     </div>
                     <p className="mt-0.5 text-xs text-muted-foreground">
@@ -1556,7 +1549,7 @@ export function SettingsPanel({
                   </div>
                 )}
 
-                <div className="bg-panel/40 px-5 py-2.5 text-[11px] text-muted-foreground">
+                <div className="bg-zinc-50/70 px-5 py-2.5 text-[11px] text-zinc-500 dark:bg-white/[0.02] dark:text-zinc-400">
                   单封最多 10 个附件，压缩后总大小不超过 25 MB，本地快照随历史记录保留并在删除记录时自动清理。
                 </div>
               </Card>
@@ -1619,7 +1612,7 @@ export function SettingsPanel({
                   onChange={(e) => handleSenderEmailChange(e.target.value)}
                   placeholder="name@qq.com"
                   className={cn(
-                    'tabular-mono text-xs',
+                    'text-xs',
                     privacyMode && Boolean(senderForm.email.trim()) && PRIVACY_INPUT_MASK_CLASS
                   )}
                 />
@@ -1644,7 +1637,7 @@ export function SettingsPanel({
                 />
               </div>
 
-              <Separator />
+              <Separator className="bg-black/[0.06] dark:bg-white/[0.07]" />
 
               <div className="space-y-3">
                     {matchedSmtpPreset && (
@@ -1680,7 +1673,7 @@ export function SettingsPanel({
                             invalidateSmtpTest()
                           }}
                           placeholder="smtp.qq.com"
-                          className="tabular-mono text-xs"
+                          className="text-xs"
                         />
                       </div>
                       <div className="space-y-1.5">
@@ -1697,7 +1690,7 @@ export function SettingsPanel({
                             invalidateSmtpTest()
                           }}
                           placeholder="465"
-                          className="tabular-mono text-xs"
+                          className="tabular-nums text-xs"
                         />
                       </div>
                     </div>
@@ -1737,7 +1730,7 @@ export function SettingsPanel({
                           }}
                           placeholder="通常为发件邮箱"
                           className={cn(
-                            'tabular-mono text-xs',
+                            'text-xs',
                             privacyMode && Boolean(senderForm.smtpUsername.trim()) && PRIVACY_INPUT_MASK_CLASS
                           )}
                         />
@@ -1831,7 +1824,7 @@ export function SettingsPanel({
                         </button>
                       </CollapsibleTrigger>
                       <CollapsibleContent>
-                        <div className="mt-2 flex items-center justify-between gap-3 rounded-md border border-border/80 px-3 py-2.5">
+                        <div className="mt-2 flex items-center justify-between gap-3 rounded-[8px] bg-zinc-50/90 px-3 py-2.5 dark:bg-white/[0.03]">
                           <div className="min-w-0">
                             <div className="text-xs font-medium text-foreground">
                               忽略自签名 TLS 证书
@@ -1934,7 +1927,7 @@ export function SettingsPanel({
               >
                 取消
               </Button>
-              <Button type="submit" size="sm" disabled={savingSender}>
+              <Button type="submit" variant="cobalt" size="sm" disabled={savingSender}>
                 {savingSender && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 保存发件人
               </Button>
@@ -1976,7 +1969,7 @@ export function SettingsPanel({
                   onChange={(e) => handleRecipientEmailChange(e.target.value)}
                   placeholder="例如 chen.ming@qq.com"
                   className={cn(
-                    'tabular-mono text-xs',
+                    'text-xs',
                     privacyMode && Boolean(recipientForm.email.trim()) && PRIVACY_INPUT_MASK_CLASS
                   )}
                 />
@@ -2051,7 +2044,7 @@ export function SettingsPanel({
                             invalidateImapTest()
                           }}
                           placeholder="imap.qq.com"
-                          className="tabular-mono text-xs"
+                          className="text-xs"
                         />
                       </div>
                       <div className="space-y-1.5">
@@ -2068,7 +2061,7 @@ export function SettingsPanel({
                             invalidateImapTest()
                           }}
                           placeholder="993"
-                          className="tabular-mono text-xs"
+                          className="tabular-nums text-xs"
                         />
                       </div>
                     </div>
@@ -2112,7 +2105,7 @@ export function SettingsPanel({
                           }}
                           placeholder="通常为收件邮箱"
                           className={cn(
-                            'tabular-mono text-xs',
+                            'text-xs',
                             privacyMode && Boolean(recipientForm.imapUsername.trim()) && PRIVACY_INPUT_MASK_CLASS
                           )}
                         />
@@ -2219,7 +2212,7 @@ export function SettingsPanel({
               >
                 取消
               </Button>
-              <Button type="submit" size="sm" disabled={savingRecipient}>
+              <Button type="submit" variant="cobalt" size="sm" disabled={savingRecipient}>
                 {savingRecipient && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 保存收件人
               </Button>
@@ -2245,7 +2238,7 @@ export function SettingsPanel({
               <div className="space-y-2.5 text-xs text-muted-foreground">
                 <p>
                   将移除发件人{' '}
-                  <span className="tabular-mono font-medium text-foreground">
+                  <span className="font-medium text-foreground">
                     {maskEmail(deleteSenderTarget?.email, privacyMode)}
                   </span>
                   {deleteSenderTarget?.hasSmtpPassword
@@ -2304,7 +2297,7 @@ export function SettingsPanel({
               <div className="space-y-2.5 text-xs text-muted-foreground">
                 <p>
                   将从常用列表移除{' '}
-                  <span className="tabular-mono font-medium text-foreground">
+                  <span className="font-medium text-foreground">
                     {maskEmail(deleteRecipientTarget?.email, privacyMode)}
                   </span>
                   {deleteRecipientTarget?.imapEnabled

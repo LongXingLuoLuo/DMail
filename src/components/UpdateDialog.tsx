@@ -179,26 +179,26 @@ export function UpdateDialog({
         {/* Header */}
         <DialogHeader className="px-5 pb-4 pt-5">
           <div className="flex items-start gap-3 pr-6">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-info/25 bg-info-subtle text-info-foreground">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-blue-50/90 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300">
               <ArrowUpCircle className="h-5 w-5" />
             </div>
             <div className="min-w-0 flex-1 space-y-1.5">
-              <DialogTitle className="text-[15px] font-semibold leading-snug text-foreground">
+              <DialogTitle className="text-[16px] font-semibold leading-snug tracking-tight text-foreground">
                 发现新版本 DMail
               </DialogTitle>
               <DialogDescription asChild>
                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                  <Badge variant="secondary" className="tabular-mono">
+                  <Badge variant="secondary" className="tabular-nums">
                     {fromVersion}
                   </Badge>
-                  <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+                  <ArrowRight className="h-3 w-3 shrink-0 text-zinc-400" />
                   {toVersion && (
-                    <Badge variant="cobalt" className="tabular-mono">
+                    <Badge variant="neutral" className="border-0 tabular-nums">
                       {toVersion}
                     </Badge>
                   )}
                   {releaseDate && (
-                    <span className="ml-1 inline-flex items-center gap-1 tabular-mono text-[11px] text-muted-foreground">
+                    <span className="ml-1 inline-flex items-center gap-1 tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500">
                       <Calendar className="h-3 w-3" />
                       {releaseDate}
                     </span>
@@ -209,7 +209,7 @@ export function UpdateDialog({
           </div>
         </DialogHeader>
 
-        <Separator />
+        <Separator className="bg-black/[0.06] dark:bg-white/[0.07]" />
 
         {/* Body */}
         <div className="space-y-3.5 px-5 py-4">
@@ -217,11 +217,11 @@ export function UpdateDialog({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-foreground">更新说明</span>
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
                 GitHub Releases
               </span>
             </div>
-            <div className="rounded-md border border-border bg-muted/25">
+            <div className="rounded-[8px] bg-zinc-50/85 dark:bg-white/[0.03]">
               <ScrollArea className="[&>[data-radix-scroll-area-viewport]]:max-h-[240px]">
                 <div className="px-3.5 py-3">{renderReleaseNotes(update?.body)}</div>
               </ScrollArea>
@@ -260,7 +260,7 @@ export function UpdateDialog({
 
           {/* Download / Install Progress */}
           {isBusy && (
-            <div className="space-y-2 rounded-md border border-border bg-muted/30 px-3.5 py-3">
+            <div className="space-y-2 rounded-[8px] bg-zinc-50/85 px-3.5 py-3 dark:bg-white/[0.03]">
               <div className="flex items-center justify-between gap-3 text-xs">
                 <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-cobalt" />
@@ -268,7 +268,7 @@ export function UpdateDialog({
                     ? '正在下载更新包…'
                     : '下载完成，正在安装并重启…'}
                 </span>
-                <div className="flex shrink-0 items-center gap-2 tabular-mono text-[11px] text-muted-foreground">
+                <div className="flex shrink-0 items-center gap-2 tabular-nums text-[11px] text-muted-foreground">
                   <span>{progressSummary}</span>
                   {phase === 'downloading' && progress.percent !== null && (
                     <span className="font-semibold text-foreground">
@@ -311,13 +311,13 @@ export function UpdateDialog({
           )}
         </div>
 
-        <Separator />
+        <Separator className="bg-black/[0.06] dark:bg-white/[0.07]" />
 
         {/* Footer */}
-        <DialogFooter className="bg-muted/20 px-5 py-3.5 sm:space-x-2">
+        <DialogFooter className="bg-surface px-5 py-3.5 sm:space-x-2">
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="sm"
             disabled={isBusy}
             onClick={() => handleOpenChange(false)}

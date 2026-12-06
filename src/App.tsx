@@ -21,6 +21,7 @@ import { MailWorkbench } from '@/components/MailWorkbench'
 import { SettingsPanel } from '@/components/SettingsPanel'
 import { SidebarRail } from '@/components/SidebarRail'
 import { UpdateDialog, type UpdateDialogPhase } from '@/components/UpdateDialog'
+import { WindowControls } from '@/components/WindowControls'
 import {
   cancelMailTask,
   checkEngineStatus,
@@ -164,52 +165,58 @@ function upsertTaskById(list: MailTask[], incoming: MailTask): MailTask[] {
 function BootstrapSkeleton() {
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground select-none">
+      <div
+        data-tauri-drag-region
+        className="fixed top-0 left-0 right-0 z-10 flex h-10 items-center justify-end px-2.5"
+      >
+        <WindowControls />
+      </div>
+
       {/* Left rail placeholder */}
-      <aside className="flex h-full w-[216px] shrink-0 flex-col border-r border-border bg-background p-3">
-        <div className="flex h-9 items-center gap-2 px-1">
-          <div className="h-7 w-7 animate-pulse rounded-md bg-muted" />
-          <div className="h-4 w-20 animate-pulse rounded bg-muted" />
+      <aside className="flex h-full w-[216px] shrink-0 flex-col bg-background p-3">
+        <div className="flex h-10 items-center gap-2 px-1">
+          <div className="h-6 w-6 animate-pulse rounded-md bg-black/[0.06] dark:bg-white/[0.08]" />
+          <div className="h-4 w-16 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
         </div>
-        <div className="mt-4 h-8 w-full animate-pulse rounded-md bg-muted" />
-        <div className="mt-6 space-y-2">
-          <div className="h-7 w-full animate-pulse rounded-md bg-muted/70" />
-          <div className="h-7 w-full animate-pulse rounded-md bg-muted/50" />
-          <div className="h-7 w-full animate-pulse rounded-md bg-muted/50" />
+        <div className="mt-3 h-9 w-full animate-pulse rounded-[8px] bg-black/[0.05] dark:bg-white/[0.07]" />
+        <div className="mt-5 space-y-1.5">
+          <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.06] dark:bg-white/[0.08]" />
+          <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.04] dark:bg-white/[0.05]" />
+          <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.04] dark:bg-white/[0.05]" />
         </div>
-        <div className="mt-auto space-y-2 border-t border-border pt-3">
-          <div className="h-3.5 w-28 animate-pulse rounded bg-muted" />
-          <div className="h-3 w-20 animate-pulse rounded bg-muted/70" />
+        <div className="mt-auto space-y-2 pt-3">
+          <div className="h-3 w-24 animate-pulse rounded bg-black/[0.05] dark:bg-white/[0.07]" />
         </div>
       </aside>
 
-      {/* Main workspace placeholder */}
-      <div className="flex min-w-0 flex-1 flex-col bg-surface">
-        <div className="flex h-12 items-center justify-between border-b border-border px-5">
-          <div className="h-4 w-44 animate-pulse rounded bg-muted" />
-          <div className="h-3.5 w-16 animate-pulse rounded bg-muted/70" />
-        </div>
-        <div className="grid min-h-0 flex-1 grid-cols-[40%_60%] divide-x divide-border">
-          <div className="space-y-3 p-4">
-            <div className="h-8 w-full animate-pulse rounded-md bg-muted/80" />
-            {[0, 1, 2, 3].map((i) => (
-              <div
-                key={i}
-                className="space-y-2 rounded-md border border-border/60 p-3"
-              >
-                <div className="h-3.5 w-3/4 animate-pulse rounded bg-muted" />
-                <div className="h-3 w-1/2 animate-pulse rounded bg-muted/70" />
-                <div className="h-2.5 w-1/3 animate-pulse rounded bg-muted/50" />
-              </div>
-            ))}
+      {/* Main floating canvas placeholder */}
+      <div className="min-w-0 flex-1 overflow-hidden p-2 pl-0">
+        <div className="flex h-full w-full flex-col overflow-hidden rounded-[12px] border border-black/[0.06] bg-surface dark:border-white/[0.07]">
+          <div className="flex h-14 items-center justify-between px-6">
+            <div className="h-6 w-28 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
+            <div className="h-4 w-20 animate-pulse rounded bg-black/[0.04] dark:bg-white/[0.06]" />
           </div>
-          <div className="space-y-4 p-5">
-            <div className="h-5 w-2/3 animate-pulse rounded bg-muted" />
-            <div className="grid grid-cols-2 gap-3">
-              <div className="h-16 animate-pulse rounded-md bg-muted/60" />
-              <div className="h-16 animate-pulse rounded-md bg-muted/60" />
+          <div className="grid min-h-0 flex-1 grid-cols-[40%_60%] divide-x divide-black/[0.06] dark:divide-white/[0.07]">
+            <div className="space-y-2.5 p-4">
+              <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.05] dark:bg-white/[0.06]" />
+              {[0, 1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  className="space-y-2 rounded-[8px] px-3.5 py-3"
+                >
+                  <div className="h-3.5 w-3/4 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
+                  <div className="h-3 w-1/2 animate-pulse rounded bg-black/[0.04] dark:bg-white/[0.06]" />
+                </div>
+              ))}
             </div>
-            <div className="h-56 animate-pulse rounded-md bg-muted/45" />
-            <div className="h-24 animate-pulse rounded-md bg-muted/35" />
+            <div className="space-y-5 p-6">
+              <div className="h-5 w-2/3 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
+              <div className="space-y-2.5">
+                <div className="h-3.5 w-1/2 animate-pulse rounded bg-black/[0.04] dark:bg-white/[0.06]" />
+                <div className="h-3.5 w-2/5 animate-pulse rounded bg-black/[0.04] dark:bg-white/[0.06]" />
+              </div>
+              <div className="h-48 animate-pulse rounded-[10px] bg-black/[0.03] dark:bg-white/[0.04]" />
+            </div>
           </div>
         </div>
       </div>
@@ -1315,13 +1322,13 @@ function AppContent() {
   if (runtimeState === 'non_tauri') {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-background p-6 text-foreground">
-        <div className="w-full max-w-md rounded-lg border border-border bg-surface p-6 shadow-sm">
+        <div className="w-full max-w-md rounded-[12px] border border-black/[0.06] bg-surface p-6 dark:border-white/[0.07]">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-[#F4F4F5] text-foreground dark:bg-white/[0.08]">
               <Mail className="h-4 w-4" />
             </div>
             <div>
-              <h1 className="text-[15px] font-semibold tracking-tight text-foreground">
+              <h1 className="text-[16px] font-semibold tracking-tight text-foreground">
                 DMail 桌面工作台
               </h1>
               <p className="text-xs text-muted-foreground">
@@ -1341,7 +1348,7 @@ function AppContent() {
             定时调度引擎、认证 SMTP 发信、Windows 凭据库与 IMAP 追踪均由原生 Rust 后端托管，无法在纯浏览器标签页中运行。
           </p>
 
-          <div className="mt-4 flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 tabular-mono text-[11px] text-foreground select-text">
+          <div className="mt-4 flex items-center gap-2 rounded-[8px] bg-[#F4F4F5] px-3 py-2 font-mono text-[11px] text-foreground select-text dark:bg-white/[0.06]">
             <Terminal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <span>npm run tauri dev</span>
           </div>
@@ -1366,10 +1373,16 @@ function AppContent() {
   if (runtimeState === 'error') {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-background p-6 text-foreground">
-        <div className="w-full max-w-md rounded-lg border border-border bg-surface p-6 shadow-sm">
+        <div
+          data-tauri-drag-region
+          className="fixed top-0 left-0 right-0 z-10 flex h-10 items-center justify-end px-2.5"
+        >
+          <WindowControls />
+        </div>
+        <div className="w-full max-w-md rounded-[12px] border border-black/[0.06] bg-surface p-6 dark:border-white/[0.07]">
           <div className="flex items-center gap-2.5 text-danger-foreground">
             <AlertTriangle className="h-5 w-5 shrink-0" />
-            <h1 className="text-[15px] font-semibold">无法加载 DMail 后端数据</h1>
+            <h1 className="text-[16px] font-semibold">无法加载 DMail 后端数据</h1>
           </div>
           <p className="mt-3 break-words text-xs leading-relaxed text-muted-foreground">
             {bootstrapError || '初始化请求未返回有效状态，请稍后重试。'}
@@ -1412,66 +1425,68 @@ function AppContent() {
           wakeLockEnabled={settings.wakeLockEnabled}
         />
 
-        <main className="min-w-0 flex-1 overflow-hidden">
-          {(activeView === 'queue' || activeView === 'sent' || activeView === 'issues') && (
-            <MailWorkbench
-              mode={activeView}
-              tasks={visibleTasks}
-              allTasks={tasks}
-              recipients={recipients}
-              selectedTaskId={selectedTaskId}
-              onSelectTask={setSelectedTaskId}
-              searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
-              filter={workbenchFilter}
-              onFilterChange={setWorkbenchFilter}
-              onEditTask={(task) => setComposeRequest({ mode: 'edit', task })}
-              onRequestCancelTask={setCancelTarget}
-              onRequestDeleteTask={(task) => {
-                setDeleteTaskError(null)
-                setDeleteTarget(task)
-              }}
-              onCopyTask={(task) => setComposeRequest({ mode: 'copy', task })}
-              onRequeryImap={(task) => void handleRequeryImap(task)}
-              requeryingTaskIds={requeryingTaskIds}
-              onGoEnableImap={handleGoEnableImap}
-              onOpenAttachment={(task, att) => void handleOpenAttachment(task, att)}
-              onOpenCompose={() => setComposeRequest({ mode: 'create' })}
-            />
-          )}
+        <main className="min-w-0 flex-1 overflow-hidden p-2 pl-0">
+          <div className="flex h-full w-full min-w-0 flex-col overflow-hidden rounded-[12px] border border-black/[0.06] bg-surface dark:border-white/[0.07]">
+            {(activeView === 'queue' || activeView === 'sent' || activeView === 'issues') && (
+              <MailWorkbench
+                mode={activeView}
+                tasks={visibleTasks}
+                allTasks={tasks}
+                recipients={recipients}
+                selectedTaskId={selectedTaskId}
+                onSelectTask={setSelectedTaskId}
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                filter={workbenchFilter}
+                onFilterChange={setWorkbenchFilter}
+                onEditTask={(task) => setComposeRequest({ mode: 'edit', task })}
+                onRequestCancelTask={setCancelTarget}
+                onRequestDeleteTask={(task) => {
+                  setDeleteTaskError(null)
+                  setDeleteTarget(task)
+                }}
+                onCopyTask={(task) => setComposeRequest({ mode: 'copy', task })}
+                onRequeryImap={(task) => void handleRequeryImap(task)}
+                requeryingTaskIds={requeryingTaskIds}
+                onGoEnableImap={handleGoEnableImap}
+                onOpenAttachment={(task, att) => void handleOpenAttachment(task, att)}
+                onOpenCompose={() => setComposeRequest({ mode: 'create' })}
+              />
+            )}
 
-          {activeView === 'settings' && (
-            <SettingsPanel
-              activeTab={settingsTab}
-              onTabChange={setSettingsTab}
-              senders={senders}
-              recipients={recipients}
-              settings={settings}
-              engineStatus={engineStatus}
-              engineChecking={engineChecking}
-              onRecheckEngine={handleRecheckEngine}
-              senderSheetIntent={senderSheetIntent}
-              onConsumeSenderSheetIntent={() => setSenderSheetIntent(null)}
-              onSaveSender={handleSaveSender}
-              onSetDefaultSender={handleSetDefaultSender}
-              onDeleteSender={handleDeleteSender}
-              onTestSenderSmtp={handleTestSenderSmtp}
-              onSaveRecipient={handleSaveRecipient}
-              onDeleteRecipient={handleDeleteRecipient}
-              onTestImap={handleTestImap}
-              onUpdateSettings={handleUpdateSettings}
-              recipientSheetIntent={recipientSheetIntent}
-              onConsumeRecipientSheetIntent={() => setRecipientSheetIntent(null)}
-              appVersion={appVersion}
-              checkingUpdate={checkingUpdate}
-              updateBusy={updateBusy}
-              updateStatusText={updateStatusText}
-              hasAvailableUpdate={Boolean(pendingUpdate)}
-              availableUpdateSummary={availableUpdateSummary}
-              onCheckUpdate={() => void handleCheckUpdate()}
-              onOpenUpdateDialog={handleOpenUpdateDialog}
-            />
-          )}
+            {activeView === 'settings' && (
+              <SettingsPanel
+                activeTab={settingsTab}
+                onTabChange={setSettingsTab}
+                senders={senders}
+                recipients={recipients}
+                settings={settings}
+                engineStatus={engineStatus}
+                engineChecking={engineChecking}
+                onRecheckEngine={handleRecheckEngine}
+                senderSheetIntent={senderSheetIntent}
+                onConsumeSenderSheetIntent={() => setSenderSheetIntent(null)}
+                onSaveSender={handleSaveSender}
+                onSetDefaultSender={handleSetDefaultSender}
+                onDeleteSender={handleDeleteSender}
+                onTestSenderSmtp={handleTestSenderSmtp}
+                onSaveRecipient={handleSaveRecipient}
+                onDeleteRecipient={handleDeleteRecipient}
+                onTestImap={handleTestImap}
+                onUpdateSettings={handleUpdateSettings}
+                recipientSheetIntent={recipientSheetIntent}
+                onConsumeRecipientSheetIntent={() => setRecipientSheetIntent(null)}
+                appVersion={appVersion}
+                checkingUpdate={checkingUpdate}
+                updateBusy={updateBusy}
+                updateStatusText={updateStatusText}
+                hasAvailableUpdate={Boolean(pendingUpdate)}
+                availableUpdateSummary={availableUpdateSummary}
+                onCheckUpdate={() => void handleCheckUpdate()}
+                onOpenUpdateDialog={handleOpenUpdateDialog}
+              />
+            )}
+          </div>
         </main>
 
         {/* Centered Focus Composer Dialog */}
