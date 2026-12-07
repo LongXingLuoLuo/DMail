@@ -1,6 +1,5 @@
 import { SettingsShortcutsTab } from '@/components/SettingsShortcutsTab'
 import { SettingsUpdatesTab } from '@/components/SettingsUpdatesTab'
-import { WindowControls } from '@/components/WindowControls'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -100,22 +99,8 @@ export function SettingsPanel({
 
   return (
     <div className="flex h-full flex-col bg-surface">
-      {/* Header — drag-enabled, borderless, 22px SemiBold + WindowControls */}
-      <header
-        data-tauri-drag-region
-        className="flex h-14 shrink-0 items-center justify-between gap-4 px-6 pt-1"
-      >
-        <h1
-          data-tauri-drag-region
-          className="truncate text-[22px] font-semibold tracking-tight text-foreground"
-        >
-          设置
-        </h1>
-        <WindowControls className="-mr-2 shrink-0" />
-      </header>
-
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto max-w-4xl px-6 pb-10 pt-3">
+        <div className="mx-auto max-w-4xl px-6 pb-10 pt-5">
           <Tabs
             value={activeTab}
             onValueChange={(v) => onTabChange(v as SettingsTab)}

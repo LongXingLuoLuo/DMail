@@ -113,6 +113,15 @@ function matchesDraftSearch(draft: MailDraft, query: string): boolean {
 
 const THEME_CACHE_KEY = 'dmail-theme-cache'
 const SIDEBAR_COLLAPSED_KEY = 'dmail-sidebar-collapsed'
+const NAV_VIEW_TITLES: Record<NavView, string> = {
+  queue: '待发队列',
+  drafts: '草稿箱',
+  sent: '已发送',
+  issues: '异常与取消',
+  senders: '发件账号',
+  recipients: '常用收件人',
+  settings: '设置',
+}
 const DEFAULT_FILTER: WorkbenchFilter = {
   issueStatus: 'all',
   imapFilter: 'all',
@@ -181,57 +190,61 @@ function upsertTaskById(list: MailTask[], incoming: MailTask): MailTask[] {
 function BootstrapSkeleton() {
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground select-none">
-      <div
-        data-tauri-drag-region
-        className="fixed top-0 left-0 right-0 z-10 flex h-10 items-center justify-end px-2.5"
-      >
-        <WindowControls />
-      </div>
-
       {/* Left rail placeholder */}
-      <aside className="flex h-full w-[216px] shrink-0 flex-col bg-background p-3">
-        <div className="flex h-10 items-center gap-2 px-1">
+      <aside className="flex h-full w-[216px] shrink-0 flex-col bg-background">
+        <div
+          data-tauri-drag-region
+          className="flex h-11 shrink-0 items-center gap-2.5 px-4"
+        >
           <div className="h-6 w-6 animate-pulse rounded-md bg-black/[0.06] dark:bg-white/[0.08]" />
           <div className="h-4 w-16 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
         </div>
-        <div className="mt-3 h-9 w-full animate-pulse rounded-[8px] bg-black/[0.05] dark:bg-white/[0.07]" />
-        <div className="mt-5 space-y-1.5">
-          <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.06] dark:bg-white/[0.08]" />
-          <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.04] dark:bg-white/[0.05]" />
-          <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.04] dark:bg-white/[0.05]" />
-        </div>
-        <div className="mt-auto space-y-2 pt-3">
-          <div className="h-3 w-24 animate-pulse rounded bg-black/[0.05] dark:bg-white/[0.07]" />
+        <div className="flex min-h-0 flex-1 flex-col px-3 pb-3 pt-1">
+          <div className="h-9 w-full animate-pulse rounded-[8px] bg-black/[0.05] dark:bg-white/[0.07]" />
+          <div className="mt-5 space-y-1.5">
+            <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.06] dark:bg-white/[0.08]" />
+            <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.04] dark:bg-white/[0.05]" />
+            <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.04] dark:bg-white/[0.05]" />
+          </div>
+          <div className="mt-auto space-y-2 pt-3">
+            <div className="h-3 w-24 animate-pulse rounded bg-black/[0.05] dark:bg-white/[0.07]" />
+          </div>
         </div>
       </aside>
 
-      {/* Main floating canvas placeholder */}
-      <div className="min-w-0 flex-1 overflow-hidden p-2 pl-0">
-        <div className="flex h-full w-full flex-col overflow-hidden rounded-[12px] border border-black/[0.06] bg-surface dark:border-white/[0.07]">
-          <div className="flex h-14 items-center justify-between px-6">
-            <div className="h-6 w-28 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
-            <div className="h-4 w-20 animate-pulse rounded bg-black/[0.04] dark:bg-white/[0.06]" />
-          </div>
-          <div className="grid min-h-0 flex-1 grid-cols-[40%_60%] divide-x divide-black/[0.06] dark:divide-white/[0.07]">
-            <div className="space-y-2.5 p-4">
-              <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.05] dark:bg-white/[0.06]" />
-              {[0, 1, 2, 3].map((i) => (
-                <div
-                  key={i}
-                  className="space-y-2 rounded-[8px] px-3.5 py-3"
-                >
-                  <div className="h-3.5 w-3/4 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
-                  <div className="h-3 w-1/2 animate-pulse rounded bg-black/[0.04] dark:bg-white/[0.06]" />
-                </div>
-              ))}
-            </div>
-            <div className="space-y-5 p-6">
-              <div className="h-5 w-2/3 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
-              <div className="space-y-2.5">
-                <div className="h-3.5 w-1/2 animate-pulse rounded bg-black/[0.04] dark:bg-white/[0.06]" />
-                <div className="h-3.5 w-2/5 animate-pulse rounded bg-black/[0.04] dark:bg-white/[0.06]" />
+      {/* Right L-shell column: outer titlebar + floating white canvas */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <div
+          data-tauri-drag-region
+          className="flex h-11 shrink-0 items-center justify-between gap-4 pl-2 pr-0"
+        >
+          <div className="h-4 w-20 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
+          <WindowControls className="h-full shrink-0" />
+        </div>
+
+        <div className="min-h-0 flex-1 pb-2 pr-2">
+          <div className="flex h-full w-full flex-col overflow-hidden rounded-[12px] border border-black/[0.06] bg-surface dark:border-white/[0.07]">
+            <div className="grid min-h-0 flex-1 grid-cols-[40%_60%] divide-x divide-black/[0.06] dark:divide-white/[0.07]">
+              <div className="space-y-2.5 p-4">
+                <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.05] dark:bg-white/[0.06]" />
+                {[0, 1, 2, 3].map((i) => (
+                  <div
+                    key={i}
+                    className="space-y-2 rounded-[8px] px-3.5 py-3"
+                  >
+                    <div className="h-3.5 w-3/4 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
+                    <div className="h-3 w-1/2 animate-pulse rounded bg-black/[0.04] dark:bg-white/[0.06]" />
+                  </div>
+                ))}
               </div>
-              <div className="h-48 animate-pulse rounded-[10px] bg-black/[0.03] dark:bg-white/[0.04]" />
+              <div className="space-y-5 p-6">
+                <div className="h-5 w-2/3 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
+                <div className="space-y-2.5">
+                  <div className="h-3.5 w-1/2 animate-pulse rounded bg-black/[0.04] dark:bg-white/[0.06]" />
+                  <div className="h-3.5 w-2/5 animate-pulse rounded bg-black/[0.04] dark:bg-white/[0.06]" />
+                </div>
+                <div className="h-48 animate-pulse rounded-[10px] bg-black/[0.03] dark:bg-white/[0.04]" />
+              </div>
             </div>
           </div>
         </div>
@@ -1394,6 +1407,12 @@ function AppContent() {
   if (runtimeState === 'non_tauri') {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-background p-6 text-foreground">
+        <div
+          data-tauri-drag-region
+          className="fixed top-0 left-0 right-0 z-10 flex h-11 items-center justify-end pr-0"
+        >
+          <WindowControls className="h-full shrink-0" />
+        </div>
         <div className="w-full max-w-md rounded-[12px] border border-black/[0.06] bg-surface p-6 dark:border-white/[0.07]">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-[#F4F4F5] text-foreground dark:bg-white/[0.08]">
@@ -1447,9 +1466,9 @@ function AppContent() {
       <div className="flex h-screen w-screen items-center justify-center bg-background p-6 text-foreground">
         <div
           data-tauri-drag-region
-          className="fixed top-0 left-0 right-0 z-10 flex h-10 items-center justify-end px-2.5"
+          className="fixed top-0 left-0 right-0 z-10 flex h-11 items-center justify-end pr-0"
         >
-          <WindowControls />
+          <WindowControls className="h-full shrink-0" />
         </div>
         <div className="w-full max-w-md rounded-[12px] border border-black/[0.06] bg-surface p-6 dark:border-white/[0.07]">
           <div className="flex items-center gap-2.5 text-danger-foreground">
@@ -1500,8 +1519,22 @@ function AppContent() {
           wakeLockEnabled={settings.wakeLockEnabled}
         />
 
-        <main className="min-w-0 flex-1 overflow-hidden p-2 pl-0">
-          <div className="flex h-full w-full min-w-0 flex-col overflow-hidden rounded-[12px] border border-black/[0.06] bg-surface dark:border-white/[0.07]">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <header
+            data-tauri-drag-region
+            className="flex h-11 shrink-0 items-center justify-between gap-4 pl-2 pr-0"
+          >
+            <h1
+              data-tauri-drag-region
+              className="truncate text-[14px] font-semibold tracking-tight text-foreground"
+            >
+              {NAV_VIEW_TITLES[activeView]}
+            </h1>
+            <WindowControls className="h-full shrink-0" />
+          </header>
+
+          <main className="min-h-0 flex-1 pb-2 pr-2">
+            <div className="flex h-full w-full min-w-0 flex-col overflow-hidden rounded-[12px] border border-black/[0.06] bg-surface dark:border-white/[0.07]">
             {(activeView === 'queue' || activeView === 'sent' || activeView === 'issues') && (
               <MailWorkbench
                 mode={activeView}
@@ -1582,8 +1615,9 @@ function AppContent() {
                 onOpenUpdateDialog={handleOpenUpdateDialog}
               />
             )}
-          </div>
-        </main>
+            </div>
+          </main>
+        </div>
 
         <RecipientEditorSheet
           open={Boolean(imapTask)}

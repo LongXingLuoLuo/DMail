@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { Copy, FilePenLine, Paperclip, Plus, Search, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { WindowControls } from '@/components/WindowControls'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -112,16 +111,11 @@ export function DraftsWorkbench({
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-surface">
-      <header data-tauri-drag-region className="flex h-14 shrink-0 items-center justify-between gap-4 px-6 pt-1">
-        <h1 data-tauri-drag-region className="text-[22px] font-semibold tracking-tight">草稿箱</h1>
-        <WindowControls className="-mr-2 shrink-0" />
-      </header>
-
       <div className="min-h-0 flex-1">
         <ResizablePanelGroup direction="horizontal" autoSaveId="dmail-split-drafts">
           <ResizablePanel defaultSize={40} minSize={26} maxSize={58} className="min-w-0">
             <div className="flex h-full flex-col bg-panel">
-              <div className="shrink-0 px-3.5 pb-2.5 pt-1">
+              <div className="shrink-0 px-3.5 pb-2.5 pt-3">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
@@ -213,7 +207,7 @@ export function DraftsWorkbench({
                     }
                   }}
                 >
-                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-b border-border px-5 py-2">
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-b border-border px-5 pb-2.5 pt-3">
                     <AlertDialogTrigger asChild>
                       <Button variant="ghost" size="sm">
                         <Trash2 className="h-3.5 w-3.5" />

@@ -173,7 +173,7 @@ export function SidebarRail({
       <div
         data-tauri-drag-region
         className={cn(
-          'flex h-14 shrink-0 items-center pt-1',
+          'flex h-11 shrink-0 items-center',
           collapsed ? 'justify-center px-2' : 'justify-between px-4'
         )}
       >

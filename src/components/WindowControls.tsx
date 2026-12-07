@@ -9,8 +9,10 @@ export interface WindowControlsProps {
   className?: string
 }
 
-const ghostHover = 'rounded-[6px] hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.08]'
-const closeHover = 'rounded-[6px] hover:bg-red-500/90 hover:text-white dark:hover:bg-red-500/90'
+const ghostHover =
+  'h-full w-12 rounded-none focus-visible:ring-inset hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.08] dark:hover:text-foreground'
+const closeHover =
+  'h-full w-12 rounded-none focus-visible:ring-inset hover:bg-red-500/90 hover:text-white dark:hover:bg-red-500/90 dark:hover:text-white'
 
 async function runWindowCommand(command: 'minimize' | 'toggleMaximize' | 'close') {
   if (!isTauriRuntime()) return
@@ -75,12 +77,12 @@ export function WindowControls({ className }: WindowControlsProps) {
   const maximizeLabel = maximized ? '还原窗口' : '最大化'
 
   return (
-    <div className={cn('flex items-center gap-0.5', className)}>
+    <div className={cn('flex h-full items-stretch', className)}>
       <Button
         type="button"
         variant="ghost"
         size="icon-sm"
-        className={ghostHover}
+        className={cn(ghostHover, '[&_svg]:size-4')}
         aria-label="最小化"
         title="最小化"
         onClick={() => void runWindowCommand('minimize')}
@@ -91,7 +93,7 @@ export function WindowControls({ className }: WindowControlsProps) {
         type="button"
         variant="ghost"
         size="icon-sm"
-        className={ghostHover}
+        className={cn(ghostHover, '[&_svg]:size-3.5')}
         aria-label={maximizeLabel}
         title={maximizeLabel}
         onClick={() => void runWindowCommand('toggleMaximize')}
@@ -102,7 +104,7 @@ export function WindowControls({ className }: WindowControlsProps) {
         type="button"
         variant="ghost"
         size="icon-sm"
-        className={closeHover}
+        className={cn(closeHover, '[&_svg]:size-4')}
         aria-label="关闭"
         title="关闭"
         onClick={() => void runWindowCommand('close')}

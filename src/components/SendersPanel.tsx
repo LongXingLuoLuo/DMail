@@ -1,4 +1,3 @@
-import { WindowControls } from '@/components/WindowControls'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -466,22 +465,8 @@ export function SendersPanel({
 
   return (
     <div className="flex h-full flex-col bg-surface">
-      {/* Header — drag-enabled, borderless, 22px SemiBold + WindowControls */}
-      <header
-        data-tauri-drag-region
-        className="flex h-14 shrink-0 items-center justify-between gap-4 px-6 pt-1"
-      >
-        <h1
-          data-tauri-drag-region
-          className="truncate text-[22px] font-semibold tracking-tight text-foreground"
-        >
-          发件账号
-        </h1>
-        <WindowControls className="-mr-2 shrink-0" />
-      </header>
-
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto max-w-4xl space-y-4 px-6 pb-10 pt-3">
+        <div className="mx-auto max-w-4xl space-y-4 px-6 pb-10 pt-5">
           <div className="flex items-center justify-between gap-4">
             <h2 className="text-sm font-semibold text-foreground">发件人配置</h2>
             <Button size="sm" variant="cobalt" className="shrink-0" onClick={() => openSenderSheet()}>

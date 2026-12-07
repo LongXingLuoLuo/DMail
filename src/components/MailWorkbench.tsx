@@ -29,7 +29,6 @@ import {
   Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { WindowControls } from '@/components/WindowControls'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -122,26 +121,22 @@ interface MailWorkbenchProps {
 const MODE_META: Record<
   MailWorkbenchProps['mode'],
   {
-    title: string
     listboxLabel: string
     emptyTitle: string
     emptyDesc: string
   }
 > = {
   queue: {
-    title: '待发队列',
     listboxLabel: '待发队列列表',
     emptyTitle: '当前待发队列为空',
     emptyDesc: '按 Ctrl+N 新建定时预约或立即发送邮件',
   },
   sent: {
-    title: '已发送',
     listboxLabel: '已发送列表',
     emptyTitle: '暂无已发送记录',
     emptyDesc: '尝试清空搜索关键词或重置筛选条件',
   },
   issues: {
-    title: '异常与取消',
     listboxLabel: '异常与取消列表',
     emptyTitle: '暂无异常或取消记录',
     emptyDesc: '当前投递状态正常，或尝试重置搜索与筛选条件',
@@ -969,7 +964,7 @@ export function MailWorkbench({
     return (
       <div className="flex h-full min-w-0 flex-col bg-surface">
         {/* Top Action Bar — soft tinted status pill + task ID + subtle tinted action buttons */}
-        <div className="flex h-11 shrink-0 items-center justify-between gap-2 px-6">
+        <div className="flex shrink-0 items-center justify-between gap-2 px-6 pb-2 pt-3">
           <div className="flex min-w-0 items-center gap-2 overflow-hidden">
             <span
               className={cn(
@@ -1777,20 +1772,6 @@ export function MailWorkbench({
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-surface">
-      {/* Top Panel Title Bar — drag-enabled, borderless, 22px SemiBold + WindowControls */}
-      <header
-        data-tauri-drag-region
-        className="flex h-14 shrink-0 items-center justify-between gap-4 bg-surface px-6 pt-1"
-      >
-        <h1
-          data-tauri-drag-region
-          className="truncate text-[22px] font-semibold tracking-tight text-foreground"
-        >
-          {modeMeta.title}
-        </h1>
-        <WindowControls className="-mr-2 shrink-0" />
-      </header>
-
       {/* Resizable Master-Detail Split */}
       <div className="min-h-0 flex-1">
         <ResizablePanelGroup direction="horizontal" autoSaveId={`dmail-split-${mode}`}>
@@ -1798,7 +1779,7 @@ export function MailWorkbench({
           <ResizablePanel defaultSize={40} minSize={26} maxSize={58} className="min-w-0">
             <div className="flex h-full flex-col bg-surface">
               {/* Minimal Search + Filter Popover (borderless) */}
-              <div className="shrink-0 px-3.5 pb-2.5 pt-1">
+              <div className="shrink-0 px-3.5 pb-2.5 pt-3">
                 <div className="flex items-center gap-1.5">
                   <div className="relative min-w-0 flex-1">
                     <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
