@@ -10,9 +10,11 @@ import type {
   ExitConfirmPayload,
   ImapTestInput,
   ImapTestResult,
+  MailDraft,
   MailTask,
   RecipientInput,
   RecipientRecord,
+  SaveDraftInput,
   SenderInput,
   SenderRecord,
   SenderSmtpTestInput,
@@ -103,6 +105,26 @@ export function testImapConnection(input: ImapTestInput): Promise<ImapTestResult
 
 export function createMailTask(input: CreateTaskInput): Promise<MailTask> {
   return invoke<MailTask>('create_mail_task', { input })
+}
+
+export function saveDraft(input: SaveDraftInput): Promise<MailDraft> {
+  return invoke<MailDraft>('save_draft', { input })
+}
+
+export function saveRecoveryDraft(input: SaveDraftInput): Promise<void> {
+  return invoke<void>('save_recovery_draft', { input })
+}
+
+export function discardRecoveryDraft(): Promise<void> {
+  return invoke<void>('discard_recovery_draft')
+}
+
+export function deleteDraft(draftId: string): Promise<boolean> {
+  return invoke<boolean>('delete_draft', { draftId })
+}
+
+export function openDraftAttachment(draftId: string, attachmentId: string): Promise<void> {
+  return invoke<void>('open_draft_attachment', { draftId, attachmentId })
 }
 
 export function updateMailTask(id: string, input: UpdateTaskInput): Promise<MailTask> {

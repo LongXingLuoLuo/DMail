@@ -14,9 +14,7 @@ rustls = { workspace = true, default-features = false, features = ["ring", "std"
 webpki-roots.workspace = true
 chrono = { workspace = true, features = ["serde"] }
 base64.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Credentials"] }
-
-[dev-dependencies]
-uuid = { workspace = true, features = ["v4"] }

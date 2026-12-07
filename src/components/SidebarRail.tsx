@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Clock3,
   EyeOff,
+  FilePenLine,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -30,6 +31,7 @@ interface SidebarRailProps {
   onToggleCollapse: () => void
   onOpenCompose: () => void
   scheduledCount: number
+  draftsCount: number
   sentCount: number
   issuesCount: number
   abnormalCount: number
@@ -95,6 +97,7 @@ export function SidebarRail({
   onToggleCollapse,
   onOpenCompose,
   scheduledCount,
+  draftsCount,
   sentCount,
   issuesCount,
   abnormalCount,
@@ -122,9 +125,17 @@ export function SidebarRail({
       badgeTone: scheduledCount > 0 ? 'cobalt' : 'neutral',
     },
     {
+      id: 'drafts',
+      label: '草稿箱',
+      shortcut: 'Ctrl+2',
+      icon: FilePenLine,
+      count: draftsCount,
+      badgeTone: 'cobalt',
+    },
+    {
       id: 'sent',
       label: '已发送',
-      shortcut: 'Ctrl+2',
+      shortcut: 'Ctrl+3',
       icon: CheckCircle2,
       count: sentCount,
       badgeTone: 'neutral',
@@ -132,7 +143,7 @@ export function SidebarRail({
     {
       id: 'issues',
       label: '异常与取消',
-      shortcut: 'Ctrl+3',
+      shortcut: 'Ctrl+4',
       icon: AlertCircle,
       count: issuesCount,
       badgeTone: abnormalCount > 0 ? 'danger' : 'neutral',
@@ -257,15 +268,16 @@ export function SidebarRail({
         )}
       </div>
 
-      {/* Main Nav — 3 mutually exclusive buckets */}
       <nav aria-label="主导航" className={cn('space-y-0.5 px-2.5', collapsed && 'px-2 pt-0.5')}>
         {navItems.map((item) => {
           const Icon = item.icon
           const active = activeView === item.id
+          const showCount = item.id !== 'drafts' || item.count > 0
           const btn = (
             <button
               key={item.id}
               type="button"
+              aria-label={collapsed ? item.label : undefined}
               aria-current={active ? 'page' : undefined}
               onClick={() => onSelectView(item.id)}
               className={cn(
@@ -287,7 +299,7 @@ export function SidebarRail({
               {!collapsed && (
                 <>
                   <span className="truncate">{item.label}</span>
-                  <span
+                  {showCount && <span
                     className={cn(
                       'ml-auto shrink-0 tabular-nums',
                       item.badgeTone === 'cobalt'
@@ -298,7 +310,7 @@ export function SidebarRail({
                     )}
                   >
                     {item.count}
-                  </span>
+                  </span>}
                 </>
               )}
               {collapsed && item.collapsedDot && (
@@ -313,7 +325,7 @@ export function SidebarRail({
               <TooltipContent side="right" className="flex items-center gap-1.5">
                 <span>
                   {item.label}
-                  {collapsed ? ` (${item.count})` : ''}
+                  {collapsed && showCount ? ` (${item.count})` : ''}
                 </span>
                 <span className="text-zinc-400">{item.shortcut}</span>
               </TooltipContent>
@@ -352,7 +364,7 @@ export function SidebarRail({
           </TooltipTrigger>
           <TooltipContent side="right" className="flex items-center gap-1.5">
             <span>设置</span>
-            <span className="text-zinc-400">Ctrl+4</span>
+            <span className="text-zinc-400">Ctrl+5</span>
           </TooltipContent>
         </Tooltip>
       </div>

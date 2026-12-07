@@ -2,6 +2,7 @@ use crate::models::*;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{de::DeserializeOwned, Serialize};
 use std::{path::Path, sync::{Mutex, MutexGuard}};
+use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, String>;
 const EDIT_ERROR: &str = "原预约已开始执行或状态已变更，无法修改";
@@ -40,6 +41,7 @@ impl Database {
              CREATE TABLE IF NOT EXISTS senders (id TEXT PRIMARY KEY, email TEXT NOT NULL COLLATE NOCASE UNIQUE, data TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS recipients (id TEXT PRIMARY KEY, email TEXT NOT NULL COLLATE NOCASE UNIQUE, data TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS mail_tasks (id TEXT PRIMARY KEY, status TEXT NOT NULL, scheduled_at INTEGER, smtp_accepted_at INTEGER, failure_stage TEXT, failure_reason TEXT, smtp_transcript_json TEXT NOT NULL, imap_status TEXT NOT NULL, imap_reason TEXT, data TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS mail_drafts (id TEXT PRIMARY KEY, is_recovery INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, data TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS app_settings (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
              DROP TABLE IF EXISTS smtp_probe_history;"
         ))?;
@@ -64,6 +66,12 @@ impl Database {
     pub fn list_senders(&self) -> Result<Vec<SenderRecord>> { self.list("SELECT data FROM senders ORDER BY rowid", parse_saved_relay) }
     pub fn list_recipients(&self) -> Result<Vec<RecipientRecord>> { self.list("SELECT data FROM recipients ORDER BY rowid", parse) }
     pub fn list_tasks(&self) -> Result<Vec<MailTask>> { self.list("SELECT data FROM mail_tasks ORDER BY rowid DESC", parse_saved_relay) }
+    pub fn list_drafts(&self) -> Result<Vec<MailDraft>> {
+        self.list("SELECT data FROM mail_drafts WHERE is_recovery=0 ORDER BY updated_at DESC, rowid DESC", parse)
+    }
+    pub fn list_all_drafts_including_recovery(&self) -> Result<Vec<MailDraft>> {
+        self.list("SELECT data FROM mail_drafts ORDER BY updated_at DESC, rowid DESC", parse)
+    }
     fn get<T>(&self, query: &str, key: &str, decode: fn(String) -> Result<T>) -> Result<Option<T>> {
         let c = self.conn()?;
         let data: Option<String> = sql(c.query_row(query, [key], |r| r.get(0)).optional())?;
@@ -78,6 +86,50 @@ impl Database {
     pub fn find_recipient_by_email(&self, email: &str) -> Result<Option<RecipientRecord>> { self.get("SELECT data FROM recipients WHERE email=?1 COLLATE NOCASE", email, parse) }
     pub fn get_recipient_by_id(&self, id: &str) -> Result<Option<RecipientRecord>> { self.get("SELECT data FROM recipients WHERE id=?1", id, parse) }
     pub fn get_task(&self, id: &str) -> Result<Option<MailTask>> { self.get("SELECT data FROM mail_tasks WHERE id=?1", id, parse_saved_relay) }
+    pub fn get_draft(&self, id: &str) -> Result<Option<MailDraft>> {
+        self.get("SELECT data FROM mail_drafts WHERE id=?1", id, parse)
+    }
+    pub fn upsert_draft(&self, draft: &MailDraft, is_recovery: bool) -> Result<()> {
+        let c = self.conn()?;
+        write_draft(&c, draft, is_recovery)
+    }
+    pub fn save_manual_draft(&self, draft: &MailDraft) -> Result<()> {
+        let mut c = self.conn()?;
+        let tx = sql(c.transaction())?;
+        write_draft(&tx, draft, false)?;
+        remove_recovery_drafts(&tx)?;
+        sql(tx.commit())
+    }
+    pub fn delete_draft(&self, id: &str) -> Result<bool> {
+        Ok(sql(self.conn()?.execute("DELETE FROM mail_drafts WHERE id=?1", [id]))? > 0)
+    }
+    pub fn delete_recovery_drafts(&self) -> Result<usize> {
+        let c = self.conn()?;
+        remove_recovery_drafts(&c)
+    }
+    pub fn promote_recovery_drafts_on_startup(&self, now_ms: i64) -> Result<Vec<String>> {
+        let mut c = self.conn()?;
+        let tx = sql(c.transaction())?;
+        let drafts = {
+            let mut stmt = sql(tx.prepare("SELECT data FROM mail_drafts WHERE is_recovery=1 ORDER BY updated_at, rowid"))?;
+            let rows = sql(stmt.query_map([], |row| row.get::<_, String>(0)))?;
+            rows.map(|row| parse::<MailDraft>(sql(row)?)).collect::<Result<Vec<_>>>()?
+        };
+        let mut ids = Vec::with_capacity(drafts.len());
+        for mut draft in drafts {
+            draft.id = Uuid::new_v4().to_string();
+            draft.updated_at = now_ms;
+            draft.source_kind = DraftSourceKind::Recovery;
+            sql(tx.execute(
+                "INSERT INTO mail_drafts(id,is_recovery,updated_at,data) VALUES(?1,0,?2,?3)",
+                params![draft.id, draft.updated_at, json(&draft)?],
+            ))?;
+            ids.push(draft.id);
+        }
+        remove_recovery_drafts(&tx)?;
+        sql(tx.commit())?;
+        Ok(ids)
+    }
     pub fn delete_terminal_task(&self, id: &str) -> Result<()> {
         let mut c = self.conn()?;
         let tx = sql(c.transaction())?;
@@ -129,6 +181,18 @@ impl Database {
     }
     pub fn delete_recipient(&self, id: &str) -> Result<()> { sql(self.conn()?.execute("DELETE FROM recipients WHERE id=?1", [id]))?; Ok(()) }
     pub fn insert_task(&self, task: &MailTask) -> Result<()> {
+        self.insert_task_transaction(task, |_| Ok(()))
+    }
+    pub fn insert_task_from_compose(&self, task: &MailTask, source_draft_id: Option<&str>) -> Result<()> {
+        self.insert_task_transaction(task, |tx| {
+            if let Some(id) = source_draft_id.filter(|id| !id.is_empty()) {
+                sql(tx.execute("DELETE FROM mail_drafts WHERE id=?1", [id]))?;
+            }
+            remove_recovery_drafts(tx)?;
+            Ok(())
+        })
+    }
+    fn insert_task_transaction(&self, task: &MailTask, after_insert: impl FnOnce(&Transaction<'_>) -> Result<()>) -> Result<()> {
         let mut c = self.conn()?;
         let tx = sql(c.transaction())?;
         if let Some(id) = &task.sender_id {
@@ -136,6 +200,7 @@ impl Database {
             if !exists { return Err("发件人不存在，无法创建 SMTP 任务".into()); }
         }
         sql(tx.execute("INSERT INTO mail_tasks(id,status,scheduled_at,smtp_accepted_at,failure_stage,failure_reason,smtp_transcript_json,imap_status,imap_reason,data) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)", params![task.id, status(task.status)?, task.scheduled_at, task.smtp_accepted_at, task.failure_stage, task.failure_reason, json(&task.smtp_transcript)?, imap(task.imap_status)?, task.imap_reason, json(task)?]))?;
+        after_insert(&tx)?;
         sql(tx.commit())
     }
     pub fn update_scheduled_task(&self, id: &str, input: &UpdateTaskInput, attachments: Vec<MailAttachment>) -> Result<()> {
@@ -295,6 +360,19 @@ impl Database {
         Ok((pending, recovered))
     }
 }
+fn write_draft(c: &Connection, draft: &MailDraft, is_recovery: bool) -> Result<()> {
+    sql(c.execute(
+        "INSERT INTO mail_drafts(id,is_recovery,updated_at,data) VALUES(?1,?2,?3,?4)
+         ON CONFLICT(id) DO UPDATE SET is_recovery=excluded.is_recovery,updated_at=excluded.updated_at,data=excluded.data",
+        params![draft.id, is_recovery, draft.updated_at, json(draft)?],
+    ))?;
+    Ok(())
+}
+
+fn remove_recovery_drafts(c: &Connection) -> Result<usize> {
+    sql(c.execute("DELETE FROM mail_drafts WHERE is_recovery=1", []))
+}
+
 fn has_active_tasks_for_sender(connection: &Connection, sender_id: &str, sender_email: &str) -> Result<bool> {
     let mut stmt = sql(connection.prepare("SELECT data FROM mail_tasks WHERE status IN ('scheduled', 'sending')"))?;
     let rows = sql(stmt.query_map([], |r| r.get::<_, String>(0)))?;
@@ -370,6 +448,76 @@ mod tests {
             failure_reason: None, attachments: vec![], smtp_transcript: vec![], created_at: 1, updated_at: 1,
         }
     }
+    fn draft(id: &str, updated_at: i64) -> MailDraft {
+        MailDraft {
+            id: id.into(), sender_id: None, sender_email: String::new(), recipient_email: String::new(),
+            subject: "unfinished".into(), body: String::new(), mode: TaskMode::Scheduled,
+            scheduled_at: None, timezone: String::new(), attachments: vec![], compress_images: None,
+            source_kind: DraftSourceKind::Manual, created_at: 1, updated_at,
+        }
+    }
+    #[test]
+    fn drafts_are_updated_sorted_and_deleted() {
+        let db = Database::open_in_memory().unwrap();
+        let mut first = draft("first", 10);
+        let second = draft("second", 10);
+        let recovery = draft("recovery", 20);
+        db.upsert_draft(&first, false).unwrap();
+        db.upsert_draft(&second, false).unwrap();
+        db.upsert_draft(&recovery, true).unwrap();
+        assert_eq!(db.list_drafts().unwrap(), vec![second.clone(), first.clone()]);
+        assert_eq!(db.list_all_drafts_including_recovery().unwrap(), vec![recovery, second.clone(), first.clone()]);
+        first.subject = "updated".into();
+        first.updated_at = 30;
+        db.upsert_draft(&first, false).unwrap();
+        assert_eq!(db.get_draft("first").unwrap(), Some(first.clone()));
+        assert_eq!(db.list_drafts().unwrap(), vec![first, second.clone()]);
+        assert!(db.delete_draft("first").unwrap());
+        assert!(!db.delete_draft("first").unwrap());
+        assert_eq!(db.delete_recovery_drafts().unwrap(), 1);
+        assert_eq!(db.list_all_drafts_including_recovery().unwrap(), vec![second]);
+    }
+    #[test]
+    fn startup_promotes_recovery_once_and_preserves_its_contents() {
+        let db = Database::open_in_memory().unwrap();
+        let manual = draft("manual", 15);
+        let mut snapshot = draft("__compose_recovery__", 20);
+        snapshot.compress_images = Some(false);
+        snapshot.attachments.push(MailAttachment {
+            id: "attachment".into(), file_name: "note.txt".into(), original_file_name: "note.txt".into(),
+            mime_type: "text/plain".into(), size_bytes: 4, original_size_bytes: 4, compressed: false,
+            storage_key: "snapshot.txt".into(),
+        });
+        db.upsert_draft(&manual, false).unwrap();
+        db.upsert_draft(&snapshot, true).unwrap();
+
+        let ids = db.promote_recovery_drafts_on_startup(30).unwrap();
+        assert_eq!(ids.len(), 1);
+        assert!(Uuid::parse_str(&ids[0]).is_ok());
+        assert_eq!(db.get_draft(&snapshot.id).unwrap(), None);
+        snapshot.id = ids[0].clone();
+        snapshot.source_kind = DraftSourceKind::Recovery;
+        snapshot.updated_at = 30;
+        assert_eq!(db.list_drafts().unwrap(), vec![snapshot, manual]);
+        assert!(db.promote_recovery_drafts_on_startup(40).unwrap().is_empty());
+    }
+    #[test]
+    fn failed_task_insert_preserves_compose_drafts() {
+        let db = Database::open_in_memory().unwrap();
+        let manual = draft("manual", 10);
+        let recovery = draft("recovery", 20);
+        db.upsert_draft(&manual, false).unwrap();
+        db.upsert_draft(&recovery, true).unwrap();
+        let mut task = task("task", TaskStatus::Scheduled, Some(100));
+        task.sender_id = Some("missing".into());
+        assert!(db.insert_task_from_compose(&task, Some("manual")).is_err());
+        assert_eq!(db.list_all_drafts_including_recovery().unwrap(), vec![recovery, manual]);
+        task.sender_id = None;
+        db.insert_task_from_compose(&task, Some("manual")).unwrap();
+        assert_eq!(db.get_task("task").unwrap(), Some(task));
+        assert!(db.list_all_drafts_including_recovery().unwrap().is_empty());
+    }
+
     #[test]
     fn legacy_task_and_attachment_update_round_trip() {
         let original = task("legacy", TaskStatus::Scheduled, Some(100));

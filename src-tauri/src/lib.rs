@@ -38,10 +38,13 @@ pub fn run() {
             if settings.auto_start_enabled && matches!(win32::is_auto_start_enabled(), Ok(true)) {
                 if let Err(e) = win32::set_auto_start(true) { eprintln!("刷新开机自启失败: {e}"); }
             }
-            db.recover_on_startup(scheduler::now_ms(), settings.missed_grace_seconds).map_err(std::io::Error::other)?;
+            let now = scheduler::now_ms();
+            db.recover_on_startup(now, settings.missed_grace_seconds).map_err(std::io::Error::other)?;
+            let recovered_draft_ids = db.promote_recovery_drafts_on_startup(now).map_err(std::io::Error::other)?;
             let attachments = Arc::new(attachments::AttachmentStore::new(path.join("attachments")));
             let _ = attachments.cleanup_on_startup(&db);
-            let state = AppState::with_attachments(db, attachments, Arc::new(TauriEvents(app.handle().clone())));
+            let mut state = AppState::with_attachments(db, attachments, Arc::new(TauriEvents(app.handle().clone())));
+            state.recovered_draft_ids = Arc::new(recovered_draft_ids);
             app.manage(state.clone());
             tauri::async_runtime::spawn(scheduler::run_scheduler(state));
             let open = MenuItem::with_id(app, "open", "打开 DMail", true, None::<&str>)?;
@@ -92,7 +95,9 @@ pub fn run() {
             commands::upsert_recipient, commands::delete_recipient, commands::test_imap_connection,
             commands::test_sender_smtp, commands::create_mail_task, commands::update_mail_task,
             commands::cancel_mail_task, commands::delete_mail_task, commands::recheck_task_imap, commands::confirm_force_exit,
-            commands::prepare_for_update_install, commands::inspect_attachment_paths, commands::discard_staged_attachments, commands::open_task_attachment
+            commands::prepare_for_update_install, commands::inspect_attachment_paths, commands::discard_staged_attachments, commands::open_task_attachment,
+            commands::save_draft, commands::save_recovery_draft, commands::discard_recovery_draft,
+            commands::delete_draft, commands::open_draft_attachment
         ])
         .run(tauri::generate_context!())
         .expect("运行 DMail 失败");

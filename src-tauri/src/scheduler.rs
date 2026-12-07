@@ -15,6 +15,7 @@ type SmtpPasswordLoader = dyn Fn(&str) -> Result<Option<String>, String> + Send 
 pub struct AppState {
     pub db: Arc<Database>,
     pub attachments: Arc<AttachmentStore>,
+    pub(crate) recovered_draft_ids: Arc<Vec<String>>,
     pub wake_lock: Arc<WakeLockManager>,
     pub wake_notify: Arc<Notify>,
     pub force_exit_allowed: Arc<AtomicBool>,
@@ -36,7 +37,7 @@ impl AppState {
         Self::with_attachments_and_loader(db, attachments, events, Arc::new(credentials::get_smtp_password))
     }
     pub fn with_attachments_and_loader(db: Arc<Database>, attachments: Arc<AttachmentStore>, events: Arc<dyn EventSink>, smtp_password_loader: Arc<SmtpPasswordLoader>) -> Self {
-        Self { db, attachments, events, smtp_password_loader, wake_lock: Arc::new(WakeLockManager::new()), wake_notify: Arc::new(Notify::new()), force_exit_allowed: Arc::new(AtomicBool::new(false)), update_installing: Arc::new(AtomicBool::new(false)) }
+        Self { db, attachments, recovered_draft_ids: Arc::default(), events, smtp_password_loader, wake_lock: Arc::new(WakeLockManager::new()), wake_notify: Arc::new(Notify::new()), force_exit_allowed: Arc::new(AtomicBool::new(false)), update_installing: Arc::new(AtomicBool::new(false)) }
     }
     pub fn engine_status(&self) -> Result<EngineStatus, String> {
         let tasks = self.db.list_tasks()?;

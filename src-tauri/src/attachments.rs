@@ -1,8 +1,8 @@
-use std::{collections::{HashMap, HashSet}, fs, io::{Cursor, Read, Write}, path::{Path, PathBuf}, sync::{Mutex, RwLock, RwLockReadGuard}};
+use std::{collections::{HashMap, HashSet}, fs, io::{Cursor, Read, Write}, path::{Path, PathBuf}, sync::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard}};
 use image::{DynamicImage, ImageDecoder, ImageEncoder, metadata::Orientation, imageops::FilterType};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
-use crate::models::{AttachmentInput, AttachmentInspectItem, MailAttachment};
+use crate::{db::Database, models::{AttachmentInput, AttachmentInspectItem, MailAttachment}};
 
 pub const MAX_ATTACHMENT_COUNT: usize = 10;
 pub const MAX_TOTAL_ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
@@ -120,7 +120,40 @@ impl AttachmentStore {
     pub fn lock_prepare(&self) -> Result<RwLockReadGuard<'_, ()>, String> {
         self.io_lock.read().map_err(|e| e.to_string())
     }
-    pub fn prepare_task_attachments(&self, db: &crate::db::Database, inputs: &[AttachmentInput], compress_enabled: bool, max_dimension: u32, quality: u8, editing_task_id: Option<&str>) -> Result<Vec<MailAttachment>, String> {
+    pub(crate) fn lock_mutation(&self) -> Result<RwLockWriteGuard<'_, ()>, String> {
+        self.io_lock.write().map_err(|e| e.to_string())
+    }
+    pub(crate) fn persist_attachments<T>(
+        &self,
+        db: &Database,
+        inputs: &[AttachmentInput],
+        compress_images: Option<bool>,
+        editing_task_id: Option<&str>,
+        consume_staged: bool,
+        persist: impl FnOnce(Vec<MailAttachment>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let result = (|| {
+            let _guard = self.lock_mutation()?;
+            let settings = db.get_settings()?;
+            let attachments = self.prepare_attachments(
+                db, inputs, compress_images.unwrap_or(settings.image_compress_enabled),
+                settings.image_max_dimension, settings.image_quality, editing_task_id,
+            )?;
+            let saved = persist(attachments)?;
+            // Keep staged tokens usable on a failed save and after every recovery snapshot.
+            if consume_staged {
+                let tokens: Vec<_> = inputs.iter().filter_map(|input| match input {
+                    AttachmentInput::Staged { staged_token } => Some(staged_token.clone()),
+                    _ => None,
+                }).collect();
+                self.discard_staged_tokens(&tokens);
+            }
+            Ok(saved)
+        })();
+        let _ = self.cleanup_unreferenced(db);
+        result
+    }
+    fn prepare_attachments(&self, db: &Database, inputs: &[AttachmentInput], compress_enabled: bool, max_dimension: u32, quality: u8, editing_task_id: Option<&str>) -> Result<Vec<MailAttachment>, String> {
         if inputs.len() > MAX_ATTACHMENT_COUNT { return Err("附件最多 10 个".into()); }
         let mut total = 0u64;
         let mut result = Vec::new();
@@ -135,6 +168,13 @@ impl AttachmentStore {
                     if editing_task_id != Some(source_task_id.as_str()) { att.id = Uuid::new_v4().to_string(); }
                     att
                 }
+                AttachmentInput::ExistingDraft { source_draft_id, attachment_id } => {
+                    let draft = db.get_draft(source_draft_id)?.ok_or("源草稿不存在")?;
+                    let mut att = draft.attachments.into_iter().find(|a| a.id == *attachment_id).ok_or("附件不存在")?;
+                    self.resolve_safe_path(&att.storage_key)?;
+                    att.id = Uuid::new_v4().to_string();
+                    att
+                }
             };
             total = total.saturating_add(att.size_bytes);
             if total > MAX_TOTAL_ATTACHMENT_BYTES { return Err("附件总大小不能超过 25 MB".into()); }
@@ -142,11 +182,16 @@ impl AttachmentStore {
         }
         Ok(result)
     }
-    pub fn cleanup_unreferenced(&self, db: &crate::db::Database) -> Result<usize, String> {
-        self.cleanup_with(|| Ok(db.list_tasks()?.into_iter().flat_map(|t| t.attachments.into_iter().map(|a| a.storage_key)).collect()))
+    fn referenced_keys(db: &Database) -> Result<HashSet<String>, String> {
+        let task_attachments = db.list_tasks()?.into_iter().flat_map(|task| task.attachments);
+        let draft_attachments = db.list_all_drafts_including_recovery()?.into_iter().flat_map(|draft| draft.attachments);
+        Ok(task_attachments.chain(draft_attachments).map(|attachment| attachment.storage_key).collect())
     }
-    pub fn cleanup_on_startup(&self, db: &crate::db::Database) -> Result<usize, String> {
-        self.cleanup_impl(|| Ok(db.list_tasks()?.into_iter().flat_map(|t| t.attachments.into_iter().map(|a| a.storage_key)).collect()), true)
+    pub fn cleanup_unreferenced(&self, db: &Database) -> Result<usize, String> {
+        self.cleanup_with(|| Self::referenced_keys(db))
+    }
+    pub fn cleanup_on_startup(&self, db: &Database) -> Result<usize, String> {
+        self.cleanup_impl(|| Self::referenced_keys(db), true)
     }
     pub fn prepare_preview_copy(&self, storage_key: &str, display_file_name: &str, task_id: &str, attachment_id: &str) -> Result<PathBuf, String> {
         let _guard = self.lock_prepare()?;
@@ -316,7 +361,7 @@ impl AttachmentStore {
         self.cleanup_impl(collect_referenced, false)
     }
     fn cleanup_impl<F>(&self, collect_referenced: F, startup: bool) -> Result<usize, String> where F: FnOnce() -> Result<HashSet<String>, String> {
-        let _guard = self.io_lock.write().map_err(|e| e.to_string())?;
+        let _guard = self.lock_mutation()?;
         let referenced = collect_referenced()?;
         let entries = match fs::read_dir(&self.base_dir) {
             Ok(entries) => entries,
@@ -357,6 +402,95 @@ impl AttachmentStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{DraftSourceKind, MailDraft, TaskMode};
+
+    fn draft(id: &str, attachments: Vec<MailAttachment>) -> MailDraft {
+        MailDraft {
+            id: id.into(), sender_id: None, sender_email: String::new(), recipient_email: String::new(),
+            subject: String::new(), body: String::new(), mode: TaskMode::Immediate, scheduled_at: None,
+            timezone: String::new(), attachments, compress_images: None, source_kind: DraftSourceKind::Manual,
+            created_at: 1, updated_at: 1,
+        }
+    }
+
+    #[test]
+    fn runtime_and_startup_gc_preserve_manual_and_recovery_attachments() {
+        let root = std::env::temp_dir().join(format!("dmail-draft-gc-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let store = AttachmentStore::new(root.join("store"));
+        let db = Database::open_in_memory().unwrap();
+        let source = root.join("source.txt");
+        for (id, recovery) in [("manual", false), ("recovery", true)] {
+            fs::write(&source, id).unwrap();
+            let attachment = store.store_local_file(&source, false, 0, 78).unwrap();
+            db.upsert_draft(&draft(id, vec![attachment]), recovery).unwrap();
+        }
+        let orphan = store.store_bytes(b"orphan", "orphan.txt").unwrap();
+        assert_eq!(store.cleanup_unreferenced(&db).unwrap(), 1);
+        assert!(store.resolve_safe_path(&orphan).is_err());
+        store.store_bytes(b"orphan", "orphan.txt").unwrap();
+        assert_eq!(store.cleanup_on_startup(&db).unwrap(), 1);
+        for draft in db.list_all_drafts_including_recovery().unwrap() {
+            assert!(store.resolve_safe_path(&draft.attachments[0].storage_key).is_ok());
+        }
+        db.delete_recovery_drafts().unwrap();
+        db.delete_draft("manual").unwrap();
+        assert_eq!(store.cleanup_unreferenced(&db).unwrap(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recovery_persistence_preserves_staged_token_for_manual_save() {
+        let root = std::env::temp_dir().join(format!("dmail-draft-stage-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("photo.bmp");
+        DynamicImage::new_rgb8(300, 300).save(&source).unwrap();
+        let store = AttachmentStore::new(root.join("store"));
+        let db = Database::open_in_memory().unwrap();
+        let staged = store.inspect_and_stage_paths(&[source.to_string_lossy().into_owned()], true, 100, 78).unwrap();
+        let token = staged[0].staged_token.clone().unwrap();
+        let entry = store.staged.lock().unwrap().get(&token).unwrap().clone();
+        let staged_path = store.base_dir.join(".staging").join(entry.storage_file_name);
+        let inputs = [AttachmentInput::Staged { staged_token: token.clone() }];
+        store.persist_attachments(&db, &inputs, None, None, false, |attachments| {
+            db.upsert_draft(&draft("recovery", attachments), true)
+        }).unwrap();
+        assert!(staged_path.is_file());
+        assert!(store.staged.lock().unwrap().contains_key(&token));
+        let recovered = db.get_draft("recovery").unwrap().unwrap();
+
+        store.persist_attachments(&db, &inputs, None, None, true, |attachments| {
+            assert_eq!(attachments[0].storage_key, recovered.attachments[0].storage_key);
+            db.save_manual_draft(&draft("manual", attachments))
+        }).unwrap();
+        assert!(db.get_draft("recovery").unwrap().is_none());
+        assert!(!staged_path.exists());
+        assert!(!store.staged.lock().unwrap().contains_key(&token));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn existing_draft_attachment_reuses_storage_and_requires_snapshot() {
+        let root = std::env::temp_dir().join(format!("dmail-draft-reuse-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("note.txt");
+        fs::write(&source, b"note").unwrap();
+        let store = AttachmentStore::new(root.join("store"));
+        let db = Database::open_in_memory().unwrap();
+        let original = store.store_local_file(&source, false, 0, 78).unwrap();
+        db.upsert_draft(&draft("source", vec![original.clone()]), false).unwrap();
+        let inputs = [AttachmentInput::ExistingDraft {
+            source_draft_id: "source".into(), attachment_id: original.id.clone(),
+        }];
+        let reused = store.prepare_attachments(&db, &inputs, false, 0, 78, None).unwrap().remove(0);
+        assert_ne!(reused.id, original.id);
+        assert_eq!(reused.storage_key, original.storage_key);
+        assert_eq!(reused.file_name, original.file_name);
+        fs::remove_file(store.resolve_safe_path(&original.storage_key).unwrap()).unwrap();
+        assert!(store.prepare_attachments(&db, &inputs, false, 0, 78, None).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn staging_precompress_retry_materialize_discard_and_startup() {
         let root = std::env::temp_dir().join(format!("dmail-stage-{}", Uuid::new_v4()));
@@ -375,16 +509,16 @@ mod tests {
         let expected = fs::read(&staged_path).unwrap();
         let input = AttachmentInput::Staged { staged_token: token.clone() };
         let too_many = vec![input.clone(); MAX_ATTACHMENT_COUNT + 1];
-        assert!(store.prepare_task_attachments(&db, &too_many, true, 100, 78, None).is_err());
+        assert!(store.prepare_attachments(&db, &too_many, true, 100, 78, None).is_err());
         assert!(staged_path.exists());
         let _guard = store.lock_prepare().unwrap();
-        let attachments = store.prepare_task_attachments(&db, &[input], true, 100, 78, None).unwrap();
+        let attachments = store.prepare_attachments(&db, &[input], true, 100, 78, None).unwrap();
         assert_eq!(fs::read(store.resolve_safe_path(&attachments[0].storage_key).unwrap()).unwrap(), expected);
         assert_eq!(attachments[0].original_file_name, "photo.bmp");
         drop(_guard);
         store.discard_staged_tokens(&[token.clone()]);
         assert!(!staged_path.exists());
-        assert!(store.prepare_task_attachments(&db, &[AttachmentInput::Staged { staged_token: token }], true, 100, 78, None).unwrap_err().contains("缓存已失效"));
+        assert!(store.prepare_attachments(&db, &[AttachmentInput::Staged { staged_token: token }], true, 100, 78, None).unwrap_err().contains("缓存已失效"));
         let leftover = store.base_dir.join(".staging").join("old.jpg");
         fs::write(&leftover, b"old").unwrap();
         store.cleanup_on_startup(&db).unwrap();

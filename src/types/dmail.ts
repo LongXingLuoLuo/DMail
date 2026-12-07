@@ -1,4 +1,4 @@
-export type NavView = 'queue' | 'sent' | 'issues' | 'settings'
+export type NavView = 'queue' | 'drafts' | 'sent' | 'issues' | 'settings'
 export type SettingsTab =
   | 'senders'
   | 'recipients'
@@ -145,6 +145,39 @@ export type AttachmentInput =
   | { kind: 'localPath'; sourcePath: string }
   | { kind: 'staged'; stagedToken: string }
   | { kind: 'existing'; sourceTaskId: string; attachmentId: string }
+  | { kind: 'existingDraft'; sourceDraftId: string; attachmentId: string }
+
+export type DraftSourceKind = 'manual' | 'recovery'
+
+export interface MailDraft {
+  id: string
+  senderId: string | null
+  senderEmail: string
+  recipientEmail: string
+  subject: string
+  body: string
+  mode: TaskMode
+  scheduledAt?: number
+  timezone: string
+  attachments: MailAttachment[]
+  compressImages?: boolean
+  sourceKind: DraftSourceKind
+  createdAt: number
+  updatedAt: number
+}
+
+export interface SaveDraftInput {
+  id?: string
+  senderEmail: string
+  recipientEmail: string
+  subject: string
+  body: string
+  mode: TaskMode
+  scheduledAt?: number
+  timezone: string
+  attachments: AttachmentInput[]
+  compressImages?: boolean
+}
 
 export interface MailTask {
   id: string
@@ -224,6 +257,7 @@ export interface ImapTestResult {
 }
 
 export interface CreateTaskInput {
+  sourceDraftId?: string
   mode: TaskMode
   senderEmail: string
   recipientEmail: string
@@ -252,6 +286,8 @@ export interface BootstrapState {
   senders: SenderRecord[]
   recipients: RecipientRecord[]
   tasks: MailTask[]
+  drafts: MailDraft[]
+  recoveredDraftIds: string[]
 }
 
 export interface ExitConfirmPayload {
@@ -260,8 +296,9 @@ export interface ExitConfirmPayload {
 }
 
 export interface ComposeRequest {
-  mode: 'create' | 'edit' | 'copy'
+  mode: 'create' | 'edit' | 'copy' | 'draft'
   task?: MailTask
+  draft?: MailDraft
 }
 
 export interface RecipientSheetIntent {

@@ -64,7 +64,43 @@ pub enum AttachmentInput {
     LocalPath { #[serde(rename = "sourcePath")] source_path: String },
     Existing { #[serde(rename = "sourceTaskId")] source_task_id: String, #[serde(rename = "attachmentId")] attachment_id: String },
     Staged { #[serde(rename = "stagedToken")] staged_token: String },
+    ExistingDraft { #[serde(rename = "sourceDraftId")] source_draft_id: String, #[serde(rename = "attachmentId")] attachment_id: String },
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DraftSourceKind {
+    #[default]
+    Manual,
+    Recovery,
+}
+model!(MailDraft {
+    id: String,
+    sender_id: Option<String>,
+    sender_email: String,
+    recipient_email: String,
+    subject: String,
+    body: String,
+    mode: TaskMode,
+    #[serde(skip_serializing_if = "Option::is_none")] scheduled_at: Option<i64>,
+    timezone: String,
+    #[serde(default)] attachments: Vec<MailAttachment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] compress_images: Option<bool>,
+    #[serde(default)] source_kind: DraftSourceKind,
+    created_at: i64,
+    updated_at: i64,
+});
+model!(SaveDraftInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")] id: Option<String>,
+    #[serde(default)] sender_email: String,
+    #[serde(default)] recipient_email: String,
+    #[serde(default)] subject: String,
+    #[serde(default)] body: String,
+    mode: TaskMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")] scheduled_at: Option<i64>,
+    #[serde(default)] timezone: String,
+    #[serde(default)] attachments: Vec<AttachmentInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] compress_images: Option<bool>,
+});
 model!(MailTask {
     id: String, mode: TaskMode, status: TaskStatus, sender_email: String,
     #[serde(default, skip_serializing_if = "Option::is_none")] sender_id: Option<String>,
@@ -138,7 +174,12 @@ model!(SenderSmtpTestInput { #[serde(default, skip_serializing_if = "Option::is_
 model!(SenderSmtpTestResult { ok: bool, message: String, duration_ms: i64, #[serde(skip_serializing_if = "Option::is_none")] auth_mechanism: Option<String> });
 model!(ImapTestInput { #[serde(skip_serializing_if = "Option::is_none")] recipient_id: Option<String>, host: String, port: u16, security: ImapSecurity, username: String, #[serde(skip_serializing_if = "Option::is_none")] password: Option<String> });
 model!(ImapTestResult { ok: bool, message: String, duration_ms: i64, mailboxes: Vec<String> });
-model!(CreateTaskInput { mode: TaskMode, sender_email: String, recipient_email: String, subject: String, body: String, timezone: String, #[serde(skip_serializing_if = "Option::is_none")] scheduled_at: Option<i64>, #[serde(default)] attachments: Vec<AttachmentInput>, #[serde(default, skip_serializing_if = "Option::is_none")] compress_images: Option<bool> });
+model!(CreateTaskInput { mode: TaskMode, sender_email: String, recipient_email: String, subject: String, body: String, timezone: String, #[serde(skip_serializing_if = "Option::is_none")] scheduled_at: Option<i64>, #[serde(default)] attachments: Vec<AttachmentInput>, #[serde(default, skip_serializing_if = "Option::is_none")] compress_images: Option<bool>, #[serde(default, skip_serializing_if = "Option::is_none")] source_draft_id: Option<String> });
 model!(UpdateTaskInput { sender_email: String, recipient_email: String, subject: String, body: String, timezone: String, scheduled_at: i64, #[serde(default)] attachments: Vec<AttachmentInput>, #[serde(default, skip_serializing_if = "Option::is_none")] compress_images: Option<bool> });
 model!(ExitConfirmPayload { scheduled_count: i64, sending_count: i64 });
-model!(BootstrapState { engine_status: EngineStatus, settings: AppSettings, senders: Vec<SenderRecord>, recipients: Vec<RecipientRecord>, tasks: Vec<MailTask> });
+model!(BootstrapState {
+    engine_status: EngineStatus, settings: AppSettings, senders: Vec<SenderRecord>,
+    recipients: Vec<RecipientRecord>, tasks: Vec<MailTask>,
+    #[serde(default)] drafts: Vec<MailDraft>,
+    #[serde(default)] recovered_draft_ids: Vec<String>,
+});

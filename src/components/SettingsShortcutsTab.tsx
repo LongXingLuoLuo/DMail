@@ -35,14 +35,48 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
         ],
       },
       {
-        id: 'switch-view',
-        title: '切换待发队列 / 已发送 / 异常与取消 / 设置',
+        id: 'switch-1',
+        title: '待发队列',
         keys: [
           { kind: 'key', label: 'Ctrl' },
           { kind: 'sep', label: '+' },
           { kind: 'key', label: '1' },
-          { kind: 'sep', label: '~' },
+        ],
+      },
+      {
+        id: 'switch-2',
+        title: '草稿箱',
+        keys: [
+          { kind: 'key', label: 'Ctrl' },
+          { kind: 'sep', label: '+' },
+          { kind: 'key', label: '2' },
+        ],
+      },
+      {
+        id: 'switch-3',
+        title: '已发送',
+        keys: [
+          { kind: 'key', label: 'Ctrl' },
+          { kind: 'sep', label: '+' },
+          { kind: 'key', label: '3' },
+        ],
+      },
+      {
+        id: 'switch-4',
+        title: '异常与取消',
+        keys: [
+          { kind: 'key', label: 'Ctrl' },
+          { kind: 'sep', label: '+' },
           { kind: 'key', label: '4' },
+        ],
+      },
+      {
+        id: 'switch-5',
+        title: '设置',
+        keys: [
+          { kind: 'key', label: 'Ctrl' },
+          { kind: 'sep', label: '+' },
+          { kind: 'key', label: '5' },
         ],
       },
       {
@@ -79,7 +113,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       },
       {
         id: 'edit-scheduled',
-        title: '编辑当前选中的待发送预约',
+        title: '编辑当前选中的待发预约或草稿',
         keys: [{ kind: 'key', label: 'E' }],
       },
     ],

@@ -3,6 +3,7 @@ use uuid::Uuid;
 use crate::{credentials, imap::{self, ImapCredentials}, models::*, scheduler::{self, AppState}, smtp};
 
 type Result<T> = std::result::Result<T, String>;
+const COMPOSE_RECOVERY_ID: &str = "__compose_recovery__";
 fn id() -> String { Uuid::new_v4().to_string() }
 fn valid_email(email: &str) -> bool {
     let Some((local, domain)) = email.split_once('@') else { return false };
@@ -41,7 +42,11 @@ pub async fn get_bootstrap_state(state: State<'_, AppState>) -> Result<Bootstrap
             state.db.save_settings(&settings)?;
         }
     }
-    Ok(BootstrapState { engine_status: state.engine_status()?, settings, senders: state.db.list_senders()?, recipients: state.db.list_recipients()?, tasks: state.db.list_tasks()? })
+    Ok(BootstrapState {
+        engine_status: state.engine_status()?, settings, senders: state.db.list_senders()?,
+        recipients: state.db.list_recipients()?, tasks: state.db.list_tasks()?,
+        drafts: state.db.list_drafts()?, recovered_draft_ids: state.recovered_draft_ids.as_ref().clone(),
+    })
 }
 #[tauri::command]
 pub fn check_engine_status(state: State<'_, AppState>) -> Result<EngineStatus> { state.engine_status() }
@@ -166,8 +171,11 @@ pub async fn inspect_attachment_paths(state: State<'_, AppState>, paths: Vec<Str
 #[tauri::command]
 pub async fn discard_staged_attachments(state: State<'_, AppState>, tokens: Vec<String>) -> Result<()> {
     let store = state.attachments.clone();
-    tokio::task::spawn_blocking(move || store.discard_staged_tokens(&tokens)).await.map_err(|e| e.to_string())?;
-    Ok(())
+    tokio::task::spawn_blocking(move || {
+        let _guard = store.lock_prepare()?;
+        store.discard_staged_tokens(&tokens);
+        Ok(())
+    }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn open_task_attachment(state: State<'_, AppState>, task_id: String, attachment_id: String) -> Result<()> {
@@ -179,6 +187,106 @@ pub async fn open_task_attachment(state: State<'_, AppState>, task_id: String, a
         crate::win32::open_path_with_default_app(&store.prepare_preview_copy(&att.storage_key, &att.file_name, &task_id, &attachment_id)?)
     }).await.map_err(|e| e.to_string())?
 }
+#[tauri::command]
+pub async fn save_draft(state: State<'_, AppState>, input: SaveDraftInput) -> Result<MailDraft> {
+    save_compose_draft(&state, input, false).await
+}
+
+#[tauri::command]
+pub async fn save_recovery_draft(state: State<'_, AppState>, input: SaveDraftInput) -> Result<()> {
+    save_compose_draft(&state, input, true).await.map(|_| ())
+}
+
+async fn save_compose_draft(state: &AppState, mut input: SaveDraftInput, is_recovery: bool) -> Result<MailDraft> {
+    let db = state.db.clone();
+    let store = state.attachments.clone();
+    let inputs = std::mem::take(&mut input.attachments);
+    tokio::task::spawn_blocking(move || {
+        store.persist_attachments(&db, &inputs, input.compress_images, None, !is_recovery, |attachments| {
+            let previous_id = if is_recovery {
+                Some(COMPOSE_RECOVERY_ID)
+            } else {
+                input.id.as_deref().filter(|id| *id != COMPOSE_RECOVERY_ID)
+            };
+            let previous = previous_id.map(|id| db.get_draft(id)).transpose()?.flatten();
+            let sender_email = input.sender_email.trim();
+            let sender_id = if sender_email.is_empty() {
+                None
+            } else {
+                db.find_sender_by_email(sender_email)?.map(|sender| sender.id)
+            };
+            let now = scheduler::now_ms();
+            let draft_id = if is_recovery {
+                COMPOSE_RECOVERY_ID.to_owned()
+            } else {
+                previous.as_ref().map(|draft| draft.id.clone()).unwrap_or_else(id)
+            };
+            let draft = MailDraft {
+                id: draft_id,
+                sender_id,
+                sender_email: input.sender_email,
+                recipient_email: input.recipient_email,
+                subject: input.subject,
+                body: input.body,
+                mode: input.mode,
+                scheduled_at: input.scheduled_at,
+                timezone: input.timezone,
+                attachments,
+                compress_images: input.compress_images,
+                source_kind: if is_recovery { DraftSourceKind::Recovery } else { DraftSourceKind::Manual },
+                created_at: previous.map_or(now, |draft| draft.created_at),
+                updated_at: now,
+            };
+            if is_recovery {
+                db.upsert_draft(&draft, true)?;
+            } else {
+                db.save_manual_draft(&draft)?;
+            }
+            Ok(draft)
+        })
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn discard_recovery_draft(state: State<'_, AppState>) -> Result<()> {
+    let db = state.db.clone();
+    let store = state.attachments.clone();
+    tokio::task::spawn_blocking(move || {
+        {
+            let _guard = store.lock_mutation()?;
+            db.delete_recovery_drafts()?;
+        }
+        let _ = store.cleanup_unreferenced(&db);
+        Ok(())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn delete_draft(state: State<'_, AppState>, draft_id: String) -> Result<bool> {
+    let db = state.db.clone();
+    let store = state.attachments.clone();
+    tokio::task::spawn_blocking(move || {
+        let deleted = {
+            let _guard = store.lock_mutation()?;
+            db.delete_draft(&draft_id)?
+        };
+        let _ = store.cleanup_unreferenced(&db);
+        Ok(deleted)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn open_draft_attachment(state: State<'_, AppState>, draft_id: String, attachment_id: String) -> Result<()> {
+    let db = state.db.clone();
+    let store = state.attachments.clone();
+    tokio::task::spawn_blocking(move || {
+        let draft = db.get_draft(&draft_id)?.ok_or("草稿不存在")?;
+        let attachment = draft.attachments.iter().find(|a| a.id == attachment_id).ok_or("附件不存在")?;
+        let preview = store.prepare_preview_copy(&attachment.storage_key, &attachment.file_name, &draft_id, &attachment_id)?;
+        crate::win32::open_path_with_default_app(&preview)
+    }).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn create_mail_task(state: State<'_, AppState>, input: CreateTaskInput) -> Result<MailTask> {
     check_emails(&input.sender_email, &input.recipient_email)?;
@@ -194,11 +302,7 @@ pub async fn create_mail_task(state: State<'_, AppState>, input: CreateTaskInput
     let db = state.db.clone();
     let store = state.attachments.clone();
     let task = tokio::task::spawn_blocking(move || {
-      let tokens: Vec<String> = input.attachments.iter().filter_map(|a| match a { AttachmentInput::Staged { staged_token } => Some(staged_token.clone()), _ => None }).collect();
-      let result: Result<MailTask> = (|| {
-        let _guard = store.lock_prepare()?;
-        let settings = db.get_settings()?;
-        let attachments = store.prepare_task_attachments(&db, &input.attachments, input.compress_images.unwrap_or(settings.image_compress_enabled), settings.image_max_dimension, settings.image_quality, None)?;
+      store.persist_attachments(&db, &input.attachments, input.compress_images, None, true, |attachments| {
         if at.is_some_and(|at| at <= scheduler::now_ms()) { return Err("预约时间必须晚于当前时间".into()); }
         let task = MailTask {
         id: id(), mode: input.mode, status: if at.is_some() { TaskStatus::Scheduled } else { TaskStatus::Sending },
@@ -211,12 +315,9 @@ pub async fn create_mail_task(state: State<'_, AppState>, input: CreateTaskInput
         imap_received_at: None, imap_folder: None, imap_status: ImapTrackStatus::NotConfigured, imap_reason: None,
         clock_jump_detected: false, clock_jump_note: None, failure_stage: None, failure_reason: None, smtp_transcript: vec![], created_at: now, updated_at: now, attachments,
         };
-        db.insert_task(&task)?;
+        db.insert_task_from_compose(&task, input.source_draft_id.as_deref())?;
         Ok(task)
-      })();
-      if result.is_err() { let _ = store.cleanup_unreferenced(&db); }
-      else { store.discard_staged_tokens(&tokens); }
-      result
+      })
     }).await.map_err(|e| e.to_string())??;
     state.events.task_updated(&task);
     state.wake_notify.notify_one();
@@ -233,19 +334,12 @@ pub async fn update_mail_task(state: State<'_, AppState>, id: String, input: Upd
     let store = state.attachments.clone();
     let task_id = id.clone();
     tokio::task::spawn_blocking(move || {
-        let tokens: Vec<String> = input.attachments.iter().filter_map(|a| match a { AttachmentInput::Staged { staged_token } => Some(staged_token.clone()), _ => None }).collect();
-        let result = (|| {
-            let _guard = store.lock_prepare()?;
-            let task = db.get_task(&task_id)?.ok_or("任务不存在")?;
-            if task.status != TaskStatus::Scheduled { return Err("只能编辑预约中的任务".into()); }
-            let settings = db.get_settings()?;
-            let attachments = store.prepare_task_attachments(&db, &input.attachments, input.compress_images.unwrap_or(settings.image_compress_enabled), settings.image_max_dimension, settings.image_quality, Some(&task_id))?;
+        let task = db.get_task(&task_id)?.ok_or("任务不存在")?;
+        if task.status != TaskStatus::Scheduled { return Err("只能编辑预约中的任务".into()); }
+        store.persist_attachments(&db, &input.attachments, input.compress_images, Some(&task_id), true, |attachments| {
             if input.scheduled_at <= scheduler::now_ms() { return Err("预约时间必须晚于当前时间".into()); }
             db.update_scheduled_task(&task_id, &input, attachments)
-        })();
-        let _ = store.cleanup_unreferenced(&db);
-        if result.is_ok() { store.discard_staged_tokens(&tokens); }
-        result
+        })
     }).await.map_err(|e| e.to_string())??;
     changed(&state, &id)
 }

@@ -24,7 +24,6 @@ import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -74,11 +73,13 @@ import { PrecisionTimeInput } from '@/components/PrecisionTimeInput'
 import { RecipientCombobox } from '@/components/RecipientCombobox'
 import { useNow } from '@/hooks/useNow'
 import {
+  discardRecoveryDraft,
   discardStagedAttachments,
   extractErrorMessage,
   inspectAttachmentPaths,
   isTauriRuntime,
   pickAttachmentPaths,
+  saveRecoveryDraft,
 } from '@/lib/backend'
 import {
   formatCountdown,
@@ -110,8 +111,10 @@ import type {
   AppSettings,
   AttachmentInput,
   ComposeRequest,
+  CreateTaskInput,
   MailTask,
   RecipientRecord,
+  SaveDraftInput,
   SenderRecord,
   TaskMode,
 } from '@/types/dmail'
@@ -133,18 +136,15 @@ type DraftLocalAttachment = {
 }
 
 type DraftAttachment =
-  | {
+  | ({
       key: string
-      kind: 'existing'
-      sourceTaskId: string
-      attachmentId: string
       fileName: string
       originalFileName: string
       mimeType: string
       sizeBytes: number
       originalSizeBytes: number
       compressed: boolean
-    }
+    } & Extract<AttachmentInput, { kind: 'existing' | 'existingDraft' }>)
   | DraftLocalAttachment
 
 function resolveDraftAttachmentView(
@@ -157,7 +157,7 @@ function resolveDraftAttachmentView(
   originalSizeBytes: number
   showCompressed: boolean
 } {
-  if (item.kind === 'existing') {
+  if (item.kind !== 'localPath') {
     const showCompressed =
       item.compressed && item.originalSizeBytes > item.sizeBytes
     return {
@@ -201,6 +201,19 @@ function collectStagedTokens(list: DraftAttachment[]): string[] {
   return tokens
 }
 
+function serializeAttachment(item: DraftAttachment, compressImages: boolean): AttachmentInput {
+  switch (item.kind) {
+    case 'existing':
+      return { kind: 'existing', sourceTaskId: item.sourceTaskId, attachmentId: item.attachmentId }
+    case 'existingDraft':
+      return { kind: 'existingDraft', sourceDraftId: item.sourceDraftId, attachmentId: item.attachmentId }
+    case 'localPath':
+      return compressImages && item.stagedToken
+        ? { kind: 'staged', stagedToken: item.stagedToken }
+        : { kind: 'localPath', sourcePath: item.sourcePath }
+  }
+}
+
 function normalizePathKey(path: string): string {
   return path.trim().replace(/\//g, '\\').toLowerCase()
 }
@@ -236,18 +249,9 @@ interface ComposeDialogProps {
   onClose: () => void
   onGoAddSender: () => void
   onQuickSaveRecipient: (email: string) => Promise<RecipientRecord | null>
-  onSubmitMail: (payload: {
-    editTaskId?: string
-    mode: TaskMode
-    senderEmail: string
-    recipientEmail: string
-    subject: string
-    body: string
-    scheduledAt?: number
-    timezone: string
-    attachments: AttachmentInput[]
-    compressImages: boolean
-  }) => Promise<{ ok: boolean; error?: string }>
+  onSaveDraft: (input: SaveDraftInput) => Promise<void>
+  onSubmitMail: (payload: CreateTaskInput & { editTaskId?: string }) =>
+    Promise<{ ok: boolean; error?: string }>
 }
 
 export function ComposeDialog({
@@ -260,6 +264,7 @@ export function ComposeDialog({
   onClose,
   onGoAddSender,
   onQuickSaveRecipient,
+  onSaveDraft,
   onSubmitMail,
 }: ComposeDialogProps) {
   const { privacyMode } = usePrivacy()
@@ -283,6 +288,9 @@ export function ComposeDialog({
   const discardDialogOpen = discardAction !== null
   const [submitError, setSubmitError] = React.useState<string | null>(null)
   const [submitting, setSubmitting] = React.useState(false)
+  const commitInProgress = React.useRef(false)
+  const recoveryTimer = React.useRef<number>()
+  const recoveryWrite = React.useRef<Promise<void>>(Promise.resolve())
 
   const [savingQuickRecipient, setSavingQuickRecipient] = React.useState(false)
 
@@ -297,6 +305,7 @@ export function ComposeDialog({
   const timezone = React.useMemo(() => getLocalTimezoneLabel(), [])
   const shortTimezone = React.useMemo(() => getShortOffsetLabel(), [])
   const isEditing = request?.mode === 'edit' && Boolean(request.task)
+  const draft = request?.mode === 'draft' ? request.draft : undefined
 
   // 发件人回退提示（当编辑/复制记录的原发件人已被删除时提示）
   const [senderFallbackNotice, setSenderFallbackNotice] = React.useState<string | null>(null)
@@ -311,7 +320,6 @@ export function ComposeDialog({
   compressImagesRef.current = compressImages
   const draftSessionIdRef = React.useRef(0)
   const inFlightInspectCountRef = React.useRef(0)
-  const submittedSuccessRef = React.useRef(false)
 
   const beginAttachmentInspect = React.useCallback(
     (sessionId: number, label = '正在检查附件…') => {
@@ -332,12 +340,7 @@ export function ComposeDialog({
 
   React.useEffect(() => {
     return () => {
-      if (!submittedSuccessRef.current) {
-        const tokens = collectStagedTokens(attachmentsRef.current)
-        if (tokens.length > 0) {
-          void discardStagedAttachments(tokens).catch(() => {})
-        }
-      }
+      void discardStagedAttachments(collectStagedTokens(attachmentsRef.current)).catch(() => {})
     }
   }, [])
 
@@ -347,13 +350,7 @@ export function ComposeDialog({
     setInspectingAttachments(false)
     setIsDragOver(false)
 
-    if (!submittedSuccessRef.current) {
-      const prevTokens = collectStagedTokens(attachmentsRef.current)
-      if (prevTokens.length > 0) {
-        void discardStagedAttachments(prevTokens).catch(() => {})
-      }
-    }
-    submittedSuccessRef.current = false
+    void discardStagedAttachments(collectStagedTokens(attachmentsRef.current)).catch(() => {})
 
     if (!open || !request) {
       attachmentsRef.current = []
@@ -364,7 +361,34 @@ export function ComposeDialog({
     const defaultSender =
       currentSenders.find((s) => s.isDefault)?.email ?? currentSenders[0]?.email ?? ''
 
-    if (request.task && (request.mode === 'edit' || request.mode === 'copy')) {
+    if (request.mode === 'draft' && request.draft) {
+      const saved = request.draft
+      const matchedProfile = currentSenders.find(
+        (sender) => normalizeEmail(sender.email) === normalizeEmail(saved.senderEmail)
+      )
+      setSenderEmail(matchedProfile?.email ?? '')
+      setSenderFallbackNotice(saved.senderEmail && !matchedProfile
+        ? '原发件人已删除，请选择新的发件人。'
+        : null)
+      setRecipientEmail(saved.recipientEmail)
+      setSubject(saved.subject)
+      setBody(saved.body)
+      const initialAttachments: DraftAttachment[] = saved.attachments.map((attachment) => ({
+        ...attachment,
+        key: `existingDraft:${saved.id}:${attachment.id}`,
+        kind: 'existingDraft',
+        sourceDraftId: saved.id,
+        attachmentId: attachment.id,
+      }))
+      attachmentsRef.current = initialAttachments
+      setAttachments(initialAttachments)
+      const targetTs = saved.scheduledAt ??
+        Math.floor((Date.now() + 5 * 60 * 1000) / 1000) * 1000
+      const missingSchedule = saved.mode === 'scheduled' && saved.scheduledAt == null
+      setDateStr(missingSchedule ? '' : formatDatePart(targetTs))
+      setTimeMsStr(missingSchedule ? '' : formatTimeMsPart(targetTs))
+      setSendMode(saved.mode)
+    } else if (request.task && (request.mode === 'edit' || request.mode === 'copy')) {
       const t = request.task
       const matchedProfile = currentSenders.find(
         (s) => normalizeEmail(s.email) === normalizeEmail(t.senderEmail)
@@ -418,7 +442,7 @@ export function ComposeDialog({
       setSendMode('scheduled')
     }
 
-    const defaultCompress = settingsRef.current.imageCompressEnabled
+    const defaultCompress = request.draft?.compressImages ?? settingsRef.current.imageCompressEnabled
     compressImagesRef.current = defaultCompress
     setCompressImages(defaultCompress)
     setFullscreen(false)
@@ -438,6 +462,9 @@ export function ComposeDialog({
       return
     }
     setSenderEmail((prev) => {
+      if (draft) {
+        return senders.some((s) => normalizeEmail(s.email) === normalizeEmail(prev)) ? prev : ''
+      }
       if (!prev) return senders.find((s) => s.isDefault)?.email ?? senders[0].email
       const stillExists = senders.some(
         (s) => normalizeEmail(s.email) === normalizeEmail(prev)
@@ -445,7 +472,7 @@ export function ComposeDialog({
       if (stillExists) return prev
       return senders.find((s) => s.isDefault)?.email ?? senders[0].email
     })
-  }, [open, senders])
+  }, [draft, open, senders])
 
   const selectedSender = React.useMemo(
     () =>
@@ -482,6 +509,76 @@ export function ComposeDialog({
     () => parseDateAndTimeMs(dateStr, timeMsStr),
     [dateStr, timeMsStr]
   )
+
+  const originalDraftTimeExpired =
+    sendMode === 'scheduled' &&
+    parsedScheduledAt !== null &&
+    parsedScheduledAt === draft?.scheduledAt &&
+    parsedScheduledAt <= liveNowMs
+
+  const draftInput = React.useMemo<SaveDraftInput>(() => ({
+    id: draft?.id,
+    senderEmail,
+    recipientEmail,
+    subject,
+    body,
+    mode: sendMode,
+    scheduledAt: sendMode === 'scheduled' ? parsedScheduledAt ?? undefined : undefined,
+    timezone,
+    attachments: attachments.map((item) => serializeAttachment(item, compressImages)),
+    compressImages,
+  }), [draft?.id, senderEmail, recipientEmail, subject, body, sendMode, parsedScheduledAt,
+    timezone, attachments, compressImages])
+
+  const hasDraftContent = Boolean(
+    subject.trim() || body.trim() || recipientEmail.trim() || attachments.length > 0
+  )
+
+  const cancelRecoveryTimer = React.useCallback(() => {
+    window.clearTimeout(recoveryTimer.current)
+    recoveryTimer.current = undefined
+  }, [])
+
+  React.useEffect(() => {
+    if (!open || !isDirty || submitting || inspectingAttachments) return
+    let canceled = false
+    recoveryTimer.current = window.setTimeout(() => {
+      recoveryWrite.current = recoveryWrite.current.then(async () => {
+        if (canceled || commitInProgress.current) return
+        if (hasDraftContent) {
+          await saveRecoveryDraft(draftInput)
+        } else {
+          await discardRecoveryDraft()
+        }
+      }).catch(() => {})
+    }, 1500)
+    return () => {
+      canceled = true
+      cancelRecoveryTimer()
+    }
+  }, [open, isDirty, submitting, inspectingAttachments, hasDraftContent, draftInput,
+    cancelRecoveryTimer])
+
+  const beginCommit = React.useCallback(() => {
+    commitInProgress.current = true
+    cancelRecoveryTimer()
+    setSubmitting(true)
+    // A running snapshot must finish before its sources are consumed or it is cleared.
+    return recoveryWrite.current
+  }, [cancelRecoveryTimer])
+
+  const endCommit = React.useCallback(() => {
+    commitInProgress.current = false
+    setSubmitting(false)
+  }, [])
+
+  const finishSavedCompose = React.useCallback(async () => {
+    await discardRecoveryDraft().catch(() => {})
+    void discardStagedAttachments(collectStagedTokens(attachmentsRef.current)).catch(() => {})
+    attachmentsRef.current = []
+    setAttachments([])
+    setIsDirty(false)
+  }, [])
 
   const timeValidationError = React.useMemo(() => {
     if (sendMode !== 'scheduled') return null
@@ -559,6 +656,7 @@ export function ComposeDialog({
 
   const addAttachmentPaths = React.useCallback(
     async (rawPaths: string[], providedSessionId?: number) => {
+      if (commitInProgress.current) return
       const sessionId = providedSessionId ?? draftSessionIdRef.current
       if (sessionId !== draftSessionIdRef.current) return
 
@@ -818,6 +916,7 @@ export function ComposeDialog({
   }
 
   const handleRemoveAttachment = (key: string) => {
+    if (commitInProgress.current) return
     const target = attachmentsRef.current.find((item) => item.key === key)
     if (target && target.kind === 'localPath' && target.stagedToken) {
       void discardStagedAttachments([target.stagedToken]).catch(() => {})
@@ -912,7 +1011,7 @@ export function ComposeDialog({
   }
 
   const handleRequestClose = () => {
-    if (submitting) return
+    if (commitInProgress.current) return
     if (isDirty) {
       setDiscardAction('close')
     } else {
@@ -921,7 +1020,7 @@ export function ComposeDialog({
   }
 
   const handleRequestAddSender = () => {
-    if (submitting) return
+    if (commitInProgress.current) return
     if (isDirty) {
       setDiscardAction('addSender')
     } else {
@@ -929,13 +1028,39 @@ export function ComposeDialog({
     }
   }
 
-  const handleConfirmDiscard = () => {
+  const leaveComposer = (action: typeof discardAction) => {
     setDiscardAction(null)
-    setIsDirty(false)
-    if (discardAction === 'addSender') {
+    if (action === 'addSender') {
       onGoAddSender()
     } else {
       onClose()
+    }
+  }
+
+  const handleConfirmDiscard = async () => {
+    if (commitInProgress.current) return
+    await beginCommit()
+    try {
+      await discardRecoveryDraft().catch(() => {})
+      setIsDirty(false)
+      leaveComposer(discardAction)
+    } finally {
+      endCommit()
+    }
+  }
+
+  const handleSaveDraft = async () => {
+    if (commitInProgress.current || inFlightInspectCountRef.current > 0) return
+    setSubmitError(null)
+    await beginCommit()
+    try {
+      await onSaveDraft(draftInput)
+      await finishSavedCompose()
+      leaveComposer(discardAction)
+    } catch (err) {
+      setSubmitError(extractErrorMessage(err, '保存草稿失败，请重试'))
+    } finally {
+      endCommit()
     }
   }
 
@@ -951,7 +1076,7 @@ export function ComposeDialog({
 
   const handleSubmit = React.useCallback(
     async (forceCreateNew = false) => {
-      if (submitting || inspectingAttachments || inFlightInspectCountRef.current > 0) {
+      if (commitInProgress.current || inFlightInspectCountRef.current > 0) {
         return
       }
       setSubmitError(null)
@@ -1002,66 +1127,38 @@ export function ComposeDialog({
         }
       }
 
-      const attachmentInputs: AttachmentInput[] = attachments.map((item) => {
-        if (item.kind === 'existing') {
-          return {
-            kind: 'existing',
-            sourceTaskId: item.sourceTaskId,
-            attachmentId: item.attachmentId,
-          }
-        }
-        if (compressImages && item.stagedToken) {
-          return {
-            kind: 'staged',
-            stagedToken: item.stagedToken,
-          }
-        }
-        return {
-          kind: 'localPath',
-          sourcePath: item.sourcePath,
-        }
-      })
-
-      setSubmitting(true)
+      await beginCommit()
       try {
         const res = await onSubmitMail({
+          ...draftInput,
+          sourceDraftId: draft?.id,
           editTaskId: editingId,
           mode: effectiveMode,
           senderEmail: selectedSender.email,
           recipientEmail: recipientEmail.trim(),
           subject: subject.trim(),
-          body,
-          scheduledAt:
-            effectiveMode === 'scheduled'
-              ? (parsedScheduledAt ?? Date.now() + 60_000)
-              : undefined,
-          timezone,
-          attachments: attachmentInputs,
-          compressImages,
+          scheduledAt: effectiveMode === 'scheduled' ? parsedScheduledAt ?? undefined : undefined,
         })
 
         if (!res.ok) {
           setSubmitError(res.error || '提交失败，请检查表单内容')
           return
         }
-        submittedSuccessRef.current = true
-        attachmentsRef.current = []
-        setAttachments([])
-        setIsDirty(false)
+        await finishSavedCompose()
         onClose()
       } finally {
-        setSubmitting(false)
+        endCommit()
       }
     },
     [
-      submitting,
-      inspectingAttachments,
+      beginCommit,
+      endCommit,
+      finishSavedCompose,
       selectedSender,
       recipientEmail,
       subject,
-      body,
-      attachments,
-      compressImages,
+      draft?.id,
+      draftInput,
       attachmentBlockingError,
       sendMode,
       parsedScheduledAt,
@@ -1069,7 +1166,6 @@ export function ComposeDialog({
       request,
       tasks,
       onSubmitMail,
-      timezone,
       onClose,
     ]
   )
@@ -1152,7 +1248,9 @@ export function ComposeDialog({
                   ? '编辑预约'
                   : request?.mode === 'copy'
                     ? '复制预约'
-                    : '新建邮件'}
+                    : draft
+                      ? '编辑草稿'
+                      : '新建邮件'}
               </DialogTitle>
               <DialogDescription className="sr-only">
                 {isEditing ? '修改待发送预约的内容与触发时间' : '撰写邮件并选择定时预约或立即发送'}
@@ -1202,6 +1300,11 @@ export function ComposeDialog({
                 fullscreen && 'mx-auto w-full max-w-3xl py-2'
               )}
             >
+              {draft && senderFallbackNotice && (
+                <p role="status" className="rounded-md bg-warning-subtle px-3 py-2 text-xs text-warning-foreground">
+                  {senderFallbackNotice}
+                </p>
+              )}
               {submitError && (
                 <Alert variant="destructive">
                   <AlertTriangle className="h-4 w-4" />
@@ -1339,7 +1442,7 @@ export function ComposeDialog({
                     </Alert>
                   )}
 
-                  {senderFallbackNotice && (
+                  {!draft && senderFallbackNotice && (
                     <p className="text-xs text-warning-foreground">
                       {maskTextEmails(senderFallbackNotice, privacyMode)}
                     </p>
@@ -1758,7 +1861,11 @@ export function ComposeDialog({
                         </TooltipTrigger>
                         <TooltipContent>{timezone}</TooltipContent>
                       </Tooltip>
-                      {timeValidationError && timeValidationShortLabel ? (
+                      {originalDraftTimeExpired ? (
+                        <span role="status" className="rounded-[5px] bg-warning-subtle px-2 py-1 text-[11px] text-warning-foreground">
+                          原定时间已过，请重新选择
+                        </span>
+                      ) : timeValidationError && timeValidationShortLabel ? (
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <span
@@ -1837,6 +1944,15 @@ export function ComposeDialog({
               <div className="flex shrink-0 items-center gap-2">
                 <Button
                   type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={submitting || inspectingAttachments}
+                  onClick={() => void handleSaveDraft()}
+                >
+                  {isEditing ? '另存为草稿' : '存为草稿'}
+                </Button>
+                <Button
+                  type="button"
                   variant="ghost"
                   size="sm"
                   disabled={submitting}
@@ -1881,32 +1997,44 @@ export function ComposeDialog({
         </DialogContent>
       </Dialog>
 
-      {/* No-draft discard confirmation */}
       <AlertDialog
         open={discardDialogOpen}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen) setDiscardAction(null)
+          if (!nextOpen && !commitInProgress.current) setDiscardAction(null)
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {isEditing ? '放弃本次修改？' : '放弃未保存的邮件？'}
+              {discardAction === 'addSender' ? '前往添加发件人？' : '离开撰写器？'}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {isEditing
-                ? 'DMail 不设草稿箱。离开后本次编辑内容不会保存，原待发送预约将保持不变。'
-                : 'DMail 不设草稿箱。关闭后当前撰写的内容不会保留，也不会创建预约。'}
+                ? '可以将本次修改另存为草稿，稍后在草稿箱继续编辑。'
+                : '可以先保存当前内容，稍后在草稿箱继续编辑。'}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {submitError && (
+            <p role="alert" className="break-words text-sm text-danger-foreground">
+              {maskTextEmails(submitError, privacyMode)}
+            </p>
+          )}
           <AlertDialogFooter>
-            <AlertDialogCancel>继续编辑</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleConfirmDiscard}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            <AlertDialogCancel disabled={submitting}>继续编辑</AlertDialogCancel>
+            <Button
+              variant="destructive"
+              disabled={submitting}
+              onClick={() => void handleConfirmDiscard()}
             >
-              确认放弃
-            </AlertDialogAction>
+              放弃修改
+            </Button>
+            <Button
+              variant="cobalt"
+              disabled={submitting || inspectingAttachments}
+              onClick={() => void handleSaveDraft()}
+            >
+              {isEditing ? '另存为草稿' : '保存为草稿'}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

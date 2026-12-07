@@ -12,3 +12,11 @@
 8. 组件选择应以用户体验为依据，而不是以实现难度为依据。
 
 UI UX Pro Max 负责设计系统和视觉指导，成熟组件库负责提供可靠的交互实现。两者不能互相替代。
+
+## 核心视觉红线
+
+1. **三层 Zinc 表面层次与色阶**：基于 Zinc 中性灰阶划分外轨与画布（`--background`）、中间列表与次级面板（`--panel`）、主工作区与详情面板（`--surface`）及抬升控件表面（`--surface-elevated`），配合 1px 细腻边框区分层级。
+2. **Cobalt Blue 强调色与语义状态令牌**：以 Cobalt Blue（`--cobalt` / `--ring`）作为唯一精密强调色，并统一使用克制语义状态令牌（`--success`、`--warning`、`--info`、`--danger` 及其 `-foreground` / `-subtle` 变体）。
+3. **三态主题与等宽数值排版**：外观支持 `System / Light / Dark` 三态，亮/暗双主题均配置对应 `color-scheme` 适配原生控件；时间、偏差、端点等数值使用等宽数字（`.tabular-nums` / `.tabular-mono`），并遵循 `prefers-reduced-motion`。
+4. **单一组件体系**：严格使用 `src/components/ui/` 下的 `shadcn/ui` 组件体系，避免多套组件库混用。
+5. **单层浮层规范**：新增/编辑均使用单层 `Sheet`，删除与关键退出确认均使用 `AlertDialog`，严禁弹窗套娃。

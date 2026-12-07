@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ComposeDialog } from '@/components/ComposeDialog'
+import { DraftsWorkbench } from '@/components/DraftsWorkbench'
 import { MailWorkbench } from '@/components/MailWorkbench'
 import { SettingsPanel } from '@/components/SettingsPanel'
 import { SidebarRail } from '@/components/SidebarRail'
@@ -27,14 +28,17 @@ import {
   checkEngineStatus,
   confirmForceExit,
   createMailTask,
+  deleteDraft,
   deleteMailTask,
   deleteRecipient,
   deleteSender,
   extractErrorMessage,
   getBootstrapState,
   isTauriRuntime,
+  openDraftAttachment,
   openTaskAttachment,
   recheckTaskImap,
+  saveDraft,
   setDefaultSender,
   subscribeDMailEvents,
   testImapConnection,
@@ -70,30 +74,40 @@ import {
 } from '@/lib/updater'
 import type {
   AppSettings,
-  AttachmentInput,
   AvailableUpdateSummary,
   ComposeRequest,
+  CreateTaskInput,
   EngineStatus,
   ExitConfirmPayload,
   ImapTestInput,
   ImapTestResult,
   MailAttachment,
+  MailDraft,
   MailTask,
   NavView,
   RecipientInput,
   RecipientRecord,
   RecipientSheetIntent,
+  SaveDraftInput,
   SenderInput,
   SenderRecord,
   SenderSheetIntent,
   SenderSmtpTestInput,
   SenderSmtpTestResult,
   SettingsTab,
-  TaskMode,
   TaskStatus,
   ThemeMode,
   WorkbenchFilter,
 } from '@/types/dmail'
+
+function matchesDraftSearch(draft: MailDraft, query: string): boolean {
+  const needle = query.trim().toLowerCase()
+  return !needle || [draft.subject, draft.recipientEmail, draft.senderEmail, draft.body]
+    .some((field) => field.toLowerCase().includes(needle)) ||
+    draft.attachments.some(({ fileName, originalFileName }) =>
+      fileName.toLowerCase().includes(needle) || originalFileName.toLowerCase().includes(needle)
+    )
+}
 
 const THEME_CACHE_KEY = 'dmail-theme-cache'
 const SIDEBAR_COLLAPSED_KEY = 'dmail-sidebar-collapsed'
@@ -250,6 +264,11 @@ function AppContent() {
   const [senders, setSenders] = React.useState<SenderRecord[]>([])
   const [recipients, setRecipients] = React.useState<RecipientRecord[]>([])
   const [tasks, setTasks] = React.useState<MailTask[]>([])
+  const [drafts, setDrafts] = React.useState<MailDraft[]>([])
+  const [recoveredDraftIds, setRecoveredDraftIds] = React.useState<string[]>([])
+  const announcedRecovery = React.useRef(false)
+  const [selectedDraftId, setSelectedDraftId] = React.useState<string | null>(null)
+  const [draftSearchQuery, setDraftSearchQuery] = React.useState('')
 
   const [selectedTaskId, setSelectedTaskId] = React.useState<string | null>(null)
   const [searchQuery, setSearchQuery] = React.useState('')
@@ -421,6 +440,8 @@ function AppContent() {
       setSenders(state.senders)
       setRecipients(state.recipients)
       setTasks(state.tasks)
+      setDrafts([...(state.drafts ?? [])].sort((a, b) => b.updatedAt - a.updatedAt))
+      setRecoveredDraftIds(state.recoveredDraftIds ?? [])
       setSelectedTaskId((prev) => {
         if (prev && state.tasks.some((t) => t.id === prev)) return prev
         const firstScheduled = state.tasks.find(
@@ -442,6 +463,21 @@ function AppContent() {
   React.useEffect(() => {
     void loadBootstrap()
   }, [loadBootstrap])
+
+  React.useEffect(() => {
+    if (runtimeState !== 'ready' || announcedRecovery.current || !recoveredDraftIds.length) return
+    announcedRecovery.current = true
+    toast.info(`已恢复 ${recoveredDraftIds.length} 封上次意外关闭前未保存的草稿`, {
+      action: {
+        label: '查看草稿箱',
+        onClick: () => {
+          setDraftSearchQuery('')
+          setSelectedDraftId(recoveredDraftIds[0])
+          setActiveView('drafts')
+        },
+      },
+    })
+  }, [runtimeState, recoveredDraftIds])
 
   // Subscribe to Tauri v2 backend events once ready
   React.useEffect(() => {
@@ -586,6 +622,17 @@ function AppContent() {
     [tasks, selectedTaskId]
   )
 
+  const visibleDrafts = React.useMemo(
+    () => drafts.filter((draft) => matchesDraftSearch(draft, draftSearchQuery)),
+    [drafts, draftSearchQuery]
+  )
+  const selectedDraft = visibleDrafts.find((draft) => draft.id === selectedDraftId) ??
+    visibleDrafts[0]
+
+  React.useEffect(() => {
+    if (activeView === 'drafts') setSelectedDraftId(selectedDraft?.id ?? null)
+  }, [activeView, selectedDraft?.id])
+
   // Global keyboard shortcuts
   React.useEffect(() => {
     if (runtimeState !== 'ready') return
@@ -633,12 +680,27 @@ function AppContent() {
         return
       }
 
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && /^[1-5]$/.test(e.key)) {
+        e.preventDefault()
+        const views: NavView[] = ['queue', 'drafts', 'sent', 'issues', 'settings']
+        setActiveView(views[Number(e.key) - 1])
+        return
+      }
+
       if (isTextInput) return
 
-      if (e.ctrlKey && !e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
-        e.preventDefault()
-        const views: NavView[] = ['queue', 'sent', 'issues', 'settings']
-        setActiveView(views[Number(e.key) - 1])
+      if (activeView === 'drafts') {
+        if (!selectedDraft || e.ctrlKey || e.metaKey || e.altKey) return
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault()
+          const index = visibleDrafts.indexOf(selectedDraft)
+          const step = e.key === 'ArrowDown' ? 1 : -1
+          const nextIndex = Math.max(0, Math.min(visibleDrafts.length - 1, index + step))
+          setSelectedDraftId(visibleDrafts[nextIndex].id)
+        } else if (e.key.toLowerCase() === 'e') {
+          e.preventDefault()
+          setComposeRequest({ mode: 'draft', draft: selectedDraft })
+        }
         return
       }
 
@@ -681,6 +743,8 @@ function AppContent() {
     exitConfirmPayload,
     updateDialogOpen,
     visibleTasks,
+    visibleDrafts,
+    selectedDraft,
     selectedTaskId,
     selectedTask,
     privacyMode,
@@ -734,18 +798,35 @@ function AppContent() {
     }
   }
 
-  const handleSubmitMail = async (payload: {
-    editTaskId?: string
-    mode: TaskMode
-    senderEmail: string
-    recipientEmail: string
-    subject: string
-    body: string
-    scheduledAt?: number
-    timezone: string
-    attachments: AttachmentInput[]
-    compressImages: boolean
-  }): Promise<{ ok: boolean; error?: string }> => {
+  const handleSaveDraft = async (input: SaveDraftInput) => {
+    const saved = await saveDraft(input)
+    setDrafts((prev) => [saved, ...prev.filter((draft) => draft.id !== saved.id)]
+      .sort((a, b) => b.updatedAt - a.updatedAt))
+    if (activeView === 'drafts') {
+      setDraftSearchQuery((prev) => matchesDraftSearch(saved, prev) ? prev : '')
+      setSelectedDraftId(saved.id)
+    }
+    toast.success('已保存到草稿箱')
+  }
+
+  const handleDeleteDraft = async (draftId: string) => {
+    await deleteDraft(draftId)
+    setDrafts((prev) => prev.filter((draft) => draft.id !== draftId))
+    toast.success('已删除草稿')
+  }
+
+  const handleOpenDraftAttachment = async (draftId: string, attachmentId: string) => {
+    try {
+      await openDraftAttachment(draftId, attachmentId)
+    } catch (err) {
+      toast.error('打开附件失败', {
+        description: maskTextEmails(extractErrorMessage(err), isPrivacyModeEnabled()),
+      })
+    }
+  }
+
+  const handleSubmitMail = async (payload: CreateTaskInput & { editTaskId?: string }):
+    Promise<{ ok: boolean; error?: string }> => {
     try {
       if (payload.editTaskId) {
         const updated = await updateMailTask(payload.editTaskId, {
@@ -768,6 +849,7 @@ function AppContent() {
 
       const created = await createMailTask({
         mode: payload.mode,
+        sourceDraftId: payload.sourceDraftId,
         senderEmail: payload.senderEmail,
         recipientEmail: payload.recipientEmail,
         subject: payload.subject,
@@ -779,6 +861,9 @@ function AppContent() {
       })
       setTasks((prev) => upsertTaskById(prev, created))
       setSelectedTaskId(created.id)
+      if (payload.sourceDraftId) {
+        setDrafts((prev) => prev.filter((draft) => draft.id !== payload.sourceDraftId))
+      }
 
       const maskedSubject = maskSubject(created.subject, isPrivacyModeEnabled())
       if (payload.mode === 'immediate') {
@@ -1418,6 +1503,7 @@ function AppContent() {
           onToggleCollapse={handleToggleSidebar}
           onOpenCompose={() => setComposeRequest({ mode: 'create' })}
           scheduledCount={scheduledCount}
+          draftsCount={drafts.length}
           sentCount={sentCount}
           issuesCount={issuesCount}
           abnormalCount={abnormalCount}
@@ -1450,6 +1536,21 @@ function AppContent() {
                 requeryingTaskIds={requeryingTaskIds}
                 onGoEnableImap={handleGoEnableImap}
                 onOpenAttachment={(task, att) => void handleOpenAttachment(task, att)}
+                onOpenCompose={() => setComposeRequest({ mode: 'create' })}
+              />
+            )}
+
+            {activeView === 'drafts' && (
+              <DraftsWorkbench
+                drafts={visibleDrafts}
+                selectedDraft={selectedDraft}
+                searchQuery={draftSearchQuery}
+                senders={senders}
+                onSearchChange={setDraftSearchQuery}
+                onSelectDraft={setSelectedDraftId}
+                onEditDraft={(draft) => setComposeRequest({ mode: 'draft', draft })}
+                onDeleteDraft={handleDeleteDraft}
+                onOpenAttachment={handleOpenDraftAttachment}
                 onOpenCompose={() => setComposeRequest({ mode: 'create' })}
               />
             )}
@@ -1505,6 +1606,7 @@ function AppContent() {
             setSenderSheetIntent({ openCreate: true })
           }}
           onQuickSaveRecipient={handleQuickSaveRecipient}
+          onSaveDraft={handleSaveDraft}
           onSubmitMail={handleSubmitMail}
         />
 
