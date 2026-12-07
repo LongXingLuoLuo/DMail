@@ -11,8 +11,6 @@ import {
   PanelLeftOpen,
   Plus,
   Settings2,
-  ShieldCheck,
-  ShieldOff,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -163,17 +161,6 @@ export function SidebarRail({
   const engineReady = engineStatus.ready
   const wakeActive = engineStatus.wakeLockActive
   const pendingSummary = `待发 ${engineStatus.scheduledCount} 条 · 发送中 ${engineStatus.sendingCount} 条`
-  const statusDotClass = engineReady ? 'bg-success' : 'bg-danger animate-pulse'
-  const WakeIcon = wakeLockEnabled || wakeActive ? ShieldCheck : ShieldOff
-  const wakeIcon = (
-    <WakeIcon
-      aria-hidden="true"
-      className={cn(
-        'h-3.5 w-3.5',
-        wakeActive ? 'text-cobalt' : wakeLockEnabled ? 'text-muted-foreground/75' : 'text-muted-foreground/50'
-      )}
-    />
-  )
 
   return (
     <aside
@@ -346,7 +333,7 @@ export function SidebarRail({
       </nav>
 
       {/* Bottom Settings */}
-      <div className={cn('mt-auto px-2.5 pb-1.5', collapsed && 'px-2')}>
+      <div className={cn('mt-auto px-2.5', engineReady && !privacyMode ? 'pb-4' : 'pb-1.5', collapsed && 'px-2')}>
         <Tooltip delayDuration={collapsed ? 200 : 500}>
           <TooltipTrigger asChild>
             <button
@@ -380,79 +367,58 @@ export function SidebarRail({
         </Tooltip>
       </div>
 
-      {/* Minimal single-line Engine Heartbeat Footer (borderless) */}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <div
-            role="group"
-            aria-label="本地发信引擎状态"
-            tabIndex={0}
-            className={cn(
-              'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
-              collapsed
-                ? 'flex flex-col items-center gap-1.5 px-1 pb-3 pt-2'
-                : 'px-4 pb-3.5 pt-2'
-            )}
-          >
-            {collapsed ? (
+      {(!engineReady || privacyMode) && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div
+              role="group"
+              aria-label={!engineReady ? '本地发信引擎异常' : '脱敏模式'}
+              tabIndex={0}
+              className={cn(
+                'flex items-center gap-1.5 pb-3.5 pt-2 text-[11px] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+                collapsed ? 'justify-center px-1' : 'px-4'
+              )}
+            >
+              {!engineReady && (
+                <>
+                  <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-danger" />
+                  {!collapsed && <span className="font-medium text-danger-foreground">引擎异常</span>}
+                </>
+              )}
+              {privacyMode && (
+                <EyeOff aria-hidden="true" className="h-3 w-3 shrink-0 text-cobalt" />
+              )}
+              {engineReady && !collapsed && <span className="text-cobalt">脱敏模式</span>}
+            </div>
+          </TooltipTrigger>
+          <TooltipContent side="right" className="max-w-xs space-y-1">
+            {!engineReady && (
               <>
-                <span aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full', statusDotClass)} />
-                <span className="tabular-nums text-[10px] leading-none text-zinc-400 dark:text-zinc-500">
-                  {formatClockHMS(localNowMs).slice(0, 5)}
-                </span>
-                {privacyMode && (
-                  <EyeOff aria-hidden="true" className="h-3 w-3 text-cobalt" />
+                <div className="font-medium">本地发信调度引擎异常</div>
+                {engineStatus.errorReason && (
+                  <div className="text-[11px] text-danger-foreground">{engineStatus.errorReason}</div>
                 )}
+                <div className="text-[11px] text-muted-foreground">
+                  {pendingSummary} ·{' '}
+                  {wakeActive
+                    ? '防休眠锁已激活'
+                    : wakeLockEnabled
+                      ? '防休眠已开启（待命）'
+                      : '防休眠已关闭'}
+                </div>
+                <div className="tabular-nums text-[11px] text-muted-foreground">
+                  {formatClockHMS(localNowMs)} ({offsetLabel})
+                </div>
               </>
-            ) : (
-              <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 dark:text-zinc-500">
-                <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', statusDotClass)} />
-                <span
-                  className={cn(
-                    'truncate',
-                    !engineReady && 'font-medium text-danger-foreground'
-                  )}
-                >
-                  {engineReady ? '引擎就绪' : '引擎异常'}
-                </span>
-                <span className="ml-auto flex shrink-0 items-center gap-1.5 tabular-nums">
-                  <span>{formatClockHMS(localNowMs).slice(0, 5)}</span>
-                  {privacyMode && (
-                    <EyeOff aria-hidden="true" className="h-3 w-3 text-cobalt" />
-                  )}
-                  {wakeIcon}
-                </span>
+            )}
+            {privacyMode && (
+              <div className="text-[11px] font-medium text-cobalt">
+                脱敏模式已开启（Ctrl+Shift+H 退出）
               </div>
             )}
-          </div>
-        </TooltipTrigger>
-        <TooltipContent side="right" className="max-w-xs space-y-1">
-          <div className="font-medium">
-            {engineReady ? '本地发信调度引擎就绪' : '本地发信调度引擎异常'}
-          </div>
-          {!engineReady && engineStatus.errorReason && (
-            <div className="text-[11px] text-danger-foreground">
-              {engineStatus.errorReason}
-            </div>
-          )}
-          <div className="text-[11px] text-muted-foreground">
-            {pendingSummary} ·{' '}
-            {wakeActive
-              ? '防休眠锁已激活'
-              : wakeLockEnabled
-                ? '防休眠已开启（待命）'
-                : '防休眠已关闭'}
-          </div>
-          <div className="tabular-nums text-[11px] text-muted-foreground">
-            {formatClockHMS(localNowMs)} ({offsetLabel})
-          </div>
-          {privacyMode && (
-            <div className="text-[11px] font-medium text-cobalt">
-              脱敏模式已开启（Ctrl+Shift+H 退出）
-            </div>
-          )}
-        </TooltipContent>
-      </Tooltip>
+          </TooltipContent>
+        </Tooltip>
+      )}
     </aside>
   )
 }

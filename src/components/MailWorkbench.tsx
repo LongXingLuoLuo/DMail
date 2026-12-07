@@ -19,7 +19,6 @@ import {
   RefreshCw,
   Search,
   Send,
-  Server,
   SlidersHorizontal,
   Terminal,
   Timer,
@@ -812,86 +811,46 @@ export function MailWorkbench({
               className="hidden h-8 w-px shrink-0 bg-black/[0.07] dark:bg-white/[0.08] sm:inline-block"
             />
 
-            {/* Single-Source Two-Row Time Flow & Technical Telemetry */}
-            <span className="flex min-w-0 flex-1 flex-col gap-1.5">
-              {/* Row 1: Time Flow (Scheduled/Submitted -> Actual Arrival) */}
-              <span className="flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-1 text-[12px]">
-                <span className="inline-flex items-center gap-1.5 text-zinc-600 dark:text-zinc-300">
-                  <Clock
-                    aria-hidden="true"
-                    className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500"
-                  />
-                  <span className="text-zinc-400 dark:text-zinc-500">
-                    {task.mode === 'scheduled' ? '预约' : '提交'}
-                  </span>
-                  <span className="tabular-nums font-medium text-foreground">
-                    {formatDateTimeMs(baseTs)}
-                  </span>
-                </span>
-
-                <span className="inline-flex items-center gap-1.5">
-                  <MailCheck
-                    aria-hidden="true"
-                    className={cn(
-                      'h-3.5 w-3.5 shrink-0',
-                      hasActualArrival
-                        ? 'text-emerald-500 dark:text-emerald-400'
-                        : 'text-zinc-400 dark:text-zinc-500'
-                    )}
-                  />
-                  <span className="text-zinc-400 dark:text-zinc-500">实际到达</span>
-                  {arrivalTimeDisplay ? (
-                    <span className="tabular-nums font-semibold text-foreground">
-                      {arrivalTimeDisplay}
-                    </span>
-                  ) : task.imapStatus === 'polling' ? (
-                    <span className="inline-flex items-center gap-1 font-medium text-cobalt">
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                      轮询中…
-                    </span>
-                  ) : currentlyEnabled ? (
-                    <span className="font-medium text-zinc-500 dark:text-zinc-400">
-                      {isRequerying ? '检索中…' : '未知'}
-                    </span>
-                  ) : (
-                    <span className="text-zinc-400 dark:text-zinc-500">
-                      未启用 IMAP
-                    </span>
-                  )}
-                </span>
+            {/* Aligned two-row schedule and arrival summary */}
+            <span className="grid min-w-0 flex-1 grid-cols-[14px_2em_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1.5 text-[12px]">
+              <Clock aria-hidden="true" className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
+              <span className="whitespace-nowrap text-zinc-400 dark:text-zinc-500">
+                {task.mode === 'scheduled' ? '预约' : '提交'}
               </span>
-
-              {/* Row 2: Technical Metrics (each appears once) */}
-              <span className="flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-                <span className="inline-flex items-center gap-1 tabular-nums">
-                  <Zap
-                    aria-hidden="true"
-                    className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500"
-                  />
-                  {hasTriggerDrift
-                    ? `触发 ${formatSignedMs(triggerDriftMs!)}`
-                    : '立即触发'}
-                </span>
-                <span className="inline-flex items-center gap-1 tabular-nums">
-                  <Timer
-                    aria-hidden="true"
-                    className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500"
-                  />
-                  SMTP {smtpDurationMs ?? 0} ms
-                </span>
-                {imapFolderLabel && (
-                  <span
-                    title={task.imapFolder}
-                    className="inline-flex items-center gap-1 truncate"
-                  >
-                    <FolderOpen
-                      aria-hidden="true"
-                      className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500"
-                    />
-                    {imapFolderLabel}
+              <span className="tabular-nums font-medium text-foreground">
+                {formatDateTimeMs(baseTs)}
+              </span>
+              <MailCheck
+                aria-hidden="true"
+                className={cn(
+                  'h-3.5 w-3.5',
+                  hasActualArrival
+                    ? 'text-emerald-500 dark:text-emerald-400'
+                    : 'text-zinc-400 dark:text-zinc-500'
+                )}
+              />
+              <span className="whitespace-nowrap text-zinc-400 dark:text-zinc-500">实到</span>
+              <span className="flex min-w-0 items-center gap-2">
+                {arrivalTimeDisplay ? (
+                  <span className="tabular-nums font-semibold text-foreground">{arrivalTimeDisplay}</span>
+                ) : task.imapStatus === 'polling' ? (
+                  <span className="inline-flex items-center gap-1 font-medium text-cobalt">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    轮询中…
+                  </span>
+                ) : currentlyEnabled ? (
+                  <span className="font-medium text-zinc-500 dark:text-zinc-400">
+                    {isRequerying ? '检索中…' : '未知'}
+                  </span>
+                ) : (
+                  <span className="text-zinc-400 dark:text-zinc-500">未启用 IMAP</span>
+                )}
+                {imapFolderLabel && task.imapFolder?.trim().toUpperCase() !== 'INBOX' && (
+                  <span title={task.imapFolder} className="inline-flex min-w-0 items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+                    <FolderOpen aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{imapFolderLabel}</span>
                   </span>
                 )}
-                {renderPreconnectedBadge(true)}
               </span>
             </span>
           </span>
@@ -1165,8 +1124,9 @@ export function MailWorkbench({
 
                   {/* Two-Row Clean Envelope */}
                   <div className="min-w-0 flex-1 space-y-1">
-                    {/* Row 1: Sender + Channel/Mode */}
-                    <div className="group flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
+                    {/* Row 1: Sender */}
+                    <div className="group flex min-w-0 items-center gap-1.5">
+                      <span className="w-[2em] shrink-0 text-[12px] text-zinc-400 dark:text-zinc-500">发件</span>
                       <div className="flex min-w-0 items-center gap-1.5 text-[13px]">
                         <span className="min-w-0 select-text truncate">
                           {task.senderDisplayName && (
@@ -1200,22 +1160,13 @@ export function MailWorkbench({
                         </Tooltip>
                       </div>
 
-                      <span
-                        title={smtpRouteText}
-                        className="inline-flex shrink-0 items-center gap-1.5 truncate text-[12px] text-zinc-400 dark:text-zinc-500"
-                      >
-                        <Server aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-zinc-400/80 dark:text-zinc-500" />
-                        <span>
-                          {task.mode === 'scheduled' ? '定时预约' : '立即发送'}
-                          {smtpHost ? ` · ${smtpHost}:${task.smtpPort}` : ''}
-                        </span>
-                      </span>
+
                     </div>
 
-                    {/* Row 2: To + Recipient + IMAP Badge */}
+                    {/* Row 2: Recipient */}
                     <div className="group flex min-w-0 items-center gap-1.5 text-[13px]">
-                      <span className="shrink-0 text-[12px] text-zinc-400 dark:text-zinc-500">
-                        发往
+                      <span className="w-[2em] shrink-0 text-[12px] text-zinc-400 dark:text-zinc-500">
+                        收件
                       </span>
                       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 select-text">
                         {recipientName && (
@@ -1226,16 +1177,7 @@ export function MailWorkbench({
                         <span className="break-all text-zinc-600 dark:text-zinc-300">
                           {maskEmail(task.recipientEmail, privacyMode)}
                         </span>
-                        <span
-                          className={
-                            currentlyEnabled ? ICE_BLUE_TAG_CLASS : NEUTRAL_TAG_CLASS
-                          }
-                        >
-                          {currentlyEnabled && (
-                            <Radio aria-hidden="true" className="h-3 w-3 shrink-0" />
-                          )}
-                          {currentlyEnabled ? 'IMAP 已启用' : '仅发信'}
-                        </span>
+
                       </div>
                       <Tooltip>
                         <TooltipTrigger asChild>
