@@ -1,7 +1,6 @@
 import * as React from 'react'
 import {
   AlertTriangle,
-  ArrowRight,
   ChevronRight,
   Clock,
   Copy,
@@ -1296,8 +1295,7 @@ export function MailWorkbench({
                       onClick={() => onGoEnableImap(task)}
                       className="inline-flex shrink-0 items-center gap-1 font-medium text-cobalt hover:underline"
                     >
-                      去启用 IMAP
-                      <ArrowRight className="h-3 w-3" />
+                      启用 IMAP
                     </button>
                   </div>
                 )}
@@ -1524,8 +1522,7 @@ export function MailWorkbench({
                                   onClick={() => onGoEnableImap(task)}
                                   className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-cobalt hover:underline"
                                 >
-                                  去启用 IMAP
-                                  <ArrowRight className="h-3 w-3" />
+                                  启用 IMAP
                                 </button>
                               ) : null,
                             },

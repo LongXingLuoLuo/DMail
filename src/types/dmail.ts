@@ -1,7 +1,5 @@
-export type NavView = 'queue' | 'drafts' | 'sent' | 'issues' | 'settings'
+export type NavView = 'queue' | 'drafts' | 'sent' | 'issues' | 'senders' | 'recipients' | 'settings'
 export type SettingsTab =
-  | 'senders'
-  | 'recipients'
   | 'appearance'
   | 'updates'
   | 'shortcuts'
@@ -299,13 +297,6 @@ export interface ComposeRequest {
   mode: 'create' | 'edit' | 'copy' | 'draft'
   task?: MailTask
   draft?: MailDraft
-}
-
-export interface RecipientSheetIntent {
-  recipientId?: string
-  prefillEmail?: string
-  forceEnableImap?: boolean
-  returnToTaskId?: string
 }
 
 export interface SenderSheetIntent {

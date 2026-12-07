@@ -19,6 +19,9 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { ComposeDialog } from '@/components/ComposeDialog'
 import { DraftsWorkbench } from '@/components/DraftsWorkbench'
 import { MailWorkbench } from '@/components/MailWorkbench'
+import { SendersPanel } from '@/components/SendersPanel'
+import { RecipientsPanel } from '@/components/RecipientsPanel'
+import { RecipientEditorSheet } from '@/components/RecipientEditorSheet'
 import { SettingsPanel } from '@/components/SettingsPanel'
 import { SidebarRail } from '@/components/SidebarRail'
 import { UpdateDialog, type UpdateDialogPhase } from '@/components/UpdateDialog'
@@ -87,7 +90,6 @@ import type {
   NavView,
   RecipientInput,
   RecipientRecord,
-  RecipientSheetIntent,
   SaveDraftInput,
   SenderInput,
   SenderRecord,
@@ -259,7 +261,7 @@ function AppContent() {
   )
   const [narrowCollapsed, setNarrowCollapsed] = React.useState(true)
   const sidebarCollapsed = isNarrowViewport ? narrowCollapsed : userPrefCollapsed
-  const [settingsTab, setSettingsTab] = React.useState<SettingsTab>('senders')
+  const [settingsTab, setSettingsTab] = React.useState<SettingsTab>('appearance')
 
   const [senders, setSenders] = React.useState<SenderRecord[]>([])
   const [recipients, setRecipients] = React.useState<RecipientRecord[]>([])
@@ -303,8 +305,10 @@ function AppContent() {
   const [requeryingTaskIds, setRequeryingTaskIds] = React.useState<
     Record<string, boolean>
   >({})
-  const [recipientSheetIntent, setRecipientSheetIntent] =
-    React.useState<RecipientSheetIntent | null>(null)
+  const [imapTask, setImapTask] = React.useState<MailTask | null>(null)
+  const imapRecipient = imapTask ? recipients.find(
+    (recipient) => normalizeEmail(recipient.email) === normalizeEmail(imapTask.recipientEmail)
+  ) : undefined
   const [senderSheetIntent, setSenderSheetIntent] =
     React.useState<SenderSheetIntent | null>(null)
 
@@ -680,9 +684,9 @@ function AppContent() {
         return
       }
 
-      if (e.ctrlKey && !e.altKey && !e.shiftKey && /^[1-5]$/.test(e.key)) {
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && /^[1-7]$/.test(e.key)) {
         e.preventDefault()
-        const views: NavView[] = ['queue', 'drafts', 'sent', 'issues', 'settings']
+        const views: NavView[] = ['queue', 'drafts', 'sent', 'issues', 'senders', 'recipients', 'settings']
         setActiveView(views[Number(e.key) - 1])
         return
       }
@@ -980,17 +984,7 @@ function AppContent() {
   }
 
   const handleGoEnableImap = (task: MailTask) => {
-    const existing = recipients.find(
-      (r) => normalizeEmail(r.email) === normalizeEmail(task.recipientEmail)
-    )
-    setActiveView('settings')
-    setSettingsTab('recipients')
-    setRecipientSheetIntent({
-      recipientId: existing?.id,
-      prefillEmail: task.recipientEmail,
-      forceEnableImap: true,
-      returnToTaskId: task.id,
-    })
+    setImapTask(task)
   }
 
   const handleOpenAttachment = async (
@@ -1090,7 +1084,7 @@ function AppContent() {
 
   const handleSaveRecipient = async (
     input: RecipientInput,
-    returnToTaskId?: string
+    imapTaskId?: string
   ): Promise<boolean> => {
     try {
       const saved = await upsertRecipient(input)
@@ -1103,22 +1097,15 @@ function AppContent() {
       })
 
       const maskedEmail = maskEmail(saved.email, isPrivacyModeEnabled())
-      if (returnToTaskId) {
-        toast.success(
-          saved.imapEnabled ? '收件人已保存并启用 IMAP' : '收件人配置已保存',
-          {
-            description: maskedEmail,
-            action: {
-              label: '返回记录',
-              onClick: () => {
-                setSelectedTaskId(returnToTaskId)
-                const task = tasks.find((t) => t.id === returnToTaskId)
-                if (task) setActiveView(getViewForTaskStatus(task.status))
-                setWorkbenchFilter(DEFAULT_FILTER)
-              },
-            },
-          }
-        )
+      if (imapTaskId) {
+        const task = tasks.find((task) => task.id === imapTaskId)
+        setImapTask(null)
+        toast.success(saved.imapEnabled ? '收件人已保存并启用 IMAP' : '收件人配置已保存', {
+          description: maskedEmail,
+          action: saved.imapEnabled && task && normalizeEmail(saved.email) === normalizeEmail(task.recipientEmail)
+            ? { label: '立即重查 IMAP', onClick: () => void handleRequeryImap(task) }
+            : undefined,
+        })
       } else {
         toast.success(input.id ? '收件人配置已保存' : '已新增常用收件人', {
           description: saved.imapEnabled
@@ -1506,6 +1493,8 @@ function AppContent() {
           draftsCount={drafts.length}
           sentCount={sentCount}
           issuesCount={issuesCount}
+          sendersCount={senders.length}
+          recipientsCount={recipients.length}
           abnormalCount={abnormalCount}
           engineStatus={engineStatus}
           wakeLockEnabled={settings.wakeLockEnabled}
@@ -1555,28 +1544,34 @@ function AppContent() {
               />
             )}
 
-            {activeView === 'settings' && (
-              <SettingsPanel
-                activeTab={settingsTab}
-                onTabChange={setSettingsTab}
+            {activeView === 'senders' && (
+              <SendersPanel
                 senders={senders}
-                recipients={recipients}
-                settings={settings}
-                engineStatus={engineStatus}
-                engineChecking={engineChecking}
-                onRecheckEngine={handleRecheckEngine}
                 senderSheetIntent={senderSheetIntent}
                 onConsumeSenderSheetIntent={() => setSenderSheetIntent(null)}
                 onSaveSender={handleSaveSender}
                 onSetDefaultSender={handleSetDefaultSender}
                 onDeleteSender={handleDeleteSender}
                 onTestSenderSmtp={handleTestSenderSmtp}
+              />
+            )}
+            {activeView === 'recipients' && (
+              <RecipientsPanel
+                recipients={recipients}
                 onSaveRecipient={handleSaveRecipient}
                 onDeleteRecipient={handleDeleteRecipient}
                 onTestImap={handleTestImap}
+              />
+            )}
+            {activeView === 'settings' && (
+              <SettingsPanel
+                activeTab={settingsTab}
+                onTabChange={setSettingsTab}
+                settings={settings}
+                engineStatus={engineStatus}
+                engineChecking={engineChecking}
+                onRecheckEngine={handleRecheckEngine}
                 onUpdateSettings={handleUpdateSettings}
-                recipientSheetIntent={recipientSheetIntent}
-                onConsumeRecipientSheetIntent={() => setRecipientSheetIntent(null)}
                 appVersion={appVersion}
                 checkingUpdate={checkingUpdate}
                 updateBusy={updateBusy}
@@ -1590,6 +1585,18 @@ function AppContent() {
           </div>
         </main>
 
+        <RecipientEditorSheet
+          open={Boolean(imapTask)}
+          onOpenChange={(open) => { if (!open) setImapTask(null) }}
+          recipients={recipients}
+          recipient={imapRecipient}
+          prefillEmail={imapTask?.recipientEmail}
+          prefillLabel={imapTask?.recipientLabel ?? undefined}
+          forceEnableImap
+          onSaveRecipient={(input) => handleSaveRecipient(input, imapTask?.id)}
+          onTestImap={handleTestImap}
+        />
+
         {/* Centered Focus Composer Dialog */}
         <ComposeDialog
           open={Boolean(composeRequest)}
@@ -1601,8 +1608,7 @@ function AppContent() {
           onClose={() => setComposeRequest(null)}
           onGoAddSender={() => {
             setComposeRequest(null)
-            setSettingsTab('senders')
-            setActiveView('settings')
+            setActiveView('senders')
             setSenderSheetIntent({ openCreate: true })
           }}
           onQuickSaveRecipient={handleQuickSaveRecipient}

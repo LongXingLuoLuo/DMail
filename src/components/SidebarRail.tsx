@@ -1,6 +1,8 @@
 import * as React from 'react'
 import {
   AlertCircle,
+  AtSign,
+  Users,
   CheckCircle2,
   Clock3,
   EyeOff,
@@ -34,6 +36,8 @@ interface SidebarRailProps {
   draftsCount: number
   sentCount: number
   issuesCount: number
+  sendersCount: number
+  recipientsCount: number
   abnormalCount: number
   engineStatus: EngineStatus
   wakeLockEnabled: boolean
@@ -100,6 +104,8 @@ export function SidebarRail({
   draftsCount,
   sentCount,
   issuesCount,
+  sendersCount,
+  recipientsCount,
   abnormalCount,
   engineStatus,
   wakeLockEnabled,
@@ -149,6 +155,8 @@ export function SidebarRail({
       badgeTone: abnormalCount > 0 ? 'danger' : 'neutral',
       collapsedDot: abnormalCount > 0,
     },
+    { id: 'senders', label: '发件账号', shortcut: 'Ctrl+5', icon: AtSign, count: sendersCount, badgeTone: 'neutral' },
+    { id: 'recipients', label: '常用收件人', shortcut: 'Ctrl+6', icon: Users, count: recipientsCount, badgeTone: 'neutral' },
   ]
 
   const offsetLabel = React.useMemo(() => getShortOffsetLabel(), [])
@@ -320,7 +328,9 @@ export function SidebarRail({
           )
 
           return (
-            <Tooltip key={item.id} delayDuration={collapsed ? 200 : 500}>
+            <React.Fragment key={item.id}>
+              {item.id === 'senders' && <div role="separator" className="!my-2 border-t border-black/[0.06] dark:border-white/[0.07]" />}
+            <Tooltip delayDuration={collapsed ? 200 : 500}>
               <TooltipTrigger asChild>{btn}</TooltipTrigger>
               <TooltipContent side="right" className="flex items-center gap-1.5">
                 <span>
@@ -330,6 +340,7 @@ export function SidebarRail({
                 <span className="text-zinc-400">{item.shortcut}</span>
               </TooltipContent>
             </Tooltip>
+            </React.Fragment>
           )
         })}
       </nav>
@@ -364,7 +375,7 @@ export function SidebarRail({
           </TooltipTrigger>
           <TooltipContent side="right" className="flex items-center gap-1.5">
             <span>设置</span>
-            <span className="text-zinc-400">Ctrl+5</span>
+            <span className="text-zinc-400">Ctrl+7</span>
           </TooltipContent>
         </Tooltip>
       </div>

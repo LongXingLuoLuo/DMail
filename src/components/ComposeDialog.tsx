@@ -1085,11 +1085,11 @@ export function ComposeDialog({
         return
       }
       if (!selectedSender.hasSmtpPassword) {
-        setSubmitError('当前发件人尚未保存 SMTP 授权码，请前往「设置 → 发件人」补充')
+        setSubmitError('当前发件人尚未保存 SMTP 授权码，请前往「发件账号」补充')
         return
       }
       if (!selectedSender.smtpHost.trim() || !selectedSender.smtpPort || !selectedSender.smtpUsername.trim()) {
-        setSubmitError('当前发件人的 SMTP 配置不完整，请前往「设置 → 发件人」补充')
+        setSubmitError('当前发件人的 SMTP 配置不完整，请前往「发件账号」补充')
         return
       }
       if (!isValidEmail(recipientEmail)) {
@@ -1437,7 +1437,7 @@ export function ComposeDialog({
                         <span className="tabular-mono font-medium">
                           {maskEmail(selectedSender.email, privacyMode)}
                         </span>
-                        ）尚未保存授权码，请先前往「设置 → 发件人」补充。
+                        ）尚未保存授权码，请先前往「发件账号」补充。
                       </AlertDescription>
                     </Alert>
                   )}

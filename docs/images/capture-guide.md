@@ -7,7 +7,7 @@
 遇到以下任一情况时，应在前端构建通过后重新生成受影响的截图：
 
 - 前端全局视觉、主题色阶、字体排版或左侧导航栏结构发生显著变更；
-- 主工作台、居中专注撰写器、已发送时序详情页或设置页（发件人配置等）的布局、交互或界面文案发生调整；
+- 主工作台、居中专注撰写器、已发送时序详情页或发件账号、常用收件人或设置页的布局、交互或界面文案发生调整；
 - 准备发布新版本前，巡检发现 `README.md` 中的截图已落后于当前实际 UI。
 
 ## 一键执行命令
@@ -48,7 +48,7 @@ npm i -g playwright-core
 | `hero-workbench-light` | `docs/images/hero-workbench-light.png` | 主工作台（浅色主题） | 顶部首屏主图（`<picture>` 浅色源） |
 | `hero-workbench-dark` | `docs/images/hero-workbench-dark.png` | 主工作台（深色主题，同视角） | 顶部首屏主图（`<picture>` 深色源） |
 | `compose-scheduled` | `docs/images/compose-scheduled.png` | 新建邮件弹窗（居中专注撰写器与毫秒级定时控制栏） | 「界面预览」左列 |
-| `settings-sender` | `docs/images/settings-sender.png` | 设置 → 发件人（认证 SMTP 发件人配置） | 「界面预览」右列 |
+| `settings-sender` | `docs/images/settings-sender.png` | 发件账号（认证 SMTP 发件人配置） | 「界面预览」右列 |
 | `delivery-timeline` | `docs/images/delivery-timeline.png` | 已发送详情页（展开实际到达时间、四节点时序标尺与 SMTP 简录） | 「追踪邮件到达时间（可选）」章节底部 |
 
 如需新增截图目标、删改图片或调整演示数据：

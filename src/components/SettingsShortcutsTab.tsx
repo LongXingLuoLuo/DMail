@@ -72,11 +72,29 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       },
       {
         id: 'switch-5',
-        title: '设置',
+        title: '发件账号',
         keys: [
           { kind: 'key', label: 'Ctrl' },
           { kind: 'sep', label: '+' },
           { kind: 'key', label: '5' },
+        ],
+      },
+      {
+        id: 'switch-6',
+        title: '常用收件人',
+        keys: [
+          { kind: 'key', label: 'Ctrl' },
+          { kind: 'sep', label: '+' },
+          { kind: 'key', label: '6' },
+        ],
+      },
+      {
+        id: 'switch-7',
+        title: '设置',
+        keys: [
+          { kind: 'key', label: 'Ctrl' },
+          { kind: 'sep', label: '+' },
+          { kind: 'key', label: '7' },
         ],
       },
       {

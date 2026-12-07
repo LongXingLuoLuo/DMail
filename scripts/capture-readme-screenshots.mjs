@@ -71,8 +71,8 @@ const scenes = {
     '四节点时序标尺或 SMTP 简录顶部被裁切')
   },
   'settings-sender': async (page) => {
-    await button(page, '设置').click()
-    await page.getByRole('tab', { name: /^发件人/ }).click()
+    await page.getByRole('navigation', { name: '主导航' })
+      .getByRole('button', { name: /^发件账号\s*\d*$/ }).click()
     await button(page, '新增发件人').click()
     const sheet = page.getByRole('dialog', { name: '新增发件人' })
     const email = sheet.getByLabel(/^发件邮箱/)
@@ -297,6 +297,8 @@ function demoState(now) {
     stage, ...(command === null ? {} : { command }), response, durationMs, ok: true,
   }))
   return {
+    drafts: [],
+    recoveredDraftIds: [],
     settings: {
       theme: 'light', autoStartEnabled: false, closeToTray: true, alwaysMinimizeToTray: false,
       wakeLockEnabled: true, desktopNotifications: true,
@@ -356,6 +358,7 @@ function demoState(now) {
 function installTauriMock({ state, version }) {
   let nextId = 0
   const callbacks = new Map()
+  const stagedAttachments = new Map()
   window.isTauri = true
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
@@ -379,6 +382,53 @@ function installTauriMock({ state, version }) {
         case 'update_settings':
           state.settings = { ...args.settings }
           return { ...state.settings }
+        case 'save_draft': {
+          const { input } = args
+          const previous = state.drafts.find(({ id }) => id === input.id)
+          const now = Date.now()
+          const draft = {
+            ...input,
+            id: previous?.id ?? `mock-draft-${++nextId}`,
+            senderId: state.senders.find(({ email }) => email === input.senderEmail)?.id ?? null,
+            sourceKind: 'manual',
+            createdAt: previous?.createdAt ?? now,
+            updatedAt: now,
+            attachments: input.attachments.map((item) => {
+              if (item.kind === 'existing' || item.kind === 'existingDraft') {
+                const source = item.kind === 'existing'
+                  ? state.tasks.find(({ id }) => id === item.sourceTaskId)
+                  : state.drafts.find(({ id }) => id === item.sourceDraftId)
+                const attachment = source?.attachments?.find(({ id }) => id === item.attachmentId)
+                if (!attachment) throw new Error('附件不存在')
+                return attachment
+              }
+              const inspected = item.kind === 'staged' ? stagedAttachments.get(item.stagedToken) : null
+              const fileName = inspected?.fileName ?? item.sourcePath?.split(/[\\/]/).pop() ?? '附件'
+              const id = `mock-draft-attachment-${++nextId}`
+              return {
+                id,
+                fileName,
+                originalFileName: inspected?.originalFileName ?? fileName,
+                mimeType: inspected?.mimeType ?? 'application/octet-stream',
+                sizeBytes: inspected?.sizeBytes ?? 128_000,
+                originalSizeBytes: inspected?.originalSizeBytes ?? 128_000,
+                compressed: inspected?.compressed ?? false,
+                storageKey: id,
+              }
+            }),
+          }
+          state.drafts = [draft, ...state.drafts.filter(({ id }) => id !== draft.id)]
+          return structuredClone(draft)
+        }
+        case 'delete_draft': {
+          const previousCount = state.drafts.length
+          state.drafts = state.drafts.filter(({ id }) => id !== args.draftId)
+          return state.drafts.length < previousCount
+        }
+        case 'save_recovery_draft':
+        case 'discard_recovery_draft':
+        case 'open_draft_attachment':
+          return
         case 'plugin:app|version':
           return version
         case 'plugin:event|listen':
@@ -403,7 +453,7 @@ function installTauriMock({ state, version }) {
             const compressed = Boolean(args.compressImages) && compressibleImage
             const originalSizeBytes = compressed ? 2_400_000 : 128_000
             const sizeBytes = compressed ? 320_000 : originalSizeBytes
-            return {
+            const inspected = {
               sourcePath: normalized,
               fileName,
               originalFileName: fileName,
@@ -412,11 +462,14 @@ function installTauriMock({ state, version }) {
               mimeType: compressibleImage ? 'image/jpeg' : 'application/octet-stream',
               compressibleImage,
               compressed,
-              ...(compressed ? { stagedToken: `mock-staged-${idx + 1}` } : {}),
+              ...(compressed ? { stagedToken: `mock-staged-${++nextId}` } : {}),
             }
+            if (inspected.stagedToken) stagedAttachments.set(inspected.stagedToken, inspected)
+            return inspected
           })
         }
         case 'discard_staged_attachments':
+          args.tokens.forEach((token) => stagedAttachments.delete(token))
           return null
         case 'open_task_attachment':
           return
