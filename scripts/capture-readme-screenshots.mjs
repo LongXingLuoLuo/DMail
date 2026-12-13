@@ -78,8 +78,15 @@ const scenes = {
     const email = sheet.getByLabel(/^发件邮箱/)
     await email.fill(newSender)
     await email.blur()
-    await sheet.getByText(qqTemplate, { exact: true }).waitFor()
-    await button(sheet, '一键填入').waitFor()
+    await sheet.getByLabel(/^SMTP 主机/).evaluate(async (input) => {
+      const deadline = Date.now() + 5000
+      while (input.value !== 'smtp.qq.com' && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50))
+      }
+      if (input.value !== 'smtp.qq.com') {
+        throw new Error(`SMTP 主机未自动填入，当前值：${input.value}`)
+      }
+    })
   },
 }
 

@@ -1,5 +1,20 @@
 import * as React from 'react'
-import { Copy, FilePenLine, Paperclip, Plus, Search, Trash2 } from 'lucide-react'
+import {
+  AlertTriangle,
+  Clock,
+  Copy,
+  ExternalLink,
+  File,
+  FilePenLine,
+  FileText,
+  Image as ImageIcon,
+  Paperclip,
+  Plus,
+  Search,
+  Send,
+  Trash2,
+  User,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
@@ -20,10 +35,59 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useNow } from '@/hooks/useNow'
 import { extractErrorMessage } from '@/lib/backend'
-import { formatDateTimeMs, formatDateTimeSec, formatFileSize, normalizeEmail } from '@/lib/dmail-utils'
-import { maskBody, maskEmail, maskFileName, maskSubject, maskTextEmails, usePrivacy } from '@/lib/privacy'
+import {
+  formatDateTimeMs,
+  formatDateTimeSec,
+  formatFileSize,
+  isCompressibleImageName,
+  normalizeEmail,
+} from '@/lib/dmail-utils'
+import {
+  maskBody,
+  maskEmail,
+  maskFileName,
+  maskName,
+  maskSubject,
+  maskTextEmails,
+  usePrivacy,
+} from '@/lib/privacy'
 import { cn } from '@/lib/utils'
 import type { MailDraft, SenderRecord } from '@/types/dmail'
+
+const INSPECTOR_DANGER_BTN_CLASS =
+  'rounded-[7px] bg-zinc-100/75 text-zinc-600 hover:bg-red-50 hover:text-red-600 dark:bg-white/[0.06] dark:text-zinc-300 dark:hover:bg-red-500/15 dark:hover:text-red-400'
+
+function getInitialMonogram(name?: string, email?: string): string {
+  const trimmedName = name?.trim()
+  if (trimmedName) {
+    return Array.from(trimmedName)[0]?.toUpperCase() ?? 'M'
+  }
+  const trimmedEmail = email?.trim()
+  if (trimmedEmail) {
+    return Array.from(trimmedEmail)[0]?.toUpperCase() ?? 'M'
+  }
+  return 'M'
+}
+
+function renderAttachmentTypeIcon(fileName: string, mimeType: string) {
+  const lowerMime = mimeType.toLowerCase()
+  const lowerName = fileName.toLowerCase()
+  if (
+    lowerMime.startsWith('image/') ||
+    isCompressibleImageName(fileName) ||
+    /\.(gif|svg|ico|heic|avif)$/i.test(lowerName)
+  ) {
+    return <ImageIcon className="h-3.5 w-3.5 shrink-0" />
+  }
+  if (
+    lowerMime.startsWith('text/') ||
+    lowerMime === 'application/pdf' ||
+    /\.(pdf|txt|md|doc|docx|xls|xlsx|ppt|pptx|csv|json|xml|log)$/i.test(lowerName)
+  ) {
+    return <FileText className="h-3.5 w-3.5 shrink-0" />
+  }
+  return <File className="h-3.5 w-3.5 shrink-0" />
+}
 
 interface DraftsWorkbenchProps {
   drafts: MailDraft[]
@@ -93,21 +157,28 @@ export function DraftsWorkbench({
     }
   }
 
-  async function copyBody(body: string) {
+  async function copyText(value: string, label: string, kind: 'email' | 'body') {
     try {
-      await navigator.clipboard.writeText(body)
-      const preview = maskBody(body, privacyMode)
-      toast.success('已复制邮件正文', {
-        description: preview.length > 80 ? `${preview.slice(0, 80).trimEnd()}…` : preview,
+      await navigator.clipboard.writeText(value)
+      const masked = kind === 'email' ? maskEmail(value, privacyMode) : maskBody(value, privacyMode)
+      toast.success(`已复制${label}`, {
+        description: masked.length > 80 ? `${masked.slice(0, 80).trimEnd()}…` : masked,
       })
     } catch {
-      toast.error('复制正文失败')
+      toast.error(`复制${label}失败`)
     }
   }
 
   const time = selectedDraft && scheduledTime(selectedDraft)
-  const missingSender = selectedDraft?.senderEmail.trim() &&
-    !senders.some((sender) => normalizeEmail(sender.email) === normalizeEmail(selectedDraft.senderEmail))
+  const timezoneLabel = selectedDraft?.timezone?.trim() || ''
+  const matchedSender = selectedDraft?.senderEmail.trim()
+    ? senders.find((sender) => normalizeEmail(sender.email) === normalizeEmail(selectedDraft.senderEmail))
+    : undefined
+  const missingSender = Boolean(selectedDraft?.senderEmail.trim() && !matchedSender)
+  const isScheduleExpired = time != null && time <= now
+  const totalAttachmentBytes = selectedDraft
+    ? selectedDraft.attachments.reduce((sum, item) => sum + item.sizeBytes, 0)
+    : 0
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-surface">
@@ -207,17 +278,48 @@ export function DraftsWorkbench({
                     }
                   }}
                 >
-                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-b border-border px-5 pb-2.5 pt-3">
-                    <AlertDialogTrigger asChild>
-                      <Button variant="ghost" size="sm">
-                        <Trash2 className="h-3.5 w-3.5" />
-                        删除草稿
+                  <div className="flex shrink-0 items-center justify-between gap-2 px-6 pb-2 pt-3">
+                    <div className="flex min-w-0 items-center gap-2 overflow-hidden">
+                      <span
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium leading-none',
+                          selectedDraft.sourceKind === 'recovery'
+                            ? 'bg-blue-50/90 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300'
+                            : 'bg-[#F4F4F5] text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-300'
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'h-1.5 w-1.5 rounded-full',
+                            selectedDraft.sourceKind === 'recovery'
+                              ? 'bg-cobalt'
+                              : 'bg-zinc-400 dark:bg-zinc-500'
+                          )}
+                        />
+                        {selectedDraft.sourceKind === 'recovery' ? '意外恢复' : '草稿'}
+                      </span>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Button variant="cobalt" size="sm" onClick={() => onEditDraft(selectedDraft)}>
+                        <FilePenLine className="h-3.5 w-3.5" />
+                        继续编辑
                       </Button>
-                    </AlertDialogTrigger>
-                    <Button variant="cobalt" size="sm" onClick={() => onEditDraft(selectedDraft)}>
-                      <FilePenLine className="h-3.5 w-3.5" />
-                      继续编辑
-                    </Button>
+                      <span
+                        aria-hidden="true"
+                        className="mx-0.5 h-4 w-px bg-black/[0.08] dark:bg-white/[0.09]"
+                      />
+                      <AlertDialogTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className={INSPECTOR_DANGER_BTN_CLASS}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          删除草稿
+                        </Button>
+                      </AlertDialogTrigger>
+                    </div>
                   </div>
                   <AlertDialogContent>
                     <AlertDialogHeader>
@@ -239,91 +341,261 @@ export function DraftsWorkbench({
                 </AlertDialog>
 
                 <ScrollArea ref={detailScrollRef} className="min-h-0 flex-1">
-                  <div className="mx-auto max-w-4xl space-y-5 px-6 py-5">
-                    <h2 className="break-words text-xl font-semibold tracking-tight">{displaySubject(selectedDraft)}</h2>
+                  <div className="w-full min-w-0 px-6 pb-10 pt-2 sm:px-7">
+                    <div className="min-w-0">
+                      <h2 className="select-text break-words text-[18px] font-semibold leading-snug tracking-tight text-foreground">
+                        {displaySubject(selectedDraft)}
+                      </h2>
 
-                    {(selectedDraft.sourceKind === 'recovery' || missingSender || (time != null && time <= now)) && (
-                      <Alert className="border-warning/20 bg-warning-subtle text-warning-foreground">
-                        <AlertDescription className="space-y-1">
-                          {selectedDraft.sourceKind === 'recovery' && (
-                            <p>该草稿由上次意外关闭自动恢复，请确认内容后继续编辑或删除。</p>
-                          )}
-                          {missingSender && <p>原发件人已删除，请在继续编辑时选择新的发件人。</p>}
-                          {time != null && time <= now && <p>原定预约时间已过，请在继续编辑时重新选择时间。</p>}
-                        </AlertDescription>
-                      </Alert>
-                    )}
-
-                    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-lg border border-border bg-surface-elevated p-3 text-xs">
-                      <dt className="text-muted-foreground">发件人</dt>
-                      <dd className="break-words select-text">
-                        {maskEmail(selectedDraft.senderEmail, privacyMode) || '未选择发件人'}
-                      </dd>
-                      <dt className="text-muted-foreground">收件人</dt>
-                      <dd className="break-words select-text">{displayRecipient(selectedDraft)}</dd>
-                      <dt className="text-muted-foreground">发送模式</dt>
-                      <dd>{selectedDraft.mode === 'scheduled' ? '定时发送' : '立即发送'}</dd>
-                      {selectedDraft.mode === 'scheduled' && (
-                        <>
-                          <dt className="text-muted-foreground">预约时间</dt>
-                          <dd className="break-words tabular-nums">
-                            {time == null ? '未设置' : `${formatDateTimeMs(time)} ${selectedDraft.timezone}`}
-                          </dd>
-                        </>
+                      {(selectedDraft.sourceKind === 'recovery' || missingSender || isScheduleExpired) && (
+                        <Alert variant="warning" className="mt-4">
+                          <AlertTriangle className="h-4 w-4" />
+                          <AlertDescription className="space-y-1">
+                            {selectedDraft.sourceKind === 'recovery' && (
+                              <p>该草稿由上次意外关闭自动恢复，请确认内容后继续编辑或删除。</p>
+                            )}
+                            {missingSender && <p>原发件人已删除，请在继续编辑时选择新的发件人。</p>}
+                            {isScheduleExpired && <p>原定预约时间已过，请在继续编辑时重新选择时间。</p>}
+                          </AlertDescription>
+                        </Alert>
                       )}
-                      <dt className="text-muted-foreground">最后保存</dt>
-                      <dd className="tabular-nums">{formatDateTimeSec(selectedDraft.updatedAt)}</dd>
-                    </dl>
 
-                    <section className="border-t border-border pt-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-sm font-semibold">正文</h3>
-                        {selectedDraft.body && (
+                      {/* Compact Mail Person Envelope Header (aligned with MailWorkbench) */}
+                      <section className="mt-4 min-w-0">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <div
+                            aria-hidden="true"
+                            className="mt-0.5 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-blue-50 text-[13px] font-semibold text-cobalt ring-1 ring-inset ring-blue-500/10 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-400/20"
+                          >
+                            {privacyMode || !selectedDraft.senderEmail.trim() ? (
+                              <User className="h-4 w-4" />
+                            ) : (
+                              getInitialMonogram(matchedSender?.displayName, selectedDraft.senderEmail)
+                            )}
+                          </div>
+
+                          <div className="min-w-0 flex-1 space-y-1">
+                            {/* Row 1: Sender */}
+                            <div className="group flex min-w-0 items-center gap-1.5">
+                              <span className="w-[2em] shrink-0 text-[12px] text-zinc-400 dark:text-zinc-500">
+                                发件
+                              </span>
+                              <div className="flex min-w-0 items-center gap-1.5 text-[13px]">
+                                {selectedDraft.senderEmail.trim() ? (
+                                  <>
+                                    <span className="min-w-0 select-text truncate">
+                                      {matchedSender?.displayName && (
+                                        <span className="mr-1.5 font-medium text-foreground">
+                                          {maskName(matchedSender.displayName, privacyMode)}
+                                        </span>
+                                      )}
+                                      <span
+                                        className={cn(
+                                          matchedSender?.displayName
+                                            ? 'text-zinc-500 dark:text-zinc-400'
+                                            : 'font-medium text-foreground'
+                                        )}
+                                      >
+                                        {maskEmail(selectedDraft.senderEmail, privacyMode)}
+                                      </span>
+                                    </span>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <Button
+                                          variant="ghost"
+                                          size="icon-sm"
+                                          className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                                          onClick={() => void copyText(selectedDraft.senderEmail, '发件邮箱', 'email')}
+                                          aria-label="复制发件邮箱"
+                                        >
+                                          <Copy className="h-3 w-3" />
+                                        </Button>
+                                      </TooltipTrigger>
+                                      <TooltipContent>复制发件邮箱</TooltipContent>
+                                    </Tooltip>
+                                  </>
+                                ) : (
+                                  <span className="text-zinc-400 dark:text-zinc-500">未选择发件人</span>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Row 2: Recipient */}
+                            <div className="group flex min-w-0 items-center gap-1.5 text-[13px]">
+                              <span className="w-[2em] shrink-0 text-[12px] text-zinc-400 dark:text-zinc-500">
+                                收件
+                              </span>
+                              {selectedDraft.recipientEmail.trim() ? (
+                                <>
+                                  <span className="min-w-0 select-text break-all text-zinc-600 dark:text-zinc-300">
+                                    {maskEmail(selectedDraft.recipientEmail, privacyMode)}
+                                  </span>
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <Button
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                                        onClick={() => void copyText(selectedDraft.recipientEmail, '收件邮箱', 'email')}
+                                        aria-label="复制收件邮箱"
+                                      >
+                                        <Copy className="h-3 w-3" />
+                                      </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent>复制收件邮箱</TooltipContent>
+                                  </Tooltip>
+                                </>
+                              ) : (
+                                <span className="text-zinc-400 dark:text-zinc-500">未填写收件人</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </section>
+                    </div>
+
+                    {/* Lightweight Schedule & Save Metadata Strip */}
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-[10px] border border-black/[0.05] bg-[#F8FAFC] px-4 py-2.5 text-[12px] dark:border-white/[0.06] dark:bg-white/[0.03]">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-foreground">
+                          {selectedDraft.mode === 'scheduled' ? (
+                            <Clock aria-hidden="true" className="h-3.5 w-3.5 text-cobalt" />
+                          ) : (
+                            <Send aria-hidden="true" className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
+                          )}
+                          <span>{selectedDraft.mode === 'scheduled' ? '定时发送' : '立即发送'}</span>
+                        </span>
+                        {selectedDraft.mode === 'scheduled' && (
+                          <>
+                            <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
+                              ·
+                            </span>
+                            <span
+                              className={cn(
+                                'tabular-nums',
+                                isScheduleExpired
+                                  ? 'font-medium text-warning-foreground'
+                                  : time == null
+                                    ? 'text-zinc-400 dark:text-zinc-500'
+                                    : 'text-zinc-600 dark:text-zinc-300'
+                              )}
+                            >
+                              {time == null
+                                ? '未设置预约时间'
+                                : timezoneLabel
+                                  ? `${formatDateTimeMs(time)} (${timezoneLabel})`
+                                  : formatDateTimeMs(time)}
+                            </span>
+                            {isScheduleExpired && (
+                              <span className="inline-flex shrink-0 items-center rounded-[5px] bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium leading-none text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                                已过期
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
+                      <span className="shrink-0 tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500">
+                        保存于 {formatDateTimeSec(selectedDraft.updatedAt)}
+                      </span>
+                    </div>
+
+                    {/* Email Body — Direct Reading Flow without redundant heading */}
+                    <section className="group/body relative mt-7 border-t border-black/[0.06] pt-6 dark:border-white/[0.07]">
+                      {selectedDraft.body && (
+                        <div className="absolute right-0 top-5 opacity-0 transition-opacity group-hover/body:opacity-100 focus-within:opacity-100">
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <Button
                                 variant="ghost"
                                 size="icon-sm"
+                                className="h-7 w-7"
                                 aria-label="复制邮件正文"
-                                onClick={() => void copyBody(selectedDraft.body)}
+                                onClick={() => void copyText(selectedDraft.body, '邮件正文', 'body')}
                               >
                                 <Copy className="h-3.5 w-3.5" />
                               </Button>
                             </TooltipTrigger>
                             <TooltipContent>复制邮件正文</TooltipContent>
                           </Tooltip>
+                        </div>
+                      )}
+                      <div
+                        className={cn(
+                          'select-text whitespace-pre-wrap break-words text-[14px] leading-[1.75] text-foreground/95',
+                          selectedDraft.attachments.length > 0 ? 'min-h-[88px]' : 'min-h-[160px]'
+                        )}
+                      >
+                        {selectedDraft.body ? (
+                          maskBody(selectedDraft.body, privacyMode)
+                        ) : (
+                          <span className="text-zinc-400 dark:text-zinc-500">（无正文内容）</span>
                         )}
                       </div>
-                      <p className="mt-2 select-text whitespace-pre-wrap break-words text-sm leading-relaxed">
-                        {selectedDraft.body
-                          ? maskBody(selectedDraft.body, privacyMode)
-                          : <span className="text-muted-foreground">（无正文内容）</span>}
-                      </p>
                     </section>
 
+                    {/* Compact Attachments Cards (aligned with MailWorkbench) */}
                     {selectedDraft.attachments.length > 0 && (
-                      <section className="space-y-2 border-t border-border pt-4">
-                        <h3 className="text-sm font-semibold">附件</h3>
-                        <ul className="space-y-1">
-                          {selectedDraft.attachments.map((attachment) => (
-                            <li key={attachment.id}>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="w-full justify-start bg-surface-elevated"
-                                onClick={() => onOpenAttachment(selectedDraft.id, attachment.id)}
-                              >
-                                <Paperclip className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                                <span className="min-w-0 flex-1 truncate text-left">
-                                  {maskFileName(attachment.fileName, privacyMode)}
-                                </span>
-                                <span className="shrink-0 tabular-nums text-muted-foreground">
-                                  {formatFileSize(attachment.sizeBytes)}
-                                </span>
-                              </Button>
-                            </li>
-                          ))}
-                        </ul>
+                      <section className="mt-8 min-w-0">
+                        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="inline-flex items-center gap-1.5 font-medium text-zinc-600 dark:text-zinc-300">
+                            <Paperclip className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
+                            <span>附件</span>
+                            <span className="tabular-nums text-[11px] font-normal text-zinc-400 dark:text-zinc-500">
+                              · {selectedDraft.attachments.length} 个 · 总计 {formatFileSize(totalAttachmentBytes)}
+                            </span>
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {selectedDraft.attachments.map((attachment) => {
+                            const displayFileName = maskFileName(attachment.fileName, privacyMode)
+                            const isCompressedSmaller =
+                              attachment.compressed && attachment.originalSizeBytes > attachment.sizeBytes
+                            const savedPercent = isCompressedSmaller
+                              ? Math.max(
+                                  1,
+                                  Math.round(
+                                    ((attachment.originalSizeBytes - attachment.sizeBytes) /
+                                      attachment.originalSizeBytes) *
+                                      100
+                                  )
+                                )
+                              : 0
+                            const tooltipText = isCompressedSmaller
+                              ? `点击打开 · 已压缩：${formatFileSize(attachment.originalSizeBytes)} → ${formatFileSize(attachment.sizeBytes)}（节省 ${savedPercent}%）`
+                              : `点击打开 ${displayFileName}（${formatFileSize(attachment.sizeBytes)}）`
+
+                            return (
+                              <Tooltip key={attachment.id}>
+                                <TooltipTrigger asChild>
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenAttachment(selectedDraft.id, attachment.id)}
+                                    className="group inline-flex max-w-full items-center gap-2.5 rounded-[8px] bg-[#F4F4F5]/85 px-3 py-2 text-left transition-colors hover:bg-[#EAECEF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
+                                  >
+                                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[7px] border border-black/[0.05] bg-white text-zinc-500 dark:border-white/[0.06] dark:bg-white/[0.06] dark:text-zinc-400">
+                                      {renderAttachmentTypeIcon(attachment.fileName, attachment.mimeType)}
+                                    </span>
+                                    <span className="min-w-0">
+                                      <span className="block max-w-[200px] truncate text-xs font-medium text-foreground">
+                                        {displayFileName}
+                                      </span>
+                                      <span className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
+                                        <span>{formatFileSize(attachment.sizeBytes)}</span>
+                                        {isCompressedSmaller && (
+                                          <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
+                                            · 已压缩
+                                          </span>
+                                        )}
+                                      </span>
+                                    </span>
+                                    <ExternalLink className="h-3 w-3 shrink-0 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                                  </button>
+                                </TooltipTrigger>
+                                <TooltipContent>{tooltipText}</TooltipContent>
+                              </Tooltip>
+                            )
+                          })}
+                        </div>
                       </section>
                     )}
                   </div>

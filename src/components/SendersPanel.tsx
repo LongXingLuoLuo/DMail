@@ -72,13 +72,14 @@ import {
   Loader2,
   Mail,
   Plus,
+  Search,
   ServerCog,
   ShieldCheck,
-  Sparkles,
   Star,
   Trash2,
   User,
   Wifi,
+  X,
   XCircle
 } from 'lucide-react'
 import * as React from 'react'
@@ -118,6 +119,16 @@ export function SendersPanel({
   onTestSenderSmtp,
 }: SendersPanelProps) {
   const { privacyMode } = usePrivacy()
+  const [query, setQuery] = React.useState('')
+  const normalizedQuery = query.trim().toLocaleLowerCase()
+  const filteredSenders = React.useMemo(() => {
+    if (!normalizedQuery) return senders
+    return senders.filter((sender) =>
+      `${sender.displayName ?? ''} ${sender.email} ${sender.smtpHost ?? ''}`
+        .toLocaleLowerCase()
+        .includes(normalizedQuery)
+    )
+  }, [senders, normalizedQuery])
   // Sender Sheet & Delete state
   const [senderSheetOpen, setSenderSheetOpen] = React.useState(false)
   const [savingSender, setSavingSender] = React.useState(false)
@@ -226,7 +237,7 @@ export function SendersPanel({
       smtpHost: preset.host,
       smtpPort: String(preset.port),
       smtpSecurity: preset.security,
-      smtpUsername: prev.smtpUsername.trim() || prev.email.trim(),
+      smtpUsername: prev.email.trim() || prev.smtpUsername.trim(),
     }))
     invalidateSmtpTest()
     toast.success(`已应用 ${preset.label} SMTP 模板`)
@@ -419,6 +430,14 @@ export function SendersPanel({
   }
 
   const matchedSmtpPreset = getSmtpPresetForEmail(senderForm.email)
+  const isMatchedPresetApplied = Boolean(
+    matchedSmtpPreset &&
+    senderForm.smtpHost.trim().toLowerCase() === matchedSmtpPreset.host.toLowerCase() &&
+    senderForm.smtpPort.trim() === String(matchedSmtpPreset.port) &&
+    senderForm.smtpSecurity === matchedSmtpPreset.security &&
+    senderForm.smtpUsername.trim().toLowerCase() === senderForm.email.trim().toLowerCase()
+  )
+  const showSmtpPresetBanner = Boolean(matchedSmtpPreset && !isMatchedPresetApplied)
   const editingSender = React.useMemo(
     () => (senderForm.id ? senders.find((s) => s.id === senderForm.id) : undefined),
     [senders, senderForm.id]
@@ -467,9 +486,37 @@ export function SendersPanel({
     <div className="flex h-full flex-col bg-surface">
       <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto max-w-4xl space-y-4 px-6 pb-10 pt-5">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="text-sm font-semibold text-foreground">发件人配置</h2>
-            <Button size="sm" variant="cobalt" className="shrink-0" onClick={() => openSenderSheet()}>
+          <div className="flex items-center justify-between gap-3">
+            <div className="relative min-w-0 max-w-sm flex-1">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
+              <Input
+                type="text"
+                aria-label="搜索发件账号"
+                placeholder="搜索显示名称、邮箱或 SMTP 主机…"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                className={cn(
+                  'h-8 rounded-[8px] pl-8 pr-7 text-xs',
+                  privacyMode && query && PRIVACY_INPUT_MASK_CLASS
+                )}
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="清空搜索"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-400 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <Button
+              size="sm"
+              variant="cobalt"
+              className="h-8 shrink-0"
+              onClick={() => openSenderSheet()}
+            >
               <Plus className="h-3.5 w-3.5" />
               新增发件人
             </Button>
@@ -486,8 +533,18 @@ export function SendersPanel({
                   点击「新增发件人」配置 SMTP 服务器和授权码
                 </p>
               </div>
+            ) : filteredSenders.length === 0 ? (
+              <div className="px-6 py-10 text-center">
+                <Search className="mx-auto h-5 w-5 text-zinc-300 dark:text-zinc-600" />
+                <p className="mt-2 text-xs font-medium text-foreground">
+                  没有匹配的发件账号
+                </p>
+                <p className="mt-1 text-[11px] text-zinc-400 dark:text-zinc-500">
+                  试试更换关键词，或清空搜索查看全部发件账号
+                </p>
+              </div>
             ) : (
-              senders.map((sender) => {
+              filteredSenders.map((sender) => {
                 const smtpEndpoint = formatSmtpEndpoint(
                   sender.smtpHost,
                   sender.smtpPort,
@@ -645,17 +702,16 @@ export function SendersPanel({
               <Separator className="bg-black/[0.06] dark:bg-white/[0.07]" />
 
               <div className="space-y-3">
-                {matchedSmtpPreset && (
-                  <Alert variant="info" className="py-2">
-                    <Sparkles />
+                {showSmtpPresetBanner && matchedSmtpPreset && (
+                  <Alert variant="default" className="py-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs">
+                      <span className="text-xs text-muted-foreground">
                         已识别 {matchedSmtpPreset.label} 域名模板
                       </span>
                       <button
                         type="button"
                         onClick={applySenderDomainTemplate}
-                        className="shrink-0 text-xs font-medium text-info-foreground underline-offset-4 hover:underline"
+                        className="shrink-0 text-xs font-medium text-cobalt underline-offset-4 hover:underline"
                       >
                         一键填入
                       </button>

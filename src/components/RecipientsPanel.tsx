@@ -34,10 +34,12 @@ import {
   Edit3,
   Loader2,
   Plus,
+  Search,
   Trash2,
   User,
   UserCheck,
   Wifi,
+  X,
   XCircle
 } from 'lucide-react'
 import * as React from 'react'
@@ -112,18 +114,42 @@ export function RecipientsPanel({
     <div className="flex h-full flex-col bg-surface">
       <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto max-w-4xl space-y-4 px-6 pb-10 pt-5">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="text-sm font-semibold text-foreground">常用收件人</h2>
-            <Button size="sm" variant="cobalt" className="shrink-0" onClick={() => openRecipientSheet()}>
+          <div className="flex items-center justify-between gap-3">
+            <div className="relative min-w-0 max-w-sm flex-1">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
+              <Input
+                type="text"
+                aria-label="搜索常用收件人"
+                placeholder="搜索邮箱或备注…"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                className={cn(
+                  'h-8 rounded-[8px] pl-8 pr-7 text-xs',
+                  privacyMode && query && PRIVACY_INPUT_MASK_CLASS
+                )}
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="清空搜索"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-400 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <Button
+              size="sm"
+              variant="cobalt"
+              className="h-8 shrink-0"
+              onClick={() => openRecipientSheet()}
+            >
               <Plus className="h-3.5 w-3.5" />
               新增收件人
             </Button>
           </div>
 
-          {(recipients.length > 0 || query) && (
-            <Input type="search" aria-label="搜索常用收件人" placeholder="搜索邮箱或备注" value={query} onChange={(event) => setQuery(event.target.value)} className={cn('max-w-sm text-xs', privacyMode && query && PRIVACY_INPUT_MASK_CLASS)} />
-          )}
-          {recipients.length > 0 && filteredRecipients.length === 0 && <p className="py-6 text-center text-xs text-muted-foreground">没有匹配的常用收件人</p>}
           <Card className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
             {recipients.length === 0 ? (
               <div className="px-6 py-12 text-center">
@@ -133,6 +159,16 @@ export function RecipientsPanel({
                 </p>
                 <p className="mt-1 text-[11px] text-zinc-400 dark:text-zinc-500">
                   可在写信时临时输入任意邮箱并一键「+ 存为常用」，或在此手动添加
+                </p>
+              </div>
+            ) : filteredRecipients.length === 0 ? (
+              <div className="px-6 py-10 text-center">
+                <Search className="mx-auto h-5 w-5 text-zinc-300 dark:text-zinc-600" />
+                <p className="mt-2 text-xs font-medium text-foreground">
+                  没有匹配的常用收件人
+                </p>
+                <p className="mt-1 text-[11px] text-zinc-400 dark:text-zinc-500">
+                  试试更换关键词，或清空搜索查看全部常用收件人
                 </p>
               </div>
             ) : (

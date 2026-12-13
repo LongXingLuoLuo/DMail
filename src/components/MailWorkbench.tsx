@@ -583,30 +583,47 @@ export function MailWorkbench({
       ? formatImapFolderLabel(task.imapFolder)
       : undefined
 
+    const lastFailedTranscript = [...task.smtpTranscript]
+      .reverse()
+      .find((entry) => !entry.ok)
+
     const abnormalDescription = (() => {
-      if (task.failureReason) {
-        const safeReason = maskTextEmails(task.failureReason, privacyMode)
-        if (task.failureStage) {
-          const stageLabel = formatSmtpStageLabel(task.failureStage)
+      const effectiveStage =
+        task.failureStage?.trim() || lastFailedTranscript?.stage?.trim()
+      const rawReason =
+        task.failureReason?.trim() || lastFailedTranscript?.response?.trim()
+
+      if (rawReason) {
+        const safeReason = maskTextEmails(rawReason, privacyMode)
+        if (effectiveStage) {
+          const stageLabel = formatSmtpStageLabel(effectiveStage)
           const stageText =
-            stageLabel !== task.failureStage
-              ? `${stageLabel} (${task.failureStage})`
-              : task.failureStage
+            stageLabel !== effectiveStage
+              ? `${stageLabel} (${effectiveStage})`
+              : effectiveStage
           return `${stageText}：${safeReason}`
         }
         return safeReason
       }
+      if (effectiveStage) {
+        const stageLabel = formatSmtpStageLabel(effectiveStage)
+        const stageText =
+          stageLabel !== effectiveStage
+            ? `${stageLabel} (${effectiveStage})`
+            : effectiveStage
+        return `${stageText}阶段异常中断，请检查下方投递简录。`
+      }
       if (task.status === 'missed') {
-        return '预约时刻已超过迟到宽限阈值，DMail 按默认策略不自动补发。'
+        return '已超出迟到宽限阈值，系统未自动补发；可点击右上角「重新预约」另行安排。'
       }
       if (task.status === 'uncertain') {
-        return '在等待目标 SMTP 最终响应时连接中断，无法确认对方是否已收妥；为避免重复发信，系统不会自动重发。'
+        return '等待 SMTP 最终回复时连接中断，未自动重发；请先核对发件箱或收件箱确认。'
       }
       if (task.status === 'failed') {
-        return '投递过程中发生错误，任务仅尝试一次，不会自动重试。'
+        return 'SMTP 投递未成功（仅尝试一次），请检查下方投递简录或重新预约。'
       }
       if (task.status === 'cancelled') {
-        return '该预约已在触发前主动取消，作为不可变历史记录保留。'
+        return '已在触发前主动取消，未执行发送。'
       }
       return null
     })()
@@ -854,7 +871,7 @@ export function MailWorkbench({
 
       if (task.status === 'scheduled') {
         return (
-          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">
+          <span className="flex min-w-0 flex-1 items-center gap-x-4">
             <span className="flex shrink-0 flex-col items-start leading-none">
               <span className="tabular-nums text-[20px] font-bold tracking-tight text-cobalt">
                 {formatCountdown(baseTs - effectiveNowMs)}
@@ -865,23 +882,34 @@ export function MailWorkbench({
             </span>
             <span
               aria-hidden="true"
-              className="hidden h-7 w-px shrink-0 bg-black/[0.07] dark:bg-white/[0.08] sm:inline-block"
+              className="h-8 w-px shrink-0 bg-black/[0.07] dark:bg-white/[0.08]"
             />
-            <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-zinc-500 dark:text-zinc-400">
-              <span className="inline-flex items-center gap-1.5">
-                <Clock
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500"
-                />
-                <span className="text-zinc-400 dark:text-zinc-500">预约</span>
-                <span className="tabular-nums font-medium text-foreground">
-                  {formatDateTimeMs(baseTs)}
-                </span>
+            <span className="grid min-w-0 flex-1 grid-cols-[14px_2em_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1.5 text-[12px]">
+              <Clock
+                aria-hidden="true"
+                className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500"
+              />
+              <span className="whitespace-nowrap text-zinc-400 dark:text-zinc-500">
+                预约
               </span>
-              <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
-                ·
+              <span className="truncate tabular-nums font-medium text-foreground">
+                {formatDateTimeMs(baseTs)}
               </span>
-              <span>{currentlyEnabled ? 'IMAP 已就绪' : '仅发信'}</span>
+              <MailCheck
+                aria-hidden="true"
+                className={cn(
+                  'h-3.5 w-3.5',
+                  currentlyEnabled
+                    ? 'text-emerald-500 dark:text-emerald-400'
+                    : 'text-zinc-400 dark:text-zinc-500'
+                )}
+              />
+              <span className="whitespace-nowrap text-zinc-400 dark:text-zinc-500">
+                追踪
+              </span>
+              <span className="truncate text-zinc-500 dark:text-zinc-400">
+                {currentlyEnabled ? 'IMAP 已就绪' : '仅发信'}
+              </span>
             </span>
           </span>
         )
@@ -985,26 +1013,15 @@ export function MailWorkbench({
 
           <div className="flex shrink-0 items-center gap-1.5">
             {task.status === 'scheduled' && (
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className={INSPECTOR_ACTION_BTN_CLASS}
-                  onClick={() => onEditTask(task)}
-                >
-                  <Edit3 className="h-3.5 w-3.5" />
-                  编辑
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className={INSPECTOR_DANGER_BTN_CLASS}
-                  onClick={() => onRequestCancelTask(task)}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  取消预约
-                </Button>
-              </>
+              <Button
+                variant="ghost"
+                size="sm"
+                className={INSPECTOR_ACTION_BTN_CLASS}
+                onClick={() => onEditTask(task)}
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                编辑
+              </Button>
             )}
             {canRequeryImap && (
               <Button
@@ -1018,15 +1035,43 @@ export function MailWorkbench({
                 {isRequerying ? '查询中…' : '重查 IMAP'}
               </Button>
             )}
-            <Button
-              variant="ghost"
-              size="sm"
-              className={INSPECTOR_ACTION_BTN_CLASS}
-              onClick={() => onCopyTask(task)}
-            >
-              <Copy className="h-3.5 w-3.5" />
-              复制预约
-            </Button>
+            {task.status === 'failed' || task.status === 'missed' ? (
+              <Button
+                variant="cobalt"
+                size="sm"
+                onClick={() => onCopyTask(task)}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                重新预约
+              </Button>
+            ) : (
+              <Button
+                variant="ghost"
+                size="sm"
+                className={INSPECTOR_ACTION_BTN_CLASS}
+                onClick={() => onCopyTask(task)}
+              >
+                <Copy className="h-3.5 w-3.5" />
+                复制预约
+              </Button>
+            )}
+            {(task.status === 'scheduled' || canDeleteTask) && (
+              <span
+                aria-hidden="true"
+                className="mx-0.5 h-4 w-px bg-black/[0.08] dark:bg-white/[0.09]"
+              />
+            )}
+            {task.status === 'scheduled' && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className={INSPECTOR_DANGER_BTN_CLASS}
+                onClick={() => onRequestCancelTask(task)}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                取消预约
+              </Button>
+            )}
             {canDeleteTask && (
               <Button
                 variant="ghost"
@@ -1089,11 +1134,11 @@ export function MailWorkbench({
                     )}
                     <AlertTitle>
                       {task.status === 'missed'
-                        ? '已错过预约窗口（默认不补发）'
+                        ? '已错过预约窗口'
                         : task.status === 'uncertain'
-                          ? '投递结果待确认（不自动重发）'
+                          ? '投递结果待确认'
                           : task.status === 'failed'
-                            ? '投递失败（仅尝试一次）'
+                            ? '投递失败'
                             : '预约已取消'}
                     </AlertTitle>
                     <AlertDescription className="break-words">

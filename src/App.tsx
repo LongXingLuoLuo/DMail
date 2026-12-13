@@ -113,6 +113,7 @@ function matchesDraftSearch(draft: MailDraft, query: string): boolean {
 
 const THEME_CACHE_KEY = 'dmail-theme-cache'
 const SIDEBAR_COLLAPSED_KEY = 'dmail-sidebar-collapsed'
+const RECOVERED_DRAFTS_TOAST_ID = 'recovered-drafts'
 const NAV_VIEW_TITLES: Record<NavView, string> = {
   queue: '待发队列',
   drafts: '草稿箱',
@@ -484,10 +485,12 @@ function AppContent() {
   React.useEffect(() => {
     if (runtimeState !== 'ready' || announcedRecovery.current || !recoveredDraftIds.length) return
     announcedRecovery.current = true
-    toast.info(`已恢复 ${recoveredDraftIds.length} 封上次意外关闭前未保存的草稿`, {
+    toast.info(`已恢复 ${recoveredDraftIds.length} 封未保存草稿`, {
+      id: RECOVERED_DRAFTS_TOAST_ID,
       action: {
         label: '查看草稿箱',
         onClick: () => {
+          toast.dismiss(RECOVERED_DRAFTS_TOAST_ID)
           setDraftSearchQuery('')
           setSelectedDraftId(recoveredDraftIds[0])
           setActiveView('drafts')
@@ -495,6 +498,12 @@ function AppContent() {
       },
     })
   }, [runtimeState, recoveredDraftIds])
+
+  React.useEffect(() => {
+    if (activeView === 'drafts') {
+      toast.dismiss(RECOVERED_DRAFTS_TOAST_ID)
+    }
+  }, [activeView])
 
   // Subscribe to Tauri v2 backend events once ready
   React.useEffect(() => {
