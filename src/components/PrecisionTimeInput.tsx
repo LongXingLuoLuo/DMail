@@ -14,8 +14,6 @@ interface SegmentMeta {
   key: 'hours' | 'minutes' | 'seconds' | 'ms'
   maxLen: number
   max: number
-  /** Single-digit threshold above which typing one digit immediately completes & advances */
-  autoAdvanceAbove: number | null
   ariaLabel: string
   widthClass: string
 }
@@ -25,7 +23,6 @@ const SEGMENTS: readonly SegmentMeta[] = [
     key: 'hours',
     maxLen: 2,
     max: 23,
-    autoAdvanceAbove: 2,
     ariaLabel: '触发时刻：小时',
     widthClass: 'w-[22px]',
   },
@@ -33,7 +30,6 @@ const SEGMENTS: readonly SegmentMeta[] = [
     key: 'minutes',
     maxLen: 2,
     max: 59,
-    autoAdvanceAbove: 5,
     ariaLabel: '触发时刻：分钟',
     widthClass: 'w-[22px]',
   },
@@ -41,7 +37,6 @@ const SEGMENTS: readonly SegmentMeta[] = [
     key: 'seconds',
     maxLen: 2,
     max: 59,
-    autoAdvanceAbove: 5,
     ariaLabel: '触发时刻：秒',
     widthClass: 'w-[22px]',
   },
@@ -49,7 +44,6 @@ const SEGMENTS: readonly SegmentMeta[] = [
     key: 'ms',
     maxLen: 3,
     max: 999,
-    autoAdvanceAbove: null,
     ariaLabel: '触发时刻：毫秒',
     widthClass: 'w-[30px]',
   },
@@ -57,29 +51,54 @@ const SEGMENTS: readonly SegmentMeta[] = [
 
 type SegmentTuple = [string, string, string, string]
 
-function clampNum(num: number, max: number): number {
-  if (!Number.isFinite(num) || num < 0) return 0
-  return Math.min(max, Math.floor(num))
+export const PRECISION_TIME_ERROR =
+  '非法时间：小时 00–23、分钟 00–59、秒 00–59、毫秒 000–999'
+
+const TIME_STRUCTURE = /^[^:.]*:[^:.]*:[^:.]*\.[^:.]*$/
+
+function segmentError(value: string, idx: number): 'format' | 'range' | null {
+  if (!value || /\D/.test(value)) return 'format'
+  return Number(value) > SEGMENTS[idx].max ? 'range' : null
 }
 
-function padSegment(rawDigits: string, idx: number): string {
-  const meta = SEGMENTS[idx]
-  if (!rawDigits) return '0'.repeat(meta.maxLen)
-  const parsed = Number.parseInt(rawDigits, 10)
-  const clamped = clampNum(Number.isNaN(parsed) ? 0 : parsed, meta.max)
-  return String(clamped).padStart(meta.maxLen, '0')
+export function isSegmentInvalid(value: string, idx: number): boolean {
+  return segmentError(value, idx) !== null
+}
+
+function splitTimeSegments(raw: string): SegmentTuple {
+  const [hours = '', minutes = '', seconds = '', ms = ''] = raw.split(/[:.]/)
+  return [hours, minutes, seconds, ms]
+}
+
+export function validatePrecisionTime(value: string) {
+  const errors = splitTimeSegments(value).map(segmentError)
+  const invalidSegments: [boolean, boolean, boolean, boolean] = [
+    errors[0] !== null,
+    errors[1] !== null,
+    errors[2] !== null,
+    errors[3] !== null,
+  ]
+  const hasFormatError = !TIME_STRUCTURE.test(value) || errors.includes('format')
+  const hasRangeError = errors.includes('range')
+  const valid = !hasFormatError && !hasRangeError
+  return { valid, invalidSegments, hasFormatError, hasRangeError, message: valid ? null : PRECISION_TIME_ERROR }
+}
+
+function padSegment(value: string, idx: number): string {
+  return isSegmentInvalid(value, idx) ? value : value.padStart(SEGMENTS[idx].maxLen, '0')
+}
+
+function clipSegment(value: string, idx: number): string {
+  return value.trim().slice(0, SEGMENTS[idx].maxLen)
 }
 
 function parseTimeSegments(raw: string): SegmentTuple {
-  const m = /^(\d{1,2}):(\d{1,2}):(\d{1,2})(?:\.(\d{1,3}))?$/.exec(raw.trim())
-  if (!m) {
-    return ['00', '00', '00', '000']
-  }
+  const [hours, minutes, seconds, ms] = splitTimeSegments(raw.trim())
   return [
-    padSegment(m[1], 0),
-    padSegment(m[2], 1),
-    padSegment(m[3], 2),
-    padSegment(m[4] ?? '000', 3),
+    padSegment(clipSegment(hours, 0), 0),
+    padSegment(clipSegment(minutes, 1), 1),
+    padSegment(clipSegment(seconds, 2), 2),
+    padSegment(clipSegment(ms, 3), 3),
   ]
 }
 
@@ -117,21 +136,24 @@ export function PrecisionTimeInput({
 
   // Sync external controlled value changes (e.g. quick presets or dialog re-open)
   React.useEffect(() => {
-    if (lastEmittedRef.current === value) {
-      lastEmittedRef.current = null
-      return
-    }
+    const isLocalChange = lastEmittedRef.current === value
+    lastEmittedRef.current = null
+    if (isLocalChange) return
     const parsed = parseTimeSegments(value)
     draftsRef.current = parsed
     setDrafts(parsed)
   }, [value])
 
-  const emitParts = React.useCallback((nextParts: SegmentTuple) => {
+  const emitParts = React.useCallback((nextParts: SegmentTuple, rawPaste?: string) => {
     draftsRef.current = nextParts
     setDrafts(nextParts)
     const normalized = formatNormalized(nextParts)
-    lastEmittedRef.current = normalized
-    onChangeRef.current(normalized)
+    // Keep malformed separators detectable even if the four visible segments look valid.
+    const nextValue = rawPaste !== undefined && !TIME_STRUCTURE.test(rawPaste)
+      ? rawPaste
+      : normalized
+    lastEmittedRef.current = nextValue
+    onChangeRef.current(nextValue)
   }, [])
 
   const focusSegment = React.useCallback((idx: number) => {
@@ -161,10 +183,10 @@ export function PrecisionTimeInput({
       if (disabled) return
       const meta = SEGMENTS[idx]
       const current = draftsRef.current
-      const parsed = Number.parseInt(current[idx], 10)
-      const base = Number.isNaN(parsed) ? 0 : clampNum(parsed, meta.max)
       const total = meta.max + 1
-      const stepped = (base + delta + total) % total
+      const stepped = isSegmentInvalid(current[idx], idx)
+        ? delta === 1 ? 0 : meta.max
+        : (Number(current[idx]) + delta + total) % total
       const next: SegmentTuple = [...current] as SegmentTuple
       next[idx] = String(stepped).padStart(meta.maxLen, '0')
       emitParts(next)
@@ -193,48 +215,14 @@ export function PrecisionTimeInput({
   }, [disabled, stepSegment])
 
   const handleSegmentChange = (idx: number, rawInput: string) => {
-    const digitsOnly = rawInput.replace(/\D/g, '')
-    const meta = SEGMENTS[idx]
-    const next: SegmentTuple = [...draftsRef.current] as SegmentTuple
-
-    if (!digitsOnly) {
-      next[idx] = ''
-      draftsRef.current = next
-      setDrafts(next)
-      return
-    }
-
-    const clipped = digitsOnly.slice(0, meta.maxLen)
-    const numeric = Number.parseInt(clipped, 10)
-
-    // Single-digit smart completion when no valid 2-digit number can start with this digit
-    if (
-      clipped.length === 1 &&
-      meta.autoAdvanceAbove !== null &&
-      numeric > meta.autoAdvanceAbove
-    ) {
-      next[idx] = String(numeric).padStart(meta.maxLen, '0')
-      emitParts(next)
-      if (idx < SEGMENTS.length - 1) {
-        focusSegment(idx + 1)
-      }
-      return
-    }
-
-    // Full segment length entered -> clamp, pad, emit, and auto-advance to next segment
-    if (clipped.length >= meta.maxLen) {
-      const clamped = clampNum(numeric, meta.max)
-      next[idx] = String(clamped).padStart(meta.maxLen, '0')
-      emitParts(next)
-      if (idx < SEGMENTS.length - 1) {
-        focusSegment(idx + 1)
-      }
-      return
-    }
-
-    // Partial input (e.g. '1' or '2' in HH, '0'..'5' in mm/ss, or 1-2 digits in ms)
+    const clipped = clipSegment(rawInput, idx)
+    const complete = clipped.length === SEGMENTS[idx].maxLen && !isSegmentInvalid(clipped, idx)
+    const next: SegmentTuple = [...draftsRef.current]
     next[idx] = clipped
     emitParts(next)
+    if (complete && idx < SEGMENTS.length - 1) {
+      focusSegment(idx + 1)
+    }
   }
 
   const handleSegmentKeyDown = (
@@ -308,35 +296,22 @@ export function PrecisionTimeInput({
     e: React.ClipboardEvent<HTMLInputElement>
   ) => {
     const pasted = e.clipboardData.getData('text').trim()
-    if (!pasted) return
+    e.preventDefault()
 
-    // Match full or partial time strings like "14:30:00.000", "9:5:3", "14:30"
-    const fullMatch = /(\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:\.(\d{1,3}))?)?/.exec(
-      pasted
-    )
-    if (fullMatch) {
-      e.preventDefault()
-      const next: SegmentTuple = [
-        padSegment(fullMatch[1], 0),
-        padSegment(fullMatch[2], 1),
-        padSegment(fullMatch[3] ?? '00', 2),
-        padSegment(fullMatch[4] ?? '000', 3),
-      ]
-      emitParts(next)
-      focusSegment(SEGMENTS.length - 1)
+    if (pasted.includes(':')) {
+      const next = parseTimeSegments(pasted)
+      emitParts(next, pasted)
+      if (validatePrecisionTime(pasted).valid) {
+        focusSegment(SEGMENTS.length - 1)
+      }
       return
     }
 
-    // Otherwise extract digits and populate current segment
-    const digits = pasted.replace(/\D/g, '')
-    if (digits) {
-      e.preventDefault()
-      const next: SegmentTuple = [...draftsRef.current] as SegmentTuple
-      next[idx] = padSegment(digits.slice(0, SEGMENTS[idx].maxLen), idx)
-      emitParts(next)
-      if (idx < SEGMENTS.length - 1) {
-        focusSegment(idx + 1)
-      }
+    const next: SegmentTuple = [...draftsRef.current]
+    next[idx] = padSegment(clipSegment(pasted, idx), idx)
+    emitParts(next)
+    if (!isSegmentInvalid(next[idx], idx) && idx < SEGMENTS.length - 1) {
+      focusSegment(idx + 1)
     }
   }
 
@@ -355,58 +330,64 @@ export function PrecisionTimeInput({
         aria-hidden="true"
         className="mr-1 h-3.5 w-3.5 shrink-0 text-muted-foreground"
       />
-      {SEGMENTS.map((seg, idx) => (
-        <React.Fragment key={seg.key}>
-          <input
-            ref={(node) => {
-              inputRefs.current[idx] = node
-            }}
-            type="text"
-            inputMode="numeric"
-            autoComplete="off"
-            spellCheck={false}
-            disabled={disabled}
-            aria-label={seg.ariaLabel}
-            aria-invalid={ariaInvalid}
-            value={drafts[idx]}
-            placeholder={'0'.repeat(seg.maxLen)}
-            onFocus={(e) => {
-              const target = e.currentTarget
-              requestAnimationFrame(() => {
-                target.select()
-              })
-            }}
-            onClick={(e) => {
-              e.currentTarget.select()
-            }}
-            onBlur={() => commitSegment(idx)}
-            onChange={(e) => handleSegmentChange(idx, e.target.value)}
-            onKeyDown={(e) => handleSegmentKeyDown(idx, e)}
-            onPaste={(e) => handleSegmentPaste(idx, e)}
-            className={cn(
-              'h-6 rounded-[4px] bg-transparent text-center tabular-mono text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/55',
-              'hover:bg-accent/60 focus:bg-info-subtle focus:text-info-foreground selection:bg-info-subtle selection:text-info-foreground',
-              'disabled:cursor-not-allowed disabled:opacity-50',
-              seg.widthClass
-            )}
-          />
-          {idx === 0 || idx === 1 ? (
-            <span
-              aria-hidden="true"
-              className="select-none text-muted-foreground/75"
-            >
-              :
-            </span>
-          ) : idx === 2 ? (
-            <span
-              aria-hidden="true"
-              className="select-none text-muted-foreground/75"
-            >
-              .
-            </span>
-          ) : null}
-        </React.Fragment>
-      ))}
+      {SEGMENTS.map((seg, idx) => {
+        const segInvalid = isSegmentInvalid(drafts[idx], idx)
+        return (
+          <React.Fragment key={seg.key}>
+            <input
+              ref={(node) => {
+                inputRefs.current[idx] = node
+              }}
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={disabled}
+              aria-label={seg.ariaLabel}
+              aria-invalid={Boolean(ariaInvalid || segInvalid)}
+              value={drafts[idx]}
+              placeholder={'0'.repeat(seg.maxLen)}
+              onFocus={(e) => {
+                const target = e.currentTarget
+                requestAnimationFrame(() => {
+                  target.select()
+                })
+              }}
+              onClick={(e) => {
+                e.currentTarget.select()
+              }}
+              onBlur={() => commitSegment(idx)}
+              onChange={(e) => handleSegmentChange(idx, e.target.value)}
+              onKeyDown={(e) => handleSegmentKeyDown(idx, e)}
+              onPaste={(e) => handleSegmentPaste(idx, e)}
+              className={cn(
+                'h-6 rounded-[4px] bg-transparent text-center tabular-mono text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/55',
+                segInvalid
+                  ? 'bg-danger-subtle text-danger-foreground focus:bg-danger-subtle focus:text-danger-foreground'
+                  : 'hover:bg-accent/60 focus:bg-info-subtle focus:text-info-foreground',
+                'selection:bg-info-subtle selection:text-info-foreground',
+                'disabled:cursor-not-allowed disabled:opacity-50',
+                seg.widthClass
+              )}
+            />
+            {idx === 0 || idx === 1 ? (
+              <span
+                aria-hidden="true"
+                className="select-none text-muted-foreground/75"
+              >
+                :
+              </span>
+            ) : idx === 2 ? (
+              <span
+                aria-hidden="true"
+                className="select-none text-muted-foreground/75"
+              >
+                .
+              </span>
+            ) : null}
+          </React.Fragment>
+        )
+      })}
     </div>
   )
 }

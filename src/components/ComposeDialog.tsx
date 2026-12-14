@@ -69,7 +69,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { PrecisionTimeInput } from '@/components/PrecisionTimeInput'
+import { PRECISION_TIME_ERROR, PrecisionTimeInput, validatePrecisionTime } from '@/components/PrecisionTimeInput'
 import { RecipientCombobox } from '@/components/RecipientCombobox'
 import { useNow } from '@/hooks/useNow'
 import {
@@ -504,9 +504,10 @@ export function ComposeDialog({
     return new Date(y, mo - 1, d)
   }, [todayDateStr])
 
+  const timeValidation = React.useMemo(() => validatePrecisionTime(timeMsStr), [timeMsStr])
   const parsedScheduledAt = React.useMemo(
-    () => parseDateAndTimeMs(dateStr, timeMsStr),
-    [dateStr, timeMsStr]
+    () => timeValidation.valid ? parseDateAndTimeMs(dateStr, timeMsStr) : null,
+    [dateStr, timeMsStr, timeValidation.valid]
   )
 
   const originalDraftTimeExpired =
@@ -579,26 +580,28 @@ export function ComposeDialog({
     setIsDirty(false)
   }, [])
 
+  const scheduledTimeInputError = !dateStr.trim()
+    ? '请先选择预约日期'
+    : timeValidation.message ?? (parsedScheduledAt === null ? PRECISION_TIME_ERROR : null)
+  const scheduledTimeTooSoon = '预约时刻必须晚于当前系统时间，请调整预设或时间'
+
   const timeValidationError = React.useMemo(() => {
     if (sendMode !== 'scheduled') return null
-    if (!dateStr.trim()) {
-      return '请先选择预约日期'
-    }
-    if (parsedScheduledAt === null) {
-      return '时间格式需为 HH:mm:ss.SSS（例如 14:30:00.000）'
-    }
-    if (parsedScheduledAt <= liveNowMs + 1000) {
-      return '预约时刻必须晚于当前系统时间，请调整预设或时间'
+    if (scheduledTimeInputError) return scheduledTimeInputError
+    if (parsedScheduledAt !== null && parsedScheduledAt <= liveNowMs + 1000) {
+      return scheduledTimeTooSoon
     }
     return null
-  }, [sendMode, dateStr, parsedScheduledAt, liveNowMs])
+  }, [sendMode, scheduledTimeInputError, parsedScheduledAt, liveNowMs, scheduledTimeTooSoon])
 
   const timeValidationShortLabel = React.useMemo(() => {
     if (!timeValidationError) return null
     if (!dateStr.trim()) return '请选择日期'
+    if (timeValidation.hasFormatError) return '时间格式无效'
+    if (timeValidation.hasRangeError) return '时间超出范围'
     if (parsedScheduledAt === null) return '时间格式无效'
     return '需晚于当前时间'
-  }, [timeValidationError, dateStr, parsedScheduledAt])
+  }, [timeValidationError, dateStr, parsedScheduledAt, timeValidation])
 
   const recipientSaved = React.useMemo(
     () =>
@@ -1105,12 +1108,12 @@ export function ComposeDialog({
       }
       const effectiveMode: TaskMode = forceCreateNew ? 'scheduled' : sendMode
       if (effectiveMode === 'scheduled') {
-        if (parsedScheduledAt === null) {
-          setSubmitError('请按 HH:mm:ss.SSS 格式填写有效的预约时间')
+        if (scheduledTimeInputError || parsedScheduledAt === null) {
+          setSubmitError(scheduledTimeInputError ?? PRECISION_TIME_ERROR)
           return
         }
         if (parsedScheduledAt <= Date.now() + 1000) {
-          setSubmitError('预约时刻已过期或过于接近当前时间，请重新选择未来时刻')
+          setSubmitError(scheduledTimeTooSoon)
           return
         }
       }
@@ -1161,6 +1164,8 @@ export function ComposeDialog({
       attachmentBlockingError,
       sendMode,
       parsedScheduledAt,
+      scheduledTimeInputError,
+      scheduledTimeTooSoon,
       isEditing,
       request,
       tasks,
@@ -1316,7 +1321,7 @@ export function ComposeDialog({
                         type="button"
                         size="xs"
                         variant="outline"
-                        disabled={submitting || inspectingAttachments}
+                        disabled={submitting || inspectingAttachments || Boolean(scheduledTimeInputError || timeValidationError)}
                         onClick={() => void handleSubmit(true)}
                       >
                         改存为新预约
