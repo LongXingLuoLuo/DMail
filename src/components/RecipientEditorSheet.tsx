@@ -32,6 +32,7 @@ import {
   maskTextEmails,
   usePrivacy
 } from '@/lib/privacy'
+import { cn } from '@/lib/utils'
 import type {
   ImapSecurity,
   ImapTestInput,
@@ -40,6 +41,7 @@ import type {
   RecipientRecord
 } from '@/types/dmail'
 import {
+  AlertTriangle,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -63,6 +65,50 @@ interface RecipientFormState {
   imapUsername: string
   hasImapPassword: boolean
   newPassword: string
+}
+
+const fieldIds = {
+  email: 'rec-email',
+  imapHost: 'imap-host',
+  imapPort: 'imap-port',
+  imapUsername: 'imap-user',
+  imapPassword: 'imap-password',
+} as const
+
+type RecipientField = keyof typeof fieldIds
+type FieldErrors = Partial<Record<RecipientField, string>>
+
+const fieldErrorClass = 'border-danger/60 focus-visible:border-danger focus-visible:ring-danger/30 dark:border-danger/60 dark:focus-visible:border-danger'
+
+function FieldError({ id, message }: { id: string; message?: string }) {
+  return message && (
+    <p id={id} role="alert" className="flex items-center gap-1.5 text-[11px] font-medium text-danger-foreground">
+      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger" aria-hidden="true" />
+      <span>{message}</span>
+    </p>
+  )
+}
+
+function validateImap(form: RecipientFormState, errors: FieldErrors) {
+  const rawPort = form.imapPort.trim()
+  const port = Number(rawPort)
+  if (!form.imapHost.trim()) {
+    errors.imapHost = '请填写 IMAP 服务器地址'
+  }
+  if (!rawPort) {
+    errors.imapPort = '请填写 IMAP 端口'
+  } else if (!/^\d{1,5}$/.test(rawPort)) {
+    errors.imapPort = '请输入有效的 IMAP 端口（1–65535）'
+  } else if (port < 1 || port > 65535) {
+    errors.imapPort = 'IMAP 端口需在 1–65535 之间'
+  }
+  if (!form.imapUsername.trim()) {
+    errors.imapUsername = '请填写 IMAP 登录账号'
+  }
+  if (!form.hasImapPassword && !form.newPassword.trim()) {
+    errors.imapPassword = '请填写独立密码或授权码'
+  }
+  return port
 }
 
 interface RecipientEditorSheetProps {
@@ -92,6 +138,9 @@ export function RecipientEditorSheet({
   const setRecipientSheetOpen = onOpenChange
   const [savingRecipient, setSavingRecipient] = React.useState(false)
   const [showImapPassword, setShowImapPassword] = React.useState(false)
+  const [fieldErrors, setFieldErrors] = React.useState<FieldErrors>({})
+  const formRef = React.useRef<HTMLFormElement>(null)
+  const invalidFieldToFocus = React.useRef<RecipientField | undefined>(undefined)
   const [recipientForm, setRecipientForm] = React.useState<RecipientFormState>({
     email: '',
     label: '',
@@ -116,6 +165,8 @@ export function RecipientEditorSheet({
   }, [])
 
   React.useEffect(() => {
+    setFieldErrors({})
+    invalidFieldToFocus.current = undefined
     if (!open) return
     const existing = recipient
     const email = existing?.email ?? prefillEmail
@@ -136,14 +187,52 @@ export function RecipientEditorSheet({
     invalidateImapTest()
     return invalidateImapTest
   }, [open, recipient, prefillEmail, prefillLabel, forceEnableImap, invalidateImapTest])
+
+  React.useLayoutEffect(() => {
+    const field = invalidFieldToFocus.current
+    invalidFieldToFocus.current = undefined
+    if (open && field && fieldErrors[field]) {
+      formRef.current?.querySelector<HTMLInputElement>(`#${fieldIds[field]}`)?.focus()
+    }
+  }, [fieldErrors, open])
+
+  const showFieldErrors = (errors: FieldErrors, imapOnly = false) => {
+    const firstField = (Object.keys(fieldIds) as RecipientField[]).find(
+      (field) => errors[field]
+    )
+    invalidFieldToFocus.current = firstField
+    setFieldErrors(imapOnly ? { ...errors, email: fieldErrors.email } : errors)
+    return Boolean(firstField)
+  }
+
+  const clearFieldErrors = (...fields: RecipientField[]) => {
+    setFieldErrors((prev) => {
+      if (!fields.some((field) => prev[field])) return prev
+      const next = { ...prev }
+      for (const field of fields) delete next[field]
+      return next
+    })
+  }
+
+  const getErrorId = (field: RecipientField) => `recipient-${fieldIds[field]}-error`
+
+  const fieldErrorProps = (field: RecipientField) => ({
+    'aria-invalid': Boolean(fieldErrors[field]),
+    'aria-describedby': fieldErrors[field] ? getErrorId(field) : undefined,
+  })
+
   const handleRecipientEmailChange = (nextEmail: string) => {
     const preset = getImapPresetForEmail(nextEmail)
+    const prevPreset = getImapPresetForEmail(recipientForm.email)
+    const shouldAutoHost =
+      !recipientForm.imapHost || (prevPreset && recipientForm.imapHost === prevPreset.host)
+    const shouldAutoUser =
+      !recipientForm.imapUsername || recipientForm.imapUsername === recipientForm.email
+    const changedFields: RecipientField[] = ['email']
+    if (preset && shouldAutoHost) changedFields.push('imapHost', 'imapPort')
+    if (shouldAutoUser) changedFields.push('imapUsername')
+    clearFieldErrors(...changedFields)
     setRecipientForm((prev) => {
-      const prevPreset = getImapPresetForEmail(prev.email)
-      const shouldAutoHost =
-        !prev.imapHost || (prevPreset && prev.imapHost === prevPreset.host)
-      const shouldAutoUser =
-        !prev.imapUsername || prev.imapUsername === prev.email
       return {
         ...prev,
         email: nextEmail,
@@ -158,6 +247,7 @@ export function RecipientEditorSheet({
   }
 
   const handleToggleImapInSheet = (enabled: boolean) => {
+    if (!enabled) clearFieldErrors('imapHost', 'imapPort', 'imapUsername', 'imapPassword')
     setRecipientForm((prev) => {
       if (!enabled) return { ...prev, imapEnabled: false }
       const preset = getImapPresetForEmail(prev.email)
@@ -176,6 +266,8 @@ export function RecipientEditorSheet({
   const applyDomainTemplate = () => {
     const preset = getImapPresetForEmail(recipientForm.email)
     if (!preset) return
+    clearFieldErrors('imapHost', 'imapPort')
+    if (!recipientForm.imapUsername) clearFieldErrors('imapUsername')
     setRecipientForm((prev) => ({
       ...prev,
       imapHost: preset.host,
@@ -187,35 +279,10 @@ export function RecipientEditorSheet({
     toast.success(`已应用 ${preset.provider} IMAP 模板`)
   }
 
-  const parseOptionalPort = (raw: string, label: string): number | undefined | null => {
-    const trimmed = raw.trim()
-    if (!trimmed) return undefined
-    if (!/^\d{1,5}$/.test(trimmed)) {
-      toast.error(`请输入有效的${label}（1–65535）`)
-      return null
-    }
-    const num = Number(trimmed)
-    if (num < 1 || num > 65535) {
-      toast.error(`${label}范围需在 1–65535 之间`)
-      return null
-    }
-    return num
-  }
-
   const runSheetImapTest = async () => {
-    if (!recipientForm.imapHost.trim() || !recipientForm.imapUsername.trim()) {
-      toast.error('请先填写 IMAP 服务器与登录账号')
-      return
-    }
-    const parsedPort = parseOptionalPort(recipientForm.imapPort, 'IMAP 端口')
-    if (parsedPort === null || parsedPort === undefined) {
-      toast.error('请输入有效的 IMAP 端口号（如 993）')
-      return
-    }
-    if (!recipientForm.hasImapPassword && !recipientForm.newPassword.trim()) {
-      toast.error('首次启用 IMAP 请输入独立密码或授权码')
-      return
-    }
+    const errors: FieldErrors = {}
+    const parsedPort = validateImap(recipientForm, errors)
+    if (showFieldErrors(errors, true)) return
     const reqId = ++imapTestReqIdRef.current
     setImapTesting(true)
     setImapTestResult(null)
@@ -241,41 +308,22 @@ export function RecipientEditorSheet({
 
   const handleRecipientSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!isValidEmail(recipientForm.email)) {
-      toast.error('请输入有效的收件邮箱地址')
-      return
-    }
-    const duplicated = recipients.some(
-      (r) =>
-        r.id !== recipientForm.id &&
+    const errors: FieldErrors = {}
+    const emailInput = formRef.current?.querySelector<HTMLInputElement>(`#${fieldIds.email}`)
+    if (!recipientForm.email.trim()) {
+      errors.email = '请填写收件邮箱地址'
+    } else if (!isValidEmail(recipientForm.email) || emailInput?.validity.typeMismatch) {
+      errors.email = '请输入有效的收件邮箱地址'
+    } else if (recipients.some(
+      (r) => r.id !== recipientForm.id &&
         normalizeEmail(r.email) === normalizeEmail(recipientForm.email)
-    )
-    if (duplicated) {
-      toast.error('该收件人邮箱已在常用列表中')
-      return
+    )) {
+      errors.email = '该收件人邮箱已在常用列表中'
     }
-
-    let parsedImapPort: number | undefined
-    if (recipientForm.imapEnabled) {
-      if (!recipientForm.imapHost.trim()) {
-        toast.error('启用 IMAP 追踪时需填写 IMAP 服务器地址')
-        return
-      }
-      const p = parseOptionalPort(recipientForm.imapPort, 'IMAP 端口')
-      if (p === null || p === undefined) {
-        toast.error('请输入有效的 IMAP 端口号（如 993）')
-        return
-      }
-      parsedImapPort = p
-      if (!recipientForm.imapUsername.trim()) {
-        toast.error('启用 IMAP 追踪时需填写 IMAP 登录账号')
-        return
-      }
-      if (!recipientForm.hasImapPassword && !recipientForm.newPassword.trim()) {
-        toast.error('请填写 IMAP 独立密码或授权码（将存入 Windows 凭据）')
-        return
-      }
-    }
+    const parsedImapPort = recipientForm.imapEnabled
+      ? validateImap(recipientForm, errors)
+      : undefined
+    if (showFieldErrors(errors)) return
 
     setSavingRecipient(true)
     try {
@@ -335,6 +383,8 @@ export function RecipientEditorSheet({
         </SheetHeader>
 
         <form
+          ref={formRef}
+          noValidate
           onSubmit={(e) => void handleRecipientSubmit(e)}
           className="flex min-h-0 flex-1 flex-col"
         >
@@ -342,14 +392,16 @@ export function RecipientEditorSheet({
             <div className="space-y-1.5">
               <Label htmlFor="rec-email">收件邮箱 *</Label>
               <Input
-                id="rec-email"
+                id={fieldIds.email}
                 type="email"
-                required
+                aria-required="true"
+                {...fieldErrorProps('email')}
                 value={recipientForm.email}
                 onChange={(e) => handleRecipientEmailChange(e.target.value)}
                 placeholder="例如 chen.ming@qq.com"
-                className="text-xs"
+                className={cn('text-xs', fieldErrors.email && fieldErrorClass)}
               />
+              <FieldError id={getErrorId('email')} message={fieldErrors.email} />
             </div>
 
             <div className="space-y-1.5">
@@ -408,9 +460,12 @@ export function RecipientEditorSheet({
                     <div className="space-y-1.5">
                       <Label htmlFor="imap-host">IMAP 服务器 *</Label>
                       <Input
-                        id="imap-host"
+                        id={fieldIds.imapHost}
+                        aria-required="true"
+                        {...fieldErrorProps('imapHost')}
                         value={recipientForm.imapHost}
                         onChange={(e) => {
+                          clearFieldErrors('imapHost')
                           setRecipientForm((prev) => ({
                             ...prev,
                             imapHost: e.target.value,
@@ -418,16 +473,20 @@ export function RecipientEditorSheet({
                           invalidateImapTest()
                         }}
                         placeholder="imap.qq.com"
-                        className="text-xs"
+                        className={cn('text-xs', fieldErrors.imapHost && fieldErrorClass)}
                       />
+                      <FieldError id={getErrorId('imapHost')} message={fieldErrors.imapHost} />
                     </div>
                     <div className="space-y-1.5">
                       <Label htmlFor="imap-port">端口 *</Label>
                       <Input
-                        id="imap-port"
+                        id={fieldIds.imapPort}
+                        aria-required="true"
+                        {...fieldErrorProps('imapPort')}
                         inputMode="numeric"
                         value={recipientForm.imapPort}
                         onChange={(e) => {
+                          clearFieldErrors('imapPort')
                           setRecipientForm((prev) => ({
                             ...prev,
                             imapPort: e.target.value,
@@ -435,8 +494,9 @@ export function RecipientEditorSheet({
                           invalidateImapTest()
                         }}
                         placeholder="993"
-                        className="tabular-nums text-xs"
+                        className={cn('tabular-nums text-xs', fieldErrors.imapPort && fieldErrorClass)}
                       />
+                      <FieldError id={getErrorId('imapPort')} message={fieldErrors.imapPort} />
                     </div>
                   </div>
 
@@ -447,6 +507,7 @@ export function RecipientEditorSheet({
                         value={recipientForm.imapSecurity}
                         onValueChange={(v) => {
                           const sec = v as ImapSecurity
+                          clearFieldErrors('imapPort')
                           setRecipientForm((prev) => ({
                             ...prev,
                             imapSecurity: sec,
@@ -468,9 +529,12 @@ export function RecipientEditorSheet({
                     <div className="space-y-1.5">
                       <Label htmlFor="imap-user">IMAP 登录账号 *</Label>
                       <Input
-                        id="imap-user"
+                        id={fieldIds.imapUsername}
+                        aria-required="true"
+                        {...fieldErrorProps('imapUsername')}
                         value={recipientForm.imapUsername}
                         onChange={(e) => {
+                          clearFieldErrors('imapUsername')
                           setRecipientForm((prev) => ({
                             ...prev,
                             imapUsername: e.target.value,
@@ -478,8 +542,9 @@ export function RecipientEditorSheet({
                           invalidateImapTest()
                         }}
                         placeholder="通常为收件邮箱"
-                        className="text-xs"
+                        className={cn('text-xs', fieldErrors.imapUsername && fieldErrorClass)}
                       />
+                      <FieldError id={getErrorId('imapUsername')} message={fieldErrors.imapUsername} />
                     </div>
                   </div>
 
@@ -497,11 +562,14 @@ export function RecipientEditorSheet({
                     </div>
                     <div className="relative">
                       <Input
-                        id="imap-password"
+                        id={fieldIds.imapPassword}
+                        aria-required={!recipientForm.hasImapPassword}
+                        {...fieldErrorProps('imapPassword')}
                         type={showImapPassword ? 'text' : 'password'}
                         autoComplete="new-password"
                         value={recipientForm.newPassword}
                         onChange={(e) => {
+                          clearFieldErrors('imapPassword')
                           setRecipientForm((prev) => ({
                             ...prev,
                             newPassword: e.target.value,
@@ -513,7 +581,7 @@ export function RecipientEditorSheet({
                             ? '已安全保存，留空则保持原密码不变'
                             : '输入 IMAP 授权码或应用专用密码'
                         }
-                        className="pr-8 text-xs"
+                        className={cn('pr-8 text-xs', fieldErrors.imapPassword && fieldErrorClass)}
                       />
                       <button
                         type="button"
@@ -528,6 +596,7 @@ export function RecipientEditorSheet({
                         )}
                       </button>
                     </div>
+                    <FieldError id={getErrorId('imapPassword')} message={fieldErrors.imapPassword} />
                     <p className="text-[11px] text-muted-foreground">
                       编辑时不回显明文密码，仅在输入新密码时覆盖更新系统凭据。
                     </p>

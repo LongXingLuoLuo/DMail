@@ -98,6 +98,18 @@ interface SenderFormState {
   newPassword: string
 }
 
+type SenderFormErrorField =
+  | 'email'
+  | 'smtpHost'
+  | 'smtpPort'
+  | 'smtpUsername'
+  | 'smtpPassword'
+
+type SenderFormErrors = Partial<Record<SenderFormErrorField, string>>
+
+const INPUT_ERROR_CLASS =
+  'border-danger/60 focus-visible:border-danger focus-visible:ring-danger/30'
+
 interface SendersPanelProps {
   senders: SenderRecord[]
   senderSheetIntent: SenderSheetIntent | null
@@ -155,7 +167,49 @@ export function SendersPanel({
     React.useState<SenderRecord | null>(null)
   const [deletingSender, setDeletingSender] = React.useState(false)
   const [deleteSenderError, setDeleteSenderError] = React.useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = React.useState<SenderFormErrors>({})
+  const invalidFieldsToFocus = React.useRef<SenderFormErrors | null>(null)
+  const emailInputRef = React.useRef<HTMLInputElement>(null)
+  const smtpHostInputRef = React.useRef<HTMLInputElement>(null)
+  const smtpPortInputRef = React.useRef<HTMLInputElement>(null)
+  const smtpUsernameInputRef = React.useRef<HTMLInputElement>(null)
+  const smtpPasswordInputRef = React.useRef<HTMLInputElement>(null)
   const smtpTestReqIdRef = React.useRef(0)
+
+  const clearFieldErrors = React.useCallback((...fields: SenderFormErrorField[]) => {
+    setFieldErrors((prev) => {
+      let changed = false
+      const next = { ...prev }
+      for (const field of fields) {
+        if (next[field] !== undefined) {
+          delete next[field]
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [])
+
+  React.useLayoutEffect(() => {
+    const errors = invalidFieldsToFocus.current
+    invalidFieldsToFocus.current = null
+    if (!senderSheetOpen || !errors) return
+
+    const order: Array<[SenderFormErrorField, React.RefObject<HTMLInputElement | null>]> = [
+      ['email', emailInputRef],
+      ['smtpHost', smtpHostInputRef],
+      ['smtpPort', smtpPortInputRef],
+      ['smtpUsername', smtpUsernameInputRef],
+      ['smtpPassword', smtpPasswordInputRef],
+    ]
+    for (const [field, ref] of order) {
+      if (errors[field] && fieldErrors[field]) {
+        ref.current?.focus()
+        break
+      }
+    }
+  }, [fieldErrors, senderSheetOpen])
+
   const invalidateSmtpTest = React.useCallback(() => {
     smtpTestReqIdRef.current += 1
     setSenderSmtpTesting(false)
@@ -194,6 +248,7 @@ export function SendersPanel({
       })
       setSenderAdvancedOpen(false)
     }
+    setFieldErrors({})
     setShowSmtpPassword(false)
     invalidateSmtpTest()
     setSenderSheetOpen(true)
@@ -207,14 +262,30 @@ export function SendersPanel({
 
   const handleSenderEmailChange = (nextEmail: string) => {
     const preset = getSmtpPresetForEmail(nextEmail)
+    const prevPreset = getSmtpPresetForEmail(senderForm.email)
+    const trimmedPrevHost = senderForm.smtpHost.trim()
+    const willAutoHost =
+      !trimmedPrevHost || (Boolean(prevPreset) && trimmedPrevHost === prevPreset!.host)
+    const trimmedPrevUser = senderForm.smtpUsername.trim()
+    const willAutoUser =
+      !trimmedPrevUser || trimmedPrevUser === senderForm.email.trim()
+    const fieldsToClear: SenderFormErrorField[] = ['email']
+    if (preset && willAutoHost) {
+      fieldsToClear.push('smtpHost', 'smtpPort')
+    }
+    if (willAutoUser && nextEmail.trim()) {
+      fieldsToClear.push('smtpUsername')
+    }
+
     setSenderForm((prev) => {
-      const prevPreset = getSmtpPresetForEmail(prev.email)
-      const trimmedPrevHost = prev.smtpHost.trim()
+      const currentPrevPreset = getSmtpPresetForEmail(prev.email)
+      const currentTrimmedPrevHost = prev.smtpHost.trim()
       const shouldAutoHost =
-        !trimmedPrevHost || (Boolean(prevPreset) && trimmedPrevHost === prevPreset!.host)
-      const trimmedPrevUser = prev.smtpUsername.trim()
+        !currentTrimmedPrevHost ||
+        (Boolean(currentPrevPreset) && currentTrimmedPrevHost === currentPrevPreset!.host)
+      const currentTrimmedPrevUser = prev.smtpUsername.trim()
       const shouldAutoUser =
-        !trimmedPrevUser || trimmedPrevUser === prev.email.trim()
+        !currentTrimmedPrevUser || currentTrimmedPrevUser === prev.email.trim()
       return {
         ...prev,
         email: nextEmail,
@@ -225,6 +296,7 @@ export function SendersPanel({
         smtpUsername: shouldAutoUser ? nextEmail.trim() : prev.smtpUsername,
       }
     })
+    clearFieldErrors(...fieldsToClear)
     invalidateSmtpTest()
   }
 
@@ -238,50 +310,53 @@ export function SendersPanel({
       smtpSecurity: preset.security,
       smtpUsername: prev.email.trim() || prev.smtpUsername.trim(),
     }))
+    clearFieldErrors('smtpHost', 'smtpPort', 'smtpUsername')
     invalidateSmtpTest()
     toast.success(`已应用 ${preset.label} SMTP 模板`)
   }
 
   const handleSenderSecurityChange = (nextSec: SmtpSecurity) => {
-    setSenderForm((prev) => {
-      const prevDefaultPort = String(getDefaultSmtpPort(prev.smtpSecurity))
-      const trimmedPort = prev.smtpPort.trim()
-      const shouldSyncPort = !trimmedPort || trimmedPort === prevDefaultPort
-      return {
-        ...prev,
-        smtpSecurity: nextSec,
-        smtpPort: shouldSyncPort
-          ? String(getDefaultSmtpPort(nextSec))
-          : prev.smtpPort,
-      }
-    })
+    const prevDefaultPort = String(getDefaultSmtpPort(senderForm.smtpSecurity))
+    const trimmedPort = senderForm.smtpPort.trim()
+    const nextPort = !trimmedPort || trimmedPort === prevDefaultPort
+      ? String(getDefaultSmtpPort(nextSec))
+      : senderForm.smtpPort
+    setSenderForm((prev) => ({ ...prev, smtpSecurity: nextSec, smtpPort: nextPort }))
+    if (nextPort !== senderForm.smtpPort) clearFieldErrors('smtpPort')
     invalidateSmtpTest()
   }
 
   const runSheetSenderSmtpTest = async () => {
     const host = senderForm.smtpHost.trim()
     const username = senderForm.smtpUsername.trim()
+    const portResult = parsePortField(senderForm.smtpPort)
+    const errors: SenderFormErrors = {}
+
     if (!host) {
-      toast.error('请先填写 SMTP 服务器主机')
-      return
+      errors.smtpHost = '请先填写 SMTP 服务器主机'
     }
-    const parsedPort = parseOptionalPort(senderForm.smtpPort, 'SMTP 端口')
-    if (parsedPort === null || parsedPort === undefined) {
-      toast.error('请输入有效的 SMTP 端口号（1–65535）')
-      return
+    if (portResult.error) {
+      errors.smtpPort = portResult.error
     }
     if (!username) {
-      toast.error('请先填写 SMTP 登录账号')
-      return
+      errors.smtpUsername = '请先填写 SMTP 登录账号'
     }
     if (needsPasswordAfterEndpointChange) {
-      toast.error('已修改连接端点或登录账号，请重新输入密码/授权码后再测试')
+      errors.smtpPassword = '已修改连接端点或登录账号，请重新输入密码/授权码后再测试'
+    } else if (!senderForm.hasSmtpPassword && !senderForm.newPassword.trim()) {
+      errors.smtpPassword = '首次配置认证 SMTP 请输入邮箱授权码或密码'
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors((prev) => ({
+        ...(prev.email ? { email: prev.email } : {}),
+        ...errors,
+      }))
+      invalidFieldsToFocus.current = errors
       return
     }
-    if (!senderForm.hasSmtpPassword && !senderForm.newPassword.trim()) {
-      toast.error('首次配置认证 SMTP 请输入邮箱授权码或密码')
-      return
-    }
+
+    clearFieldErrors('smtpHost', 'smtpPort', 'smtpUsername', 'smtpPassword')
 
     const reqId = ++smtpTestReqIdRef.current
     setSenderSmtpTesting(true)
@@ -290,7 +365,7 @@ export function SendersPanel({
       const res = await onTestSenderSmtp({
         senderId: senderForm.id,
         host,
-        port: parsedPort,
+        port: portResult.port!,
         security: senderForm.smtpSecurity,
         username,
         password: senderForm.newPassword.trim() || undefined,
@@ -351,60 +426,65 @@ export function SendersPanel({
 
   const handleSenderSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!isValidEmail(senderForm.email)) {
-      toast.error('请输入有效的发件人邮箱地址')
-      return
-    }
-    const duplicated = senders.some(
-      (s) =>
-        s.id !== senderForm.id &&
-        normalizeEmail(s.email) === normalizeEmail(senderForm.email)
-    )
-    if (duplicated) {
-      toast.error('该发件人邮箱已存在')
-      return
+    const errors: SenderFormErrors = {}
+    const trimmedEmail = senderForm.email.trim()
+    if (!trimmedEmail) {
+      errors.email = '请填写发件人邮箱地址'
+    } else if (!isValidEmail(trimmedEmail) || Boolean(emailInputRef.current?.validity.typeMismatch)) {
+      errors.email = '请输入有效的发件人邮箱地址'
+    } else {
+      const duplicated = senders.some(
+        (s) =>
+          s.id !== senderForm.id &&
+          normalizeEmail(s.email) === normalizeEmail(trimmedEmail)
+      )
+      if (duplicated) {
+        errors.email = '该发件人邮箱已存在'
+      }
     }
 
     const smtpHost = senderForm.smtpHost.trim()
     const smtpUsername = senderForm.smtpUsername.trim()
+    const portResult = parsePortField(senderForm.smtpPort)
+
     if (!smtpHost) {
-      toast.error('请填写 SMTP 服务器主机')
-      return
+      errors.smtpHost = '请填写 SMTP 服务器主机'
     }
-    const smtpPort = parseOptionalPort(senderForm.smtpPort, 'SMTP 端口')
-    if (smtpPort === null) return
-    if (smtpPort === undefined) {
-      toast.error('请填写 SMTP 端口')
-      return
+    if (portResult.error) {
+      errors.smtpPort = portResult.error
     }
     if (!smtpUsername) {
-      toast.error('请填写 SMTP 登录账号')
-      return
+      errors.smtpUsername = '请填写 SMTP 登录账号'
     }
     if (needsPasswordAfterEndpointChange) {
-      toast.error('已修改 SMTP 连接设置，请重新输入密码/授权码后再保存')
-      return
+      errors.smtpPassword = '已修改 SMTP 连接设置，请重新输入密码/授权码后再保存'
+    } else if (!senderForm.hasSmtpPassword && !senderForm.newPassword.trim()) {
+      errors.smtpPassword = '请填写 SMTP 密码或邮箱授权码（将存入 Windows 凭据）'
     }
-    if (!senderForm.hasSmtpPassword && !senderForm.newPassword.trim()) {
-      toast.error('请填写 SMTP 密码或邮箱授权码（将存入 Windows 凭据）')
+
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors)
+      invalidFieldsToFocus.current = errors
       return
     }
 
+    setFieldErrors({})
     setSavingSender(true)
     try {
       const ok = await onSaveSender({
         id: senderForm.id,
-        email: senderForm.email.trim(),
+        email: trimmedEmail,
         displayName: senderForm.displayName.trim() || undefined,
         isDefault: senderForm.isDefault,
         smtpHost,
-        smtpPort,
+        smtpPort: portResult.port!,
         smtpSecurity: senderForm.smtpSecurity,
         smtpUsername,
         smtpAllowInvalidTls: senderForm.smtpAllowInvalidTls,
         smtpPassword: senderForm.newPassword.trim() || undefined,
       })
       if (ok) {
+        setFieldErrors({})
         invalidateSmtpTest()
         setSenderSheetOpen(false)
       }
@@ -413,19 +493,19 @@ export function SendersPanel({
     }
   }
 
-  const parseOptionalPort = (raw: string, label: string): number | undefined | null => {
+  const parsePortField = (raw: string): { port?: number; error?: string } => {
     const trimmed = raw.trim()
-    if (!trimmed) return undefined
+    if (!trimmed) {
+      return { error: '请填写 SMTP 端口' }
+    }
     if (!/^\d{1,5}$/.test(trimmed)) {
-      toast.error(`请输入有效的${label}（1–65535）`)
-      return null
+      return { error: '请输入有效的 SMTP 端口（1–65535）' }
     }
     const num = Number(trimmed)
     if (num < 1 || num > 65535) {
-      toast.error(`${label}范围需在 1–65535 之间`)
-      return null
+      return { error: 'SMTP 端口范围需在 1–65535 之间' }
     }
-    return num
+    return { port: num }
   }
 
   const matchedSmtpPreset = getSmtpPresetForEmail(senderForm.email)
@@ -463,6 +543,12 @@ export function SendersPanel({
     smtpEndpointChanged &&
     !senderForm.newPassword.trim()
   )
+
+  React.useLayoutEffect(() => {
+    if (editingSender && senderForm.hasSmtpPassword && !needsPasswordAfterEndpointChange) {
+      clearFieldErrors('smtpPassword')
+    }
+  }, [clearFieldErrors, editingSender, needsPasswordAfterEndpointChange, senderForm.hasSmtpPassword])
 
   const handleConfirmDeleteSender = async () => {
     if (!deleteSenderTarget || deletingSender) return
@@ -644,7 +730,10 @@ export function SendersPanel({
         open={senderSheetOpen}
         onOpenChange={(open) => {
           setSenderSheetOpen(open)
-          if (!open) invalidateSmtpTest()
+          if (!open) {
+            setFieldErrors({})
+            invalidateSmtpTest()
+          }
         }}
       >
         <SheetContent>
@@ -656,6 +745,7 @@ export function SendersPanel({
           </SheetHeader>
 
           <form
+            noValidate
             onSubmit={(e) => void handleSenderSubmit(e)}
             className="flex min-h-0 flex-1 flex-col"
           >
@@ -663,14 +753,27 @@ export function SendersPanel({
               <div className="space-y-1.5">
                 <Label htmlFor="sender-email">发件邮箱 *</Label>
                 <Input
+                  ref={emailInputRef}
                   id="sender-email"
                   type="email"
-                  required
+                  aria-required="true"
+                  aria-invalid={Boolean(fieldErrors.email)}
+                  aria-describedby={fieldErrors.email ? 'sender-email-error' : undefined}
                   value={senderForm.email}
                   onChange={(e) => handleSenderEmailChange(e.target.value)}
                   placeholder="name@qq.com"
-                  className="text-xs"
+                  className={cn('text-xs', fieldErrors.email && INPUT_ERROR_CLASS)}
                 />
+                {fieldErrors.email && (
+                  <p
+                    id="sender-email-error"
+                    role="alert"
+                    className="flex items-center gap-1.5 text-[11px] font-medium text-danger-foreground"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger" aria-hidden="true" />
+                    <span>{fieldErrors.email}</span>
+                  </p>
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -710,40 +813,85 @@ export function SendersPanel({
                 )}
 
                 {/* SMTP Host + Port */}
-                <div className="grid grid-cols-[1fr_84px] gap-2.5">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="smtp-host">SMTP 主机 *</Label>
-                    <Input
-                      id="smtp-host"
-                      value={senderForm.smtpHost}
-                      onChange={(e) => {
-                        setSenderForm((prev) => ({
-                          ...prev,
-                          smtpHost: e.target.value,
-                        }))
-                        invalidateSmtpTest()
-                      }}
-                      placeholder="smtp.qq.com"
-                      className="text-xs"
-                    />
+                <div className="space-y-1.5">
+                  <div className="grid grid-cols-[1fr_84px] gap-2.5">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="smtp-host">SMTP 主机 *</Label>
+                      <Input
+                        ref={smtpHostInputRef}
+                        id="smtp-host"
+                        aria-required="true"
+                        aria-invalid={Boolean(fieldErrors.smtpHost)}
+                        aria-describedby={
+                          fieldErrors.smtpHost ? 'sender-smtp-host-error' : undefined
+                        }
+                        value={senderForm.smtpHost}
+                        onChange={(e) => {
+                          setSenderForm((prev) => ({
+                            ...prev,
+                            smtpHost: e.target.value,
+                          }))
+                          clearFieldErrors('smtpHost')
+                          invalidateSmtpTest()
+                        }}
+                        placeholder="smtp.qq.com"
+                        className={cn('text-xs', fieldErrors.smtpHost && INPUT_ERROR_CLASS)}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="smtp-port">端口 *</Label>
+                      <Input
+                        ref={smtpPortInputRef}
+                        id="smtp-port"
+                        inputMode="numeric"
+                        aria-required="true"
+                        aria-invalid={Boolean(fieldErrors.smtpPort)}
+                        aria-describedby={
+                          fieldErrors.smtpPort ? 'sender-smtp-port-error' : undefined
+                        }
+                        value={senderForm.smtpPort}
+                        onChange={(e) => {
+                          setSenderForm((prev) => ({
+                            ...prev,
+                            smtpPort: e.target.value,
+                          }))
+                          clearFieldErrors('smtpPort')
+                          invalidateSmtpTest()
+                        }}
+                        placeholder="465"
+                        className={cn(
+                          'tabular-nums text-xs',
+                          fieldErrors.smtpPort && INPUT_ERROR_CLASS
+                        )}
+                      />
+                    </div>
                   </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="smtp-port">端口 *</Label>
-                    <Input
-                      id="smtp-port"
-                      inputMode="numeric"
-                      value={senderForm.smtpPort}
-                      onChange={(e) => {
-                        setSenderForm((prev) => ({
-                          ...prev,
-                          smtpPort: e.target.value,
-                        }))
-                        invalidateSmtpTest()
-                      }}
-                      placeholder="465"
-                      className="tabular-nums text-xs"
-                    />
-                  </div>
+                  {fieldErrors.smtpHost && (
+                    <p
+                      id="sender-smtp-host-error"
+                      role="alert"
+                      className="flex items-center gap-1.5 text-[11px] font-medium text-danger-foreground"
+                    >
+                      <AlertTriangle
+                        className="h-3.5 w-3.5 shrink-0 text-danger"
+                        aria-hidden="true"
+                      />
+                      <span>{fieldErrors.smtpHost}</span>
+                    </p>
+                  )}
+                  {fieldErrors.smtpPort && (
+                    <p
+                      id="sender-smtp-port-error"
+                      role="alert"
+                      className="flex items-center gap-1.5 text-[11px] font-medium text-danger-foreground"
+                    >
+                      <AlertTriangle
+                        className="h-3.5 w-3.5 shrink-0 text-danger"
+                        aria-hidden="true"
+                      />
+                      <span>{fieldErrors.smtpPort}</span>
+                    </p>
+                  )}
                 </div>
 
                 {/* Security + Username */}
@@ -770,18 +918,41 @@ export function SendersPanel({
                   <div className="space-y-1.5">
                     <Label htmlFor="smtp-username">SMTP 登录账号 *</Label>
                     <Input
+                      ref={smtpUsernameInputRef}
                       id="smtp-username"
+                      aria-required="true"
+                      aria-invalid={Boolean(fieldErrors.smtpUsername)}
+                      aria-describedby={
+                        fieldErrors.smtpUsername ? 'sender-smtp-username-error' : undefined
+                      }
                       value={senderForm.smtpUsername}
                       onChange={(e) => {
                         setSenderForm((prev) => ({
                           ...prev,
                           smtpUsername: e.target.value,
                         }))
+                        clearFieldErrors('smtpUsername')
                         invalidateSmtpTest()
                       }}
                       placeholder="通常为发件邮箱"
-                      className="text-xs"
+                      className={cn(
+                        'text-xs',
+                        fieldErrors.smtpUsername && INPUT_ERROR_CLASS
+                      )}
                     />
+                    {fieldErrors.smtpUsername && (
+                      <p
+                        id="sender-smtp-username-error"
+                        role="alert"
+                        className="flex items-center gap-1.5 text-[11px] font-medium text-danger-foreground"
+                      >
+                        <AlertTriangle
+                          className="h-3.5 w-3.5 shrink-0 text-danger"
+                          aria-hidden="true"
+                        />
+                        <span>{fieldErrors.smtpUsername}</span>
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -800,15 +971,26 @@ export function SendersPanel({
                   </div>
                   <div className="relative">
                     <Input
+                      ref={smtpPasswordInputRef}
                       id="smtp-password"
                       type={showSmtpPassword ? 'text' : 'password'}
                       autoComplete="new-password"
+                      aria-required={
+                        !senderForm.hasSmtpPassword || needsPasswordAfterEndpointChange
+                          ? 'true'
+                          : undefined
+                      }
+                      aria-invalid={Boolean(fieldErrors.smtpPassword)}
+                      aria-describedby={
+                        fieldErrors.smtpPassword ? 'sender-smtp-password-error' : undefined
+                      }
                       value={senderForm.newPassword}
                       onChange={(e) => {
                         setSenderForm((prev) => ({
                           ...prev,
                           newPassword: e.target.value,
                         }))
+                        clearFieldErrors('smtpPassword')
                         invalidateSmtpTest()
                       }}
                       placeholder={
@@ -816,7 +998,10 @@ export function SendersPanel({
                           ? '已保存系统凭据，留空则保持不变'
                           : '输入邮箱授权码或应用专用密码'
                       }
-                      className="pr-8 text-xs"
+                      className={cn(
+                        'pr-8 text-xs',
+                        fieldErrors.smtpPassword && INPUT_ERROR_CLASS
+                      )}
                     />
                     <button
                       type="button"
@@ -831,6 +1016,19 @@ export function SendersPanel({
                       )}
                     </button>
                   </div>
+                  {fieldErrors.smtpPassword && (
+                    <p
+                      id="sender-smtp-password-error"
+                      role="alert"
+                      className="flex items-center gap-1.5 text-[11px] font-medium text-danger-foreground"
+                    >
+                      <AlertTriangle
+                        className="h-3.5 w-3.5 shrink-0 text-danger"
+                        aria-hidden="true"
+                      />
+                      <span>{fieldErrors.smtpPassword}</span>
+                    </p>
+                  )}
                   <p className="text-[11px] text-muted-foreground">
                     QQ / 163 / Gmail 请填写邮箱授权码或应用专用密码。
                   </p>
@@ -969,6 +1167,7 @@ export function SendersPanel({
                 size="sm"
                 disabled={savingSender}
                 onClick={() => {
+                  setFieldErrors({})
                   invalidateSmtpTest()
                   setSenderSheetOpen(false)
                 }}
