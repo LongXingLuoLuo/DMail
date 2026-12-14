@@ -20,10 +20,8 @@ import {
   maskEmail,
   maskName,
   maskTextEmails,
-  PRIVACY_INPUT_MASK_CLASS,
   usePrivacy
 } from '@/lib/privacy'
-import { cn } from '@/lib/utils'
 import type {
   ImapTestInput,
   ImapTestResult,
@@ -123,10 +121,7 @@ export function RecipientsPanel({
                 placeholder="搜索邮箱或备注…"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                className={cn(
-                  'h-8 rounded-[8px] pl-8 pr-7 text-xs',
-                  privacyMode && query && PRIVACY_INPUT_MASK_CLASS
-                )}
+                className="h-8 rounded-[8px] pl-8 pr-7 text-xs"
               />
               {query && (
                 <button

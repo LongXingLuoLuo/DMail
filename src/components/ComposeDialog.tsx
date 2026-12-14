@@ -103,7 +103,6 @@ import {
   maskFileName,
   maskName,
   maskTextEmails,
-  PRIVACY_INPUT_MASK_CLASS,
   usePrivacy,
 } from '@/lib/privacy'
 import { cn } from '@/lib/utils'
@@ -1512,9 +1511,6 @@ export function ComposeDialog({
                     setSubmitError(null)
                   }}
                   placeholder="填写邮件主题"
-                  className={cn(
-                    privacyMode && Boolean(subject.trim()) && PRIVACY_INPUT_MASK_CLASS
-                  )}
                 />
               </div>
 
@@ -1538,8 +1534,7 @@ export function ComposeDialog({
                   placeholder="输入邮件正文内容…"
                   className={cn(
                     'min-h-[112px] flex-1 resize-none border-0 bg-transparent px-0.5 py-0.5 text-[14px] leading-[1.7] shadow-none focus-visible:border-0 focus-visible:ring-0',
-                    fullscreen && 'min-h-[260px]',
-                    privacyMode && Boolean(body.trim()) && PRIVACY_INPUT_MASK_CLASS
+                    fullscreen && 'min-h-[260px]'
                   )}
                 />
               </div>

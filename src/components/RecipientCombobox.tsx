@@ -9,7 +9,6 @@ import {
 import {
   maskEmail,
   maskName,
-  PRIVACY_INPUT_MASK_CLASS,
   usePrivacy,
 } from '@/lib/privacy'
 import { cn } from '@/lib/utils'
@@ -163,10 +162,7 @@ export function RecipientCombobox({
               if (!open) setOpen(true)
             }}
             onKeyDown={handleKeyDown}
-            className={cn(
-              'flex h-8 w-full rounded-md border border-input bg-surface pl-2.5 pr-14 py-1 text-[13px] text-foreground transition-colors placeholder:text-muted-foreground/75 focus-visible:outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50',
-              privacyMode && Boolean(value.trim()) && PRIVACY_INPUT_MASK_CLASS
-            )}
+            className="flex h-8 w-full rounded-md border border-input bg-surface pl-2.5 pr-14 py-1 text-[13px] text-foreground transition-colors placeholder:text-muted-foreground/75 focus-visible:outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50"
           />
           <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
             {value && !disabled && (

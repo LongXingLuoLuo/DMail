@@ -30,10 +30,8 @@ import {
 } from '@/lib/dmail-utils'
 import {
   maskTextEmails,
-  PRIVACY_INPUT_MASK_CLASS,
   usePrivacy
 } from '@/lib/privacy'
-import { cn } from '@/lib/utils'
 import type {
   ImapSecurity,
   ImapTestInput,
@@ -350,10 +348,7 @@ export function RecipientEditorSheet({
                 value={recipientForm.email}
                 onChange={(e) => handleRecipientEmailChange(e.target.value)}
                 placeholder="例如 chen.ming@qq.com"
-                className={cn(
-                  'text-xs',
-                  privacyMode && Boolean(recipientForm.email.trim()) && PRIVACY_INPUT_MASK_CLASS
-                )}
+                className="text-xs"
               />
             </div>
 
@@ -366,10 +361,7 @@ export function RecipientEditorSheet({
                   setRecipientForm((prev) => ({ ...prev, label: e.target.value }))
                 }
                 placeholder="例如 陈明 · 外部合作方"
-                className={cn(
-                  'text-xs',
-                  privacyMode && Boolean(recipientForm.label.trim()) && PRIVACY_INPUT_MASK_CLASS
-                )}
+                className="text-xs"
               />
             </div>
 
@@ -486,10 +478,7 @@ export function RecipientEditorSheet({
                           invalidateImapTest()
                         }}
                         placeholder="通常为收件邮箱"
-                        className={cn(
-                          'text-xs',
-                          privacyMode && Boolean(recipientForm.imapUsername.trim()) && PRIVACY_INPUT_MASK_CLASS
-                        )}
+                        className="text-xs"
                       />
                     </div>
                   </div>

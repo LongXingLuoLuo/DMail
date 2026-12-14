@@ -49,7 +49,6 @@ import {
   maskEmail,
   maskName,
   maskTextEmails,
-  PRIVACY_INPUT_MASK_CLASS,
   usePrivacy,
 } from '@/lib/privacy'
 import { cn } from '@/lib/utils'
@@ -495,10 +494,7 @@ export function SendersPanel({
                 placeholder="搜索显示名称、邮箱或 SMTP 主机…"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                className={cn(
-                  'h-8 rounded-[8px] pl-8 pr-7 text-xs',
-                  privacyMode && query && PRIVACY_INPUT_MASK_CLASS
-                )}
+                className="h-8 rounded-[8px] pl-8 pr-7 text-xs"
               />
               {query && (
                 <button
@@ -673,10 +669,7 @@ export function SendersPanel({
                   value={senderForm.email}
                   onChange={(e) => handleSenderEmailChange(e.target.value)}
                   placeholder="name@qq.com"
-                  className={cn(
-                    'text-xs',
-                    privacyMode && Boolean(senderForm.email.trim()) && PRIVACY_INPUT_MASK_CLASS
-                  )}
+                  className="text-xs"
                 />
               </div>
 
@@ -692,10 +685,7 @@ export function SendersPanel({
                     }))
                   }
                   placeholder="例如 林深"
-                  className={cn(
-                    'text-xs',
-                    privacyMode && Boolean(senderForm.displayName.trim()) && PRIVACY_INPUT_MASK_CLASS
-                  )}
+                  className="text-xs"
                 />
               </div>
 
@@ -790,10 +780,7 @@ export function SendersPanel({
                         invalidateSmtpTest()
                       }}
                       placeholder="通常为发件邮箱"
-                      className={cn(
-                        'text-xs',
-                        privacyMode && Boolean(senderForm.smtpUsername.trim()) && PRIVACY_INPUT_MASK_CLASS
-                      )}
+                      className="text-xs"
                     />
                   </div>
                 </div>

@@ -159,7 +159,7 @@ export function SettingsPanel({
                       {privacyMode && <Badge variant="success">已开启</Badge>}
                     </div>
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                      隐藏邮箱前缀、显示名称、登录账号、附件名及邮件主题和正文，仅影响界面显示，不影响实际发信（Ctrl + Shift + H）
+                      隐藏列表、详情、附件名及提示中的敏感信息，编辑输入框保持清晰可读，不影响实际发信（Ctrl + Shift + H）
                     </p>
                   </div>
                   <Switch

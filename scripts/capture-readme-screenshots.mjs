@@ -519,21 +519,13 @@ function privateTerms(state) {
 }
 
 async function assertPrivacy(page, terms, publicText = '') {
-  // 邮件正文及主题用星号替代；表单的真实值留在 DOM，只允许以应用原生模糊样式显示。
+  // 仅检查页面的只读展示文本，编辑控件的值保持可读。
   const violations = await page.evaluate(({ needles, publicText }) => {
     // 设置抽屉的公共域名模板提示与一条演示备注同名，只忽略这句完整的公开提示。
     const visibleText = document.body.innerText.replace(publicText, '')
-    const errors = needles.filter((term) => visibleText.includes(term))
-    for (const field of document.querySelectorAll('input, textarea')) {
-      if (field.getClientRects().length === 0 || !needles.some((term) => field.value.includes(term))) continue
-      const style = getComputedStyle(field)
-      if (document.activeElement === field || style.color !== 'rgba(0, 0, 0, 0)' || style.textShadow === 'none') {
-        errors.push(field.id || field.getAttribute('aria-label') || field.tagName)
-      }
-    }
-    return errors
+    return needles.filter((term) => visibleText.includes(term))
   }, { needles: terms, publicText })
-  assert.equal(violations.length, 0, `脱敏内容泄漏或输入框未模糊：${violations.join('、')}`)
+  assert.equal(violations.length, 0, `只读展示内容泄漏：${violations.join('、')}`)
 }
 
 async function capture(browser, url, options, name, render, state, version) {

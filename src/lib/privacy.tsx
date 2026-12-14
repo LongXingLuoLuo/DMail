@@ -167,10 +167,3 @@ export function maskFileName(fileName?: string, enabled = true): string {
   }
   return '******'
 }
-
-/**
- * Visual-only blur for editable identity inputs when privacy mode is active and input is unfocused.
- * Keeps underlying input value untouched so saving forms never writes masked strings into storage.
- */
-export const PRIVACY_INPUT_MASK_CLASS =
-  'text-transparent [text-shadow:0_0_9px_hsl(var(--foreground)/0.85),0_0_14px_hsl(var(--foreground)/0.45)] focus:text-foreground focus:[text-shadow:none] transition-[color,text-shadow] duration-150'
