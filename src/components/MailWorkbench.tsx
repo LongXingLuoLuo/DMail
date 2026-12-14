@@ -232,9 +232,11 @@ const DRIFT_TEXT_TONE_CLASS: Record<DriftTone, string> = {
 
 function resolveTaskDriftMetric(task: MailTask): {
   kind: 'sec' | 'ms'
+  prefix: '实到' | '触发'
   compactLabel: string
   tone: DriftTone
-  tooltip: string
+  tooltipTitle: string
+  tooltipDescription: string
 } | null {
   if (task.status !== 'accepted') return null
   const arrivalDriftSec = getTaskArrivalDriftSec(task)
@@ -242,9 +244,11 @@ function resolveTaskDriftMetric(task: MailTask): {
     const compactLabel = formatSignedSec(arrivalDriftSec).replace(/\s+/g, '')
     return {
       kind: 'sec',
+      prefix: '实到',
       compactLabel,
       tone: getDriftTone('sec', arrivalDriftSec),
-      tooltip: `实际到达偏差 ${compactLabel}`,
+      tooltipTitle: `实到偏差 ${compactLabel}`,
+      tooltipDescription: '收件邮箱实际收到时间（IMAP）与目标时刻的差值',
     }
   }
   const triggerDriftMs = getTaskTriggerDriftMs(task)
@@ -252,9 +256,11 @@ function resolveTaskDriftMetric(task: MailTask): {
     const compactLabel = formatSignedMs(triggerDriftMs).replace(/\s+/g, '')
     return {
       kind: 'ms',
+      prefix: '触发',
       compactLabel,
       tone: getDriftTone('ms', triggerDriftMs),
-      tooltip: `触发偏差 ${compactLabel}`,
+      tooltipTitle: `触发偏差 ${compactLabel}`,
+      tooltipDescription: '本机定时开始发信时刻与预约时刻的差值（非收件箱实到时间）',
     }
   }
   return null
@@ -497,15 +503,26 @@ export function MailWorkbench({
     const metric = resolveTaskDriftMetric(task)
     if (!metric) return null
     return (
-      <span
-        title={metric.tooltip}
-        className={cn(
-          'shrink-0 tabular-nums rounded-[5px] px-1.5 py-0.5 text-[11px] font-semibold leading-none',
-          DRIFT_BADGE_TONE_CLASS[metric.tone]
-        )}
-      >
-        {metric.compactLabel}
-      </span>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            aria-label={metric.tooltipTitle}
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums rounded-[5px] px-1.5 py-0.5 text-[11px] font-semibold leading-none',
+              DRIFT_BADGE_TONE_CLASS[metric.tone]
+            )}
+          >
+            <span className="font-medium opacity-75">{metric.prefix}</span>
+            <span>{metric.compactLabel}</span>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="top" className="max-w-[240px] space-y-0.5">
+          <div className="font-semibold">{metric.tooltipTitle}</div>
+          <div className="text-[10.5px] font-normal text-muted-foreground">
+            {metric.tooltipDescription}
+          </div>
+        </TooltipContent>
+      </Tooltip>
     )
   }
 
