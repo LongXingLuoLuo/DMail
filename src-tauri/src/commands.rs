@@ -1,3 +1,5 @@
+use std::path::Path;
+use serde::Deserialize;
 use tauri::State;
 use uuid::Uuid;
 use crate::{credentials, imap::{self, ImapCredentials}, models::*, scheduler::{self, AppState}, smtp};
@@ -159,6 +161,50 @@ pub async fn test_sender_smtp(state: State<'_, AppState>, input: SenderSmtpTestI
     };
     Ok(smtp::test_sender_smtp(input.host.trim(), input.port, input.security, input.username.trim(), &password, input.allow_invalid_tls).await)
 }
+#[tauri::command]
+pub async fn get_attachment_thumbnail(
+    state: State<'_, AppState>,
+    source: AttachmentThumbnailSource,
+    max_edge: Option<u32>,
+) -> Result<Option<String>> {
+    let db = state.db.clone();
+    let store = state.attachments.clone();
+    let max_edge = max_edge.unwrap_or(96).clamp(32, 256);
+    tokio::task::spawn_blocking(move || {
+        let (attachments, attachment_id) = match source {
+            AttachmentThumbnailSource::Task { task_id, attachment_id } => {
+                (db.get_task(&task_id)?.map(|task| task.attachments), attachment_id)
+            }
+            AttachmentThumbnailSource::Draft { draft_id, attachment_id } => {
+                (db.get_draft(&draft_id)?.map(|draft| draft.attachments), attachment_id)
+            }
+            AttachmentThumbnailSource::Staged { staged_token } => {
+                return Ok(store.staged_thumbnail(&staged_token, max_edge));
+            }
+            AttachmentThumbnailSource::LocalPath { source_path } => {
+                return Ok(crate::attachments::AttachmentStore::local_thumbnail(Path::new(&source_path), max_edge));
+            }
+        };
+        let Some(attachment) = attachments.into_iter().flatten().find(|a| a.id == attachment_id) else {
+            return Ok(None);
+        };
+        Ok(store.stored_thumbnail(&attachment.storage_key, max_edge))
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AttachmentThumbnailSource {
+    #[serde(rename_all = "camelCase")]
+    Task { task_id: String, attachment_id: String },
+    #[serde(rename_all = "camelCase")]
+    Draft { draft_id: String, attachment_id: String },
+    #[serde(rename_all = "camelCase")]
+    Staged { staged_token: String },
+    #[serde(rename_all = "camelCase")]
+    LocalPath { source_path: String },
+}
+
 #[tauri::command]
 pub async fn inspect_attachment_paths(state: State<'_, AppState>, paths: Vec<String>, compress_images: Option<bool>) -> Result<Vec<AttachmentInspectItem>> {
     let db = state.db.clone();

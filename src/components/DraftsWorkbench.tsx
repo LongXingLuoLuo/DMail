@@ -4,10 +4,7 @@ import {
   Clock,
   Copy,
   ExternalLink,
-  File,
   FilePenLine,
-  FileText,
-  Image as ImageIcon,
   Paperclip,
   Plus,
   Search,
@@ -16,6 +13,7 @@ import {
   User,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { AttachmentIcon, formatAttachmentDisplayName } from '@/components/AttachmentIcon'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -39,7 +37,6 @@ import {
   formatDateTimeMs,
   formatDateTimeSec,
   formatFileSize,
-  isCompressibleImageName,
   normalizeEmail,
 } from '@/lib/dmail-utils'
 import {
@@ -67,26 +64,6 @@ function getInitialMonogram(name?: string, email?: string): string {
     return Array.from(trimmedEmail)[0]?.toUpperCase() ?? 'M'
   }
   return 'M'
-}
-
-function renderAttachmentTypeIcon(fileName: string, mimeType: string) {
-  const lowerMime = mimeType.toLowerCase()
-  const lowerName = fileName.toLowerCase()
-  if (
-    lowerMime.startsWith('image/') ||
-    isCompressibleImageName(fileName) ||
-    /\.(gif|svg|ico|heic|avif)$/i.test(lowerName)
-  ) {
-    return <ImageIcon className="h-3.5 w-3.5 shrink-0" />
-  }
-  if (
-    lowerMime.startsWith('text/') ||
-    lowerMime === 'application/pdf' ||
-    /\.(pdf|txt|md|doc|docx|xls|xlsx|ppt|pptx|csv|json|xml|log)$/i.test(lowerName)
-  ) {
-    return <FileText className="h-3.5 w-3.5 shrink-0" />
-  }
-  return <File className="h-3.5 w-3.5 shrink-0" />
 }
 
 interface DraftsWorkbenchProps {
@@ -572,12 +549,19 @@ export function DraftsWorkbench({
                                     onClick={() => onOpenAttachment(selectedDraft.id, attachment.id)}
                                     className="group inline-flex max-w-full items-center gap-2.5 rounded-[8px] bg-[#F4F4F5]/85 px-3 py-2 text-left transition-colors hover:bg-[#EAECEF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
                                   >
-                                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[7px] border border-black/[0.05] bg-white text-zinc-500 dark:border-white/[0.06] dark:bg-white/[0.06] dark:text-zinc-400">
-                                      {renderAttachmentTypeIcon(attachment.fileName, attachment.mimeType)}
-                                    </span>
+                                    <AttachmentIcon
+                                      fileName={attachment.fileName}
+                                      mimeType={attachment.mimeType}
+                                      size="md"
+                                      thumbnailSource={{
+                                        kind: 'draft',
+                                        draftId: selectedDraft.id,
+                                        attachmentId: attachment.id,
+                                      }}
+                                    />
                                     <span className="min-w-0">
                                       <span className="block max-w-[200px] truncate text-xs font-medium text-foreground">
-                                        {displayFileName}
+                                        {formatAttachmentDisplayName(displayFileName, 28)}
                                       </span>
                                       <span className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
                                         <span>{formatFileSize(attachment.sizeBytes)}</span>

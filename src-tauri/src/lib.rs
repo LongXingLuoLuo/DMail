@@ -97,7 +97,7 @@ pub fn run() {
             commands::cancel_mail_task, commands::delete_mail_task, commands::recheck_task_imap, commands::confirm_force_exit,
             commands::prepare_for_update_install, commands::inspect_attachment_paths, commands::discard_staged_attachments, commands::open_task_attachment,
             commands::save_draft, commands::save_recovery_draft, commands::discard_recovery_draft,
-            commands::delete_draft, commands::open_draft_attachment
+            commands::delete_draft, commands::open_draft_attachment, commands::get_attachment_thumbnail
         ])
         .run(tauri::generate_context!())
         .expect("运行 DMail 失败");

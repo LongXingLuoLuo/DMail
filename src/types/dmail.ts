@@ -145,6 +145,12 @@ export type AttachmentInput =
   | { kind: 'existing'; sourceTaskId: string; attachmentId: string }
   | { kind: 'existingDraft'; sourceDraftId: string; attachmentId: string }
 
+export type AttachmentThumbnailSource =
+  | { kind: 'task'; taskId: string; attachmentId: string }
+  | { kind: 'draft'; draftId: string; attachmentId: string }
+  | { kind: 'staged'; stagedToken: string }
+  | { kind: 'localPath'; sourcePath: string }
+
 export type DraftSourceKind = 'manual' | 'recovery'
 
 export interface MailDraft {

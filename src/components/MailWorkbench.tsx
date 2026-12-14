@@ -6,10 +6,7 @@ import {
   Copy,
   Edit3,
   ExternalLink,
-  File,
-  FileText,
   FolderOpen,
-  Image as ImageIcon,
   Inbox,
   Info,
   Loader2,
@@ -29,6 +26,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { AttachmentIcon, formatAttachmentDisplayName } from '@/components/AttachmentIcon'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -71,7 +69,6 @@ import {
   getTaskBaseTimestamp,
   getTaskSmtpDurationMs,
   getTaskTriggerDriftMs,
-  isCompressibleImageName,
   normalizeEmail,
   STATUS_META,
   summarizeSmtpTiming,
@@ -289,26 +286,6 @@ const INSPECTOR_ACTION_BTN_CLASS =
 
 const INSPECTOR_DANGER_BTN_CLASS =
   'rounded-[7px] bg-zinc-100/75 text-zinc-600 hover:bg-red-50 hover:text-red-600 dark:bg-white/[0.06] dark:text-zinc-300 dark:hover:bg-red-500/15 dark:hover:text-red-400'
-
-function renderAttachmentTypeIcon(fileName: string, mimeType: string) {
-  const lowerMime = mimeType.toLowerCase()
-  const lowerName = fileName.toLowerCase()
-  if (
-    lowerMime.startsWith('image/') ||
-    isCompressibleImageName(fileName) ||
-    /\.(gif|svg|ico|heic|avif)$/i.test(lowerName)
-  ) {
-    return <ImageIcon className="h-3.5 w-3.5 shrink-0" />
-  }
-  if (
-    lowerMime.startsWith('text/') ||
-    lowerMime === 'application/pdf' ||
-    /\.(pdf|txt|md|doc|docx|xls|xlsx|ppt|pptx|csv|json|xml|log)$/i.test(lowerName)
-  ) {
-    return <FileText className="h-3.5 w-3.5 shrink-0" />
-  }
-  return <File className="h-3.5 w-3.5 shrink-0" />
-}
 
 export function MailWorkbench({
   mode,
@@ -1800,12 +1777,19 @@ export function MailWorkbench({
                             onClick={() => onOpenAttachment(task, att)}
                             className="group inline-flex max-w-full items-center gap-2.5 rounded-[8px] bg-[#F4F4F5]/85 px-3 py-2 text-left transition-colors hover:bg-[#EAECEF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
                           >
-                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[7px] border border-black/[0.05] bg-white text-zinc-500 dark:border-white/[0.06] dark:bg-white/[0.06] dark:text-zinc-400">
-                              {renderAttachmentTypeIcon(att.fileName, att.mimeType)}
-                            </span>
+                            <AttachmentIcon
+                              fileName={att.fileName}
+                              mimeType={att.mimeType}
+                              size="md"
+                              thumbnailSource={{
+                                kind: 'task',
+                                taskId: task.id,
+                                attachmentId: att.id,
+                              }}
+                            />
                             <span className="min-w-0">
                               <span className="block max-w-[200px] truncate text-xs font-medium text-foreground">
-                                {displayFileName}
+                                {formatAttachmentDisplayName(displayFileName, 28)}
                               </span>
                               <span className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
                                 <span>{formatFileSize(att.sizeBytes)}</span>

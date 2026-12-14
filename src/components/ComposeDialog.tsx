@@ -5,8 +5,6 @@ import {
   Calendar as CalendarIcon,
   ChevronDown,
   Clock,
-  File,
-  FileText,
   Image as ImageIcon,
   ImageDown,
   Loader2,
@@ -21,6 +19,7 @@ import {
 } from 'lucide-react'
 import { zhCN } from 'react-day-picker/locale'
 import { toast } from 'sonner'
+import { AttachmentIcon, formatAttachmentDisplayName } from '@/components/AttachmentIcon'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -109,6 +108,7 @@ import { cn } from '@/lib/utils'
 import type {
   AppSettings,
   AttachmentInput,
+  AttachmentThumbnailSource,
   ComposeRequest,
   CreateTaskInput,
   MailTask,
@@ -217,24 +217,20 @@ function normalizePathKey(path: string): string {
   return path.trim().replace(/\//g, '\\').toLowerCase()
 }
 
-function renderDraftAttachmentIcon(fileName: string, mimeType: string) {
-  const lowerMime = mimeType.toLowerCase()
-  const lowerName = fileName.toLowerCase()
-  if (
-    lowerMime.startsWith('image/') ||
-    isCompressibleImageName(fileName) ||
-    /\.(gif|svg|ico|heic|avif)$/i.test(lowerName)
-  ) {
-    return <ImageIcon className="h-3.5 w-3.5 shrink-0 text-cobalt" />
+function resolveDraftAttachmentThumbnailSource(
+  item: DraftAttachment,
+  compressImages: boolean
+): AttachmentThumbnailSource {
+  switch (item.kind) {
+    case 'existing':
+      return { kind: 'task', taskId: item.sourceTaskId, attachmentId: item.attachmentId }
+    case 'existingDraft':
+      return { kind: 'draft', draftId: item.sourceDraftId, attachmentId: item.attachmentId }
+    case 'localPath':
+      return compressImages && item.stagedToken
+        ? { kind: 'staged', stagedToken: item.stagedToken }
+        : { kind: 'localPath', sourcePath: item.sourcePath }
   }
-  if (
-    lowerMime.startsWith('text/') ||
-    lowerMime === 'application/pdf' ||
-    /\.(pdf|txt|md|doc|docx|xls|xlsx|ppt|pptx|csv|json|xml|log)$/i.test(lowerName)
-  ) {
-    return <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-  }
-  return <File className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
 }
 
 interface ComposeDialogProps {
@@ -1638,14 +1634,22 @@ export function ComposeDialog({
                       return (
                         <div
                           key={item.key}
-                          className="inline-flex max-w-full items-center gap-1.5 rounded-[7px] bg-[#F4F4F5]/90 px-2.5 py-1 text-xs dark:bg-white/[0.06]"
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-[7px] bg-[#F4F4F5]/90 py-1 pl-1.5 pr-2 text-xs dark:bg-white/[0.06]"
                         >
-                          {renderDraftAttachmentIcon(view.fileName, view.mimeType)}
+                          <AttachmentIcon
+                            fileName={view.fileName}
+                            mimeType={view.mimeType}
+                            size="sm"
+                            thumbnailSource={resolveDraftAttachmentThumbnailSource(
+                              item,
+                              compressImages
+                            )}
+                          />
                           <span
                             title={displayName}
                             className="max-w-[180px] truncate font-medium text-foreground"
                           >
-                            {displayName}
+                            {formatAttachmentDisplayName(displayName, 26)}
                           </span>
                           {view.showCompressed ? (
                             <span className="shrink-0 tabular-nums text-[11px] text-zinc-500 dark:text-zinc-400">

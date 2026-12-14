@@ -1,5 +1,6 @@
 use std::{collections::{HashMap, HashSet}, fs, io::{Cursor, Read, Write}, path::{Path, PathBuf}, sync::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard}};
 use image::{DynamicImage, ImageDecoder, ImageEncoder, metadata::Orientation, imageops::FilterType};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use crate::{db::Database, models::{AttachmentInput, AttachmentInspectItem, MailAttachment}};
@@ -8,7 +9,15 @@ pub const MAX_ATTACHMENT_COUNT: usize = 10;
 pub const MAX_TOTAL_ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
 pub const MAX_RAW_SOURCE_FILE_BYTES: u64 = 100 * 1024 * 1024;
 
-pub struct AttachmentStore { base_dir: PathBuf, io_lock: RwLock<()>, compress_lock: Mutex<()>, staged: Mutex<HashMap<String, StagedAttachment>> }
+type ThumbnailCache = HashMap<(String, u32), Option<String>>;
+
+pub struct AttachmentStore {
+    base_dir: PathBuf,
+    io_lock: RwLock<()>,
+    compress_lock: Mutex<()>,
+    staged: Mutex<HashMap<String, StagedAttachment>>,
+    thumbnails: Mutex<ThumbnailCache>,
+}
 
 #[derive(Clone)]
 struct StagedAttachment {
@@ -88,8 +97,7 @@ fn has_transparency(img: &DynamicImage) -> bool {
     img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p.0[3] < 255)
 }
 
-fn compress_image_bytes(bytes: &[u8], max_dimension: u32, quality: u8) -> Result<(Vec<u8>, &'static str, &'static str), String> {
-    if animated(bytes) { return Err("动画图片不压缩".into()); }
+fn decode_oriented_image(bytes: &[u8]) -> Result<DynamicImage, String> {
     let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(16384); limits.max_image_height = Some(16384); limits.max_alloc = Some(128 * 1024 * 1024);
@@ -100,11 +108,12 @@ fn compress_image_bytes(bytes: &[u8], max_dimension: u32, quality: u8) -> Result
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     img.apply_orientation(orientation);
-    if max_dimension > 0 && (img.width() > max_dimension || img.height() > max_dimension) {
-        img = img.resize(max_dimension, max_dimension, FilterType::Lanczos3);
-    }
+    Ok(img)
+}
+
+fn encode_image(img: &DynamicImage, quality: u8) -> Result<(Vec<u8>, &'static str, &'static str), String> {
     let mut buf = Vec::new();
-    if has_transparency(&img) {
+    if has_transparency(img) {
         let rgba = img.to_rgba8();
         image::codecs::png::PngEncoder::new(&mut buf).write_image(rgba.as_raw(), rgba.width(), rgba.height(), image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())?;
         Ok((buf, "png", "image/png"))
@@ -115,8 +124,82 @@ fn compress_image_bytes(bytes: &[u8], max_dimension: u32, quality: u8) -> Result
     }
 }
 
+fn compress_image_bytes(bytes: &[u8], max_dimension: u32, quality: u8) -> Result<(Vec<u8>, &'static str, &'static str), String> {
+    if animated(bytes) { return Err("动画图片不压缩".into()); }
+    let mut img = decode_oriented_image(bytes)?;
+    if max_dimension > 0 && (img.width() > max_dimension || img.height() > max_dimension) {
+        img = img.resize(max_dimension, max_dimension, FilterType::Lanczos3);
+    }
+    encode_image(&img, quality)
+}
+
+fn read_thumbnail_source(file: fs::File) -> Option<Vec<u8>> {
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_TOTAL_ATTACHMENT_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_TOTAL_ATTACHMENT_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MAX_TOTAL_ATTACHMENT_BYTES).then_some(bytes)
+}
+
+fn thumbnail_data_url(bytes: &[u8], max_edge: u32) -> Option<String> {
+    let mut img = decode_oriented_image(bytes).ok()?;
+    if img.width() > max_edge || img.height() > max_edge {
+        img = img.thumbnail(max_edge, max_edge);
+    }
+    let (encoded, _, mime) = encode_image(&img, 80).ok()?;
+    Some(format!("data:{mime};base64,{}", STANDARD.encode(encoded)))
+}
+
 impl AttachmentStore {
-    pub fn new(base_dir: PathBuf) -> Self { Self { base_dir, io_lock: RwLock::new(()), compress_lock: Mutex::new(()), staged: Mutex::new(HashMap::new()) } }
+    pub fn new(base_dir: PathBuf) -> Self {
+        Self {
+            base_dir,
+            io_lock: RwLock::new(()),
+            compress_lock: Mutex::new(()),
+            staged: Mutex::new(HashMap::new()),
+            thumbnails: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub(crate) fn stored_thumbnail(&self, storage_key: &str, max_edge: u32) -> Option<String> {
+        let path = self.resolve_safe_path(storage_key).ok()?;
+        self.cached_thumbnail(storage_key.to_owned(), &path, max_edge)
+    }
+
+    pub(crate) fn staged_thumbnail(&self, token: &str, max_edge: u32) -> Option<String> {
+        let file_name = self.staged.lock().ok()?.get(token)?.storage_file_name.clone();
+        let dir = self.base_dir.join(".staging");
+        reject_link(&fs::symlink_metadata(&dir).ok()?).ok()?;
+        self.cached_thumbnail(format!(".staging/{token}"), &dir.join(file_name), max_edge)
+    }
+
+    pub(crate) fn local_thumbnail(path: &Path, max_edge: u32) -> Option<String> {
+        if !fs::metadata(path).ok()?.is_file() {
+            return None;
+        }
+        let bytes = read_thumbnail_source(fs::File::open(path).ok()?)?;
+        thumbnail_data_url(&bytes, max_edge)
+    }
+
+    fn cached_thumbnail(&self, key: String, path: &Path, max_edge: u32) -> Option<String> {
+        let file = open_snapshot(path).ok()?;
+        let key = (key, max_edge);
+        if let Some(cached) = self.thumbnails.lock().ok()?.get(&key) {
+            return cached.clone();
+        }
+        let bytes = read_thumbnail_source(file)?;
+        let result = thumbnail_data_url(&bytes, max_edge);
+        if let Ok(mut cache) = self.thumbnails.lock() {
+            if cache.len() >= 256 {
+                cache.clear();
+            }
+            cache.insert(key, result.clone());
+        }
+        result
+    }
+
     pub fn lock_prepare(&self) -> Result<RwLockReadGuard<'_, ()>, String> {
         self.io_lock.read().map_err(|e| e.to_string())
     }
@@ -403,6 +486,49 @@ impl AttachmentStore {
 mod tests {
     use super::*;
     use crate::models::{DraftSourceKind, MailDraft, TaskMode};
+
+    fn decode_thumbnail(url: &str, mime: &str, format: image::ImageFormat) -> DynamicImage {
+        let prefix = format!("data:{mime};base64,");
+        let bytes = STANDARD.decode(url.strip_prefix(&prefix).unwrap()).unwrap();
+        image::load_from_memory_with_format(&bytes, format).unwrap()
+    }
+
+    #[test]
+    fn opaque_png_and_jpeg_thumbnails_are_jpeg_with_bounded_dimensions() {
+        let opaque = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            200, 100, image::Rgba([10, 20, 30, 255]),
+        ));
+        for format in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
+            let mut source = Cursor::new(Vec::new());
+            opaque.write_to(&mut source, format).unwrap();
+            let url = thumbnail_data_url(source.get_ref(), 64).unwrap();
+            let decoded = decode_thumbnail(&url, "image/jpeg", image::ImageFormat::Jpeg);
+            assert_eq!((decoded.width(), decoded.height()), (64, 32));
+        }
+    }
+
+    #[test]
+    fn transparent_png_thumbnail_preserves_alpha_without_upscaling() {
+        let transparent = DynamicImage::new_rgba8(20, 10);
+        let mut source = Cursor::new(Vec::new());
+        transparent.write_to(&mut source, image::ImageFormat::Png).unwrap();
+        let url = thumbnail_data_url(source.get_ref(), 96).unwrap();
+        let decoded = decode_thumbnail(&url, "image/png", image::ImageFormat::Png);
+        assert_eq!((decoded.width(), decoded.height()), (20, 10));
+        assert!(has_transparency(&decoded));
+    }
+
+    #[test]
+    fn thumbnail_ignores_non_images_and_missing_staged_tokens() {
+        let path = std::env::temp_dir().join(format!("dmail-thumbnail-{}.txt", Uuid::new_v4()));
+        fs::write(&path, b"not an image").unwrap();
+        let thumbnail = AttachmentStore::local_thumbnail(&path, 96);
+        fs::remove_file(&path).unwrap();
+        assert_eq!(thumbnail, None);
+        assert_eq!(thumbnail_data_url(b"\x89PNG\r\n\x1a\n", 96), None);
+        let store = AttachmentStore::new(path);
+        assert_eq!(store.staged_thumbnail("missing", 96), None);
+    }
 
     fn draft(id: &str, attachments: Vec<MailAttachment>) -> MailDraft {
         MailDraft {
