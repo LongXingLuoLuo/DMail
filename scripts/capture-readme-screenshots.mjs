@@ -502,7 +502,7 @@ async function showSent(page) {
   await nav.getByRole('button', { name: /^已发送/ }).click()
   const sent = page.getByRole('listbox', { name: '已发送列表' })
   await sent.getByRole('option').click()
-  await page.getByText('实到', { exact: true }).waitFor()
+  await page.getByText('实到', { exact: true }).first().waitFor()
 }
 
 function privateTerms(state) {

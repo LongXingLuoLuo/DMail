@@ -19,7 +19,12 @@ import {
 } from 'lucide-react'
 import { zhCN } from 'react-day-picker/locale'
 import { toast } from 'sonner'
-import { AttachmentIcon, formatAttachmentDisplayName } from '@/components/AttachmentIcon'
+import {
+  AttachmentCompressionBadge,
+  AttachmentFileName,
+  AttachmentIcon,
+  formatCompressionSavedPercent,
+} from '@/components/AttachmentIcon'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -1625,48 +1630,67 @@ export function ComposeDialog({
               </div>
 
               {attachments.length > 0 && (
-                <div className="mt-2 max-h-[108px] overflow-y-auto pr-0.5">
-                  <div className="flex flex-wrap gap-1.5">
+                <div className="mt-2 max-h-[144px] overflow-y-auto pr-0.5">
+                  <div
+                    className={cn(
+                      'grid grid-cols-1 gap-1.5 sm:grid-cols-2',
+                      fullscreen && 'lg:grid-cols-3'
+                    )}
+                  >
                     {attachments.map((item) => {
                       const view = resolveDraftAttachmentView(item, compressImages)
                       const displayName = maskFileName(view.fileName, privacyMode)
+                      const isCompressedSmaller =
+                        view.showCompressed && view.originalSizeBytes > view.sizeBytes
+                      const savedPercent = isCompressedSmaller
+                        ? formatCompressionSavedPercent(
+                            view.originalSizeBytes,
+                            view.sizeBytes
+                          )
+                        : 0
+                      const tooltipText = isCompressedSmaller
+                        ? `${displayName} · 已压缩：${formatFileSize(view.originalSizeBytes)} → ${formatFileSize(view.sizeBytes)}（节省 ${savedPercent}%）`
+                        : `${displayName}（${formatFileSize(view.sizeBytes)}）`
 
                       return (
                         <div
                           key={item.key}
-                          className="inline-flex max-w-full items-center gap-1.5 rounded-[7px] bg-[#F4F4F5]/90 py-1 pl-1.5 pr-2 text-xs dark:bg-white/[0.06]"
+                          className="group flex w-full min-w-0 items-center gap-2 rounded-[8px] bg-[#F4F4F5]/90 px-2.5 py-1.5 text-left dark:bg-white/[0.06]"
                         >
-                          <AttachmentIcon
-                            fileName={view.fileName}
-                            mimeType={view.mimeType}
-                            size="sm"
-                            thumbnailSource={resolveDraftAttachmentThumbnailSource(
-                              item,
-                              compressImages
-                            )}
-                          />
-                          <span
-                            title={displayName}
-                            className="max-w-[180px] truncate font-medium text-foreground"
-                          >
-                            {formatAttachmentDisplayName(displayName, 26)}
-                          </span>
-                          {view.showCompressed ? (
-                            <span className="shrink-0 tabular-nums text-[11px] text-zinc-500 dark:text-zinc-400">
-                              已压缩 {formatFileSize(view.originalSizeBytes)} →{' '}
-                              {formatFileSize(view.sizeBytes)}
-                            </span>
-                          ) : (
-                            <span className="shrink-0 tabular-nums text-[11px] text-zinc-500 dark:text-zinc-400">
-                              {formatFileSize(view.sizeBytes)}
-                            </span>
-                          )}
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <div className="flex min-w-0 flex-1 items-center gap-2">
+                                <AttachmentIcon
+                                  fileName={view.fileName}
+                                  mimeType={view.mimeType}
+                                  size="compact"
+                                  thumbnailSource={resolveDraftAttachmentThumbnailSource(
+                                    item,
+                                    compressImages
+                                  )}
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <AttachmentFileName
+                                    fileName={displayName}
+                                    className="text-xs font-medium leading-snug text-foreground"
+                                  />
+                                  <div className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
+                                    <span>{formatFileSize(view.sizeBytes)}</span>
+                                    {isCompressedSmaller && (
+                                      <AttachmentCompressionBadge percent={savedPercent} />
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </TooltipTrigger>
+                            <TooltipContent>{tooltipText}</TooltipContent>
+                          </Tooltip>
                           <button
                             type="button"
                             disabled={submitting}
                             onClick={() => handleRemoveAttachment(item.key)}
                             aria-label={`移除附件 ${displayName}`}
-                            className="ml-0.5 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                            className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                           >
                             <X className="h-3 w-3" />
                           </button>

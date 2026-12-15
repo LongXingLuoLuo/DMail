@@ -31,7 +31,7 @@ export type AttachmentVisualKind =
 export interface AttachmentIconProps {
   fileName: string
   mimeType: string
-  size?: 'sm' | 'md'
+  size?: 'sm' | 'compact' | 'md'
   thumbnailSource?: AttachmentThumbnailSource | null
   disableThumbnail?: boolean
   className?: string
@@ -93,6 +93,11 @@ const SIZE_SPECS = {
     containerClassName: 'h-5 w-5 rounded-[5px]',
     iconClassName: 'h-3 w-3',
     maxEdge: 64,
+  },
+  compact: {
+    containerClassName: 'h-7 w-7 rounded-[6px]',
+    iconClassName: 'h-3.5 w-3.5',
+    maxEdge: 84,
   },
   md: {
     containerClassName: 'h-8 w-8 rounded-[7px]',
@@ -375,6 +380,78 @@ export function formatAttachmentDisplayName(fileName: string, maxLength = 28): s
   const headLen = Math.ceil(available * 0.65)
   const tailLen = available - headLen
   return `${chars.slice(0, headLen).join('')}…${chars.slice(chars.length - tailLen).join('')}`
+}
+
+export interface AttachmentFileNameProps {
+  fileName: string
+  className?: string
+}
+
+/**
+ * Render an attachment file name that fills available width and truncates the stem
+ * while keeping a reasonable file extension intact.
+ */
+export function AttachmentFileName({ fileName, className }: AttachmentFileNameProps) {
+  const len = fileName.length
+  const lastDot = fileName.lastIndexOf('.')
+  const shouldSplit = lastDot > 0 && lastDot < len - 1 && len - lastDot <= 13
+
+  if (!shouldSplit) {
+    return (
+      <span className={cn('flex min-w-0 items-baseline', className)}>
+        <span className="min-w-0 truncate">{fileName}</span>
+      </span>
+    )
+  }
+
+  const stem = fileName.slice(0, lastDot)
+  const ext = fileName.slice(lastDot)
+
+  return (
+    <span className={cn('flex min-w-0 items-baseline', className)}>
+      <span className="min-w-0 truncate">{stem}</span>
+      <span className="shrink-0">{ext}</span>
+    </span>
+  )
+}
+
+/**
+ * Calculate percentage saved after compression (clamped to at least 1% when smaller).
+ */
+export function formatCompressionSavedPercent(
+  originalSizeBytes: number,
+  sizeBytes: number
+): number {
+  if (originalSizeBytes <= 0 || sizeBytes >= originalSizeBytes) {
+    return 0
+  }
+  return Math.max(1, Math.round(((originalSizeBytes - sizeBytes) / originalSizeBytes) * 100))
+}
+
+export interface AttachmentCompressionBadgeProps {
+  percent: number
+  className?: string
+}
+
+/**
+ * Compact emerald compression reduction pill (e.g. "↓42%").
+ */
+export function AttachmentCompressionBadge({
+  percent,
+  className,
+}: AttachmentCompressionBadgeProps) {
+  if (percent <= 0) return null
+
+  return (
+    <span
+      className={cn(
+        'inline-flex shrink-0 items-center rounded px-1 py-px text-[10px] font-medium leading-tight tabular-nums bg-emerald-500/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300',
+        className
+      )}
+    >
+      ↓{percent}%
+    </span>
+  )
 }
 
 // ---------------------------------------------------------------------------

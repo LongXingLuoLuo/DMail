@@ -28,8 +28,10 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
+  AttachmentCompressionBadge,
+  AttachmentFileName,
   AttachmentIcon,
-  formatAttachmentDisplayName,
+  formatCompressionSavedPercent,
   isPreviewableImageAttachment,
 } from '@/components/AttachmentIcon'
 import type { ImagePreviewItem } from '@/components/ImagePreviewDialog'
@@ -1758,7 +1760,7 @@ export function MailWorkbench({
                     </span>
                   </span>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(195px,1fr))] gap-2">
                   {(() => {
                     const previewableImageItems: ImagePreviewItem[] = taskAttachments
                       .filter((item) => isPreviewableImageAttachment(item.fileName, item.mimeType))
@@ -1783,17 +1785,10 @@ export function MailWorkbench({
                       const isCompressedSmaller =
                         att.compressed && att.originalSizeBytes > att.sizeBytes
                       const savedPercent = isCompressedSmaller
-                        ? Math.max(
-                            1,
-                            Math.round(
-                              ((att.originalSizeBytes - att.sizeBytes) /
-                                att.originalSizeBytes) *
-                                100
-                            )
-                          )
+                        ? formatCompressionSavedPercent(att.originalSizeBytes, att.sizeBytes)
                         : 0
                       const tooltipText = isCompressedSmaller
-                        ? `${actionVerb} · 已压缩：${formatFileSize(att.originalSizeBytes)} → ${formatFileSize(att.sizeBytes)}（节省 ${savedPercent}%）`
+                        ? `${actionVerb} ${displayFileName} · 已压缩：${formatFileSize(att.originalSizeBytes)} → ${formatFileSize(att.sizeBytes)}（节省 ${savedPercent}%）`
                         : `${actionVerb} ${displayFileName}（${formatFileSize(att.sizeBytes)}）`
 
                       return (
@@ -1813,28 +1808,27 @@ export function MailWorkbench({
                                 }
                                 onOpenAttachment(task, att)
                               }}
-                              className="group inline-flex max-w-full items-center gap-2.5 rounded-[8px] bg-[#F4F4F5]/85 px-3 py-2 text-left transition-colors hover:bg-[#EAECEF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
+                              className="group flex w-full min-w-0 items-center gap-2.5 rounded-[8px] bg-[#F4F4F5]/85 px-2.5 py-1.5 text-left transition-colors hover:bg-[#EAECEF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
                             >
                               <AttachmentIcon
                                 fileName={att.fileName}
                                 mimeType={att.mimeType}
-                                size="md"
+                                size="compact"
                                 thumbnailSource={{
                                   kind: 'task',
                                   taskId: task.id,
                                   attachmentId: att.id,
                                 }}
                               />
-                              <span className="min-w-0">
-                                <span className="block max-w-[200px] truncate text-xs font-medium text-foreground">
-                                  {formatAttachmentDisplayName(displayFileName, 28)}
-                                </span>
+                              <span className="min-w-0 flex-1">
+                                <AttachmentFileName
+                                  fileName={displayFileName}
+                                  className="text-xs font-medium leading-snug text-foreground"
+                                />
                                 <span className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
                                   <span>{formatFileSize(att.sizeBytes)}</span>
                                   {isCompressedSmaller && (
-                                    <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
-                                      · 已压缩
-                                    </span>
+                                    <AttachmentCompressionBadge percent={savedPercent} />
                                   )}
                                 </span>
                               </span>
