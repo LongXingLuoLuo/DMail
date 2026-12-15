@@ -6,6 +6,7 @@ import {
   Copy,
   Edit3,
   ExternalLink,
+  Eye,
   FolderOpen,
   Inbox,
   Info,
@@ -26,7 +27,12 @@ import {
   Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { AttachmentIcon, formatAttachmentDisplayName } from '@/components/AttachmentIcon'
+import {
+  AttachmentIcon,
+  formatAttachmentDisplayName,
+  isPreviewableImageAttachment,
+} from '@/components/AttachmentIcon'
+import type { ImagePreviewItem } from '@/components/ImagePreviewDialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -112,6 +118,7 @@ interface MailWorkbenchProps {
   requeryingTaskIds: Record<string, boolean>
   onGoEnableImap: (task: MailTask) => void
   onOpenAttachment: (task: MailTask, attachment: MailAttachment) => void
+  onPreviewImageAttachments: (items: ImagePreviewItem[], initialIndex: number) => void
   onOpenCompose: () => void
 }
 
@@ -307,6 +314,7 @@ export function MailWorkbench({
   requeryingTaskIds,
   onGoEnableImap,
   onOpenAttachment,
+  onPreviewImageAttachments,
   onOpenCompose,
 }: MailWorkbenchProps) {
   const { privacyMode } = usePrivacy()
@@ -1751,62 +1759,97 @@ export function MailWorkbench({
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {taskAttachments.map((att) => {
-                    const displayFileName = maskFileName(att.fileName, privacyMode)
-                    const isCompressedSmaller =
-                      att.compressed && att.originalSizeBytes > att.sizeBytes
-                    const savedPercent = isCompressedSmaller
-                      ? Math.max(
-                          1,
-                          Math.round(
-                            ((att.originalSizeBytes - att.sizeBytes) /
-                              att.originalSizeBytes) *
-                              100
-                          )
-                        )
-                      : 0
-                    const tooltipText = isCompressedSmaller
-                      ? `点击打开 · 已压缩：${formatFileSize(att.originalSizeBytes)} → ${formatFileSize(att.sizeBytes)}（节省 ${savedPercent}%）`
-                      : `点击打开 ${displayFileName}（${formatFileSize(att.sizeBytes)}）`
+                  {(() => {
+                    const previewableImageItems: ImagePreviewItem[] = taskAttachments
+                      .filter((item) => isPreviewableImageAttachment(item.fileName, item.mimeType))
+                      .map((item) => ({
+                        id: item.id,
+                        fileName: item.fileName,
+                        mimeType: item.mimeType,
+                        sizeBytes: item.sizeBytes,
+                        originalSizeBytes: item.originalSizeBytes,
+                        compressed: item.compressed,
+                        source: {
+                          kind: 'task',
+                          taskId: task.id,
+                          attachmentId: item.id,
+                        },
+                      }))
 
-                    return (
-                      <Tooltip key={att.id}>
-                        <TooltipTrigger asChild>
-                          <button
-                            type="button"
-                            onClick={() => onOpenAttachment(task, att)}
-                            className="group inline-flex max-w-full items-center gap-2.5 rounded-[8px] bg-[#F4F4F5]/85 px-3 py-2 text-left transition-colors hover:bg-[#EAECEF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
-                          >
-                            <AttachmentIcon
-                              fileName={att.fileName}
-                              mimeType={att.mimeType}
-                              size="md"
-                              thumbnailSource={{
-                                kind: 'task',
-                                taskId: task.id,
-                                attachmentId: att.id,
+                    return taskAttachments.map((att) => {
+                      const displayFileName = maskFileName(att.fileName, privacyMode)
+                      const previewable = isPreviewableImageAttachment(att.fileName, att.mimeType)
+                      const actionVerb = previewable ? '点击预览' : '点击打开'
+                      const isCompressedSmaller =
+                        att.compressed && att.originalSizeBytes > att.sizeBytes
+                      const savedPercent = isCompressedSmaller
+                        ? Math.max(
+                            1,
+                            Math.round(
+                              ((att.originalSizeBytes - att.sizeBytes) /
+                                att.originalSizeBytes) *
+                                100
+                            )
+                          )
+                        : 0
+                      const tooltipText = isCompressedSmaller
+                        ? `${actionVerb} · 已压缩：${formatFileSize(att.originalSizeBytes)} → ${formatFileSize(att.sizeBytes)}（节省 ${savedPercent}%）`
+                        : `${actionVerb} ${displayFileName}（${formatFileSize(att.sizeBytes)}）`
+
+                      return (
+                        <Tooltip key={att.id}>
+                          <TooltipTrigger asChild>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (previewable) {
+                                  const idx = previewableImageItems.findIndex(
+                                    (item) => item.id === att.id
+                                  )
+                                  if (idx >= 0) {
+                                    onPreviewImageAttachments(previewableImageItems, idx)
+                                    return
+                                  }
+                                }
+                                onOpenAttachment(task, att)
                               }}
-                            />
-                            <span className="min-w-0">
-                              <span className="block max-w-[200px] truncate text-xs font-medium text-foreground">
-                                {formatAttachmentDisplayName(displayFileName, 28)}
+                              className="group inline-flex max-w-full items-center gap-2.5 rounded-[8px] bg-[#F4F4F5]/85 px-3 py-2 text-left transition-colors hover:bg-[#EAECEF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
+                            >
+                              <AttachmentIcon
+                                fileName={att.fileName}
+                                mimeType={att.mimeType}
+                                size="md"
+                                thumbnailSource={{
+                                  kind: 'task',
+                                  taskId: task.id,
+                                  attachmentId: att.id,
+                                }}
+                              />
+                              <span className="min-w-0">
+                                <span className="block max-w-[200px] truncate text-xs font-medium text-foreground">
+                                  {formatAttachmentDisplayName(displayFileName, 28)}
+                                </span>
+                                <span className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
+                                  <span>{formatFileSize(att.sizeBytes)}</span>
+                                  {isCompressedSmaller && (
+                                    <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
+                                      · 已压缩
+                                    </span>
+                                  )}
+                                </span>
                               </span>
-                              <span className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
-                                <span>{formatFileSize(att.sizeBytes)}</span>
-                                {isCompressedSmaller && (
-                                  <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
-                                    · 已压缩
-                                  </span>
-                                )}
-                              </span>
-                            </span>
-                            <ExternalLink className="h-3 w-3 shrink-0 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
-                          </button>
-                        </TooltipTrigger>
-                        <TooltipContent>{tooltipText}</TooltipContent>
-                      </Tooltip>
-                    )
-                  })}
+                              {previewable ? (
+                                <Eye className="h-3 w-3 shrink-0 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                              ) : (
+                                <ExternalLink className="h-3 w-3 shrink-0 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                              )}
+                            </button>
+                          </TooltipTrigger>
+                          <TooltipContent>{tooltipText}</TooltipContent>
+                        </Tooltip>
+                      )
+                    })
+                  })()}
                 </div>
               </section>
             )}

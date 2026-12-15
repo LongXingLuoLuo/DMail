@@ -4,6 +4,7 @@ import { open as openFileDialog } from '@tauri-apps/plugin-dialog'
 import type {
   AppSettings,
   AttachmentInspectItem,
+  AttachmentPreviewPayload,
   AttachmentThumbnailSource,
   BootstrapState,
   CreateTaskInput,
@@ -176,6 +177,17 @@ export function getAttachmentThumbnail(
     return Promise.resolve(null)
   }
   return invoke<string | null>('get_attachment_thumbnail', { source, maxEdge })
+}
+
+export function getAttachmentPreview(
+  source: AttachmentThumbnailSource
+): Promise<AttachmentPreviewPayload | null> {
+  if (!isTauriRuntime()) {
+    return Promise.resolve(null)
+  }
+  return invoke<AttachmentPreviewPayload | null>('get_attachment_preview', {
+    source,
+  })
 }
 
 export async function pickAttachmentPaths(): Promise<string[]> {

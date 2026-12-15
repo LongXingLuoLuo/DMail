@@ -18,6 +18,10 @@ import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ComposeDialog } from '@/components/ComposeDialog'
 import { DraftsWorkbench } from '@/components/DraftsWorkbench'
+import {
+  ImagePreviewDialog,
+  type ImagePreviewItem,
+} from '@/components/ImagePreviewDialog'
 import { MailWorkbench } from '@/components/MailWorkbench'
 import { SendersPanel } from '@/components/SendersPanel'
 import { RecipientsPanel } from '@/components/RecipientsPanel'
@@ -325,6 +329,10 @@ function AppContent() {
   ) : undefined
   const [senderSheetIntent, setSenderSheetIntent] =
     React.useState<SenderSheetIntent | null>(null)
+  const [imagePreviewState, setImagePreviewState] = React.useState<{
+    items: ImagePreviewItem[]
+    initialIndex: number
+  } | null>(null)
 
   // In-app Auto-Updater State
   const [appVersion, setAppVersion] = React.useState('0.1.0')
@@ -669,7 +677,8 @@ function AppContent() {
           cancelTarget ||
           deleteTarget ||
           exitConfirmPayload ||
-          updateDialogOpen
+          updateDialogOpen ||
+          imagePreviewState
       ) ||
       document.querySelector(
         '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
@@ -768,6 +777,7 @@ function AppContent() {
     deleteTarget,
     exitConfirmPayload,
     updateDialogOpen,
+    imagePreviewState,
     visibleTasks,
     visibleDrafts,
     selectedDraft,
@@ -1018,6 +1028,33 @@ function AppContent() {
     } catch (err) {
       const privacy = isPrivacyModeEnabled()
       const displayName = maskFileName(attachment.fileName, privacy)
+      toast.error(`无法打开附件「${displayName}」`, {
+        description: maskTextEmails(
+          extractErrorMessage(err, '本地附件快照不存在或无法使用默认程序打开'),
+          privacy
+        ),
+      })
+    }
+  }
+
+  const handlePreviewImageAttachments = React.useCallback(
+    (items: ImagePreviewItem[], initialIndex: number) => {
+      if (items.length === 0) return
+      setImagePreviewState({ items, initialIndex })
+    },
+    []
+  )
+
+  const handleOpenPreviewItemWithDefaultApp = async (item: ImagePreviewItem) => {
+    try {
+      if (item.source.kind === 'task') {
+        await openTaskAttachment(item.source.taskId, item.source.attachmentId)
+      } else if (item.source.kind === 'draft') {
+        await openDraftAttachment(item.source.draftId, item.source.attachmentId)
+      }
+    } catch (err) {
+      const privacy = isPrivacyModeEnabled()
+      const displayName = maskFileName(item.fileName, privacy)
       toast.error(`无法打开附件「${displayName}」`, {
         description: maskTextEmails(
           extractErrorMessage(err, '本地附件快照不存在或无法使用默认程序打开'),
@@ -1567,6 +1604,7 @@ function AppContent() {
                 requeryingTaskIds={requeryingTaskIds}
                 onGoEnableImap={handleGoEnableImap}
                 onOpenAttachment={(task, att) => void handleOpenAttachment(task, att)}
+                onPreviewImageAttachments={handlePreviewImageAttachments}
                 onOpenCompose={() => setComposeRequest({ mode: 'create' })}
               />
             )}
@@ -1582,6 +1620,7 @@ function AppContent() {
                 onEditDraft={(draft) => setComposeRequest({ mode: 'draft', draft })}
                 onDeleteDraft={handleDeleteDraft}
                 onOpenAttachment={handleOpenDraftAttachment}
+                onPreviewImageAttachments={handlePreviewImageAttachments}
                 onOpenCompose={() => setComposeRequest({ mode: 'create' })}
               />
             )}
@@ -1783,6 +1822,19 @@ function AppContent() {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+
+        {/* In-App Image Attachment Lightbox */}
+        <ImagePreviewDialog
+          open={Boolean(imagePreviewState)}
+          items={imagePreviewState?.items ?? []}
+          initialIndex={imagePreviewState?.initialIndex ?? 0}
+          onOpenChange={(open) => {
+            if (!open) setImagePreviewState(null)
+          }}
+          onOpenWithDefaultApp={(item) => {
+            void handleOpenPreviewItemWithDefaultApp(item)
+          }}
+        />
 
         {/* In-App Auto-Updater Dialog */}
         <UpdateDialog

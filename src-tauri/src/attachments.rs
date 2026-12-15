@@ -1,6 +1,7 @@
-use std::{collections::{HashMap, HashSet}, fs, io::{Cursor, Read, Write}, path::{Path, PathBuf}, sync::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard}};
-use image::{DynamicImage, ImageDecoder, ImageEncoder, metadata::Orientation, imageops::FilterType};
+use std::{collections::{HashMap, HashSet}, fs, io::{Cursor, Read, Write}, path::{Component, Path, PathBuf}, sync::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard}};
+use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageFormat, metadata::Orientation, imageops::FilterType};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use crate::{db::Database, models::{AttachmentInput, AttachmentInspectItem, MailAttachment}};
@@ -8,6 +9,19 @@ use crate::{db::Database, models::{AttachmentInput, AttachmentInspectItem, MailA
 pub const MAX_ATTACHMENT_COUNT: usize = 10;
 pub const MAX_TOTAL_ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
 pub const MAX_RAW_SOURCE_FILE_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_PREVIEW_EDGE: u32 = 2560;
+const MAX_IMAGE_EDGE: u32 = 16384;
+const MAX_ANIMATED_PREVIEW_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_STATIC_PREVIEW_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentPreviewPayload {
+    pub data_url: String,
+    pub mime_type: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
 
 type ThumbnailCache = HashMap<(String, u32), Option<String>>;
 
@@ -15,6 +29,7 @@ pub struct AttachmentStore {
     base_dir: PathBuf,
     io_lock: RwLock<()>,
     compress_lock: Mutex<()>,
+    preview_lock: Mutex<()>,
     staged: Mutex<HashMap<String, StagedAttachment>>,
     thumbnails: Mutex<ThumbnailCache>,
 }
@@ -97,18 +112,37 @@ fn has_transparency(img: &DynamicImage) -> bool {
     img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p.0[3] < 255)
 }
 
-fn decode_oriented_image(bytes: &[u8]) -> Result<DynamicImage, String> {
-    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+fn image_source_decoder(bytes: &[u8], max_alloc: u64) -> image::ImageResult<impl ImageDecoder + '_> {
+    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(16384); limits.max_image_height = Some(16384); limits.max_alloc = Some(128 * 1024 * 1024);
+    limits.max_image_width = Some(MAX_IMAGE_EDGE);
+    limits.max_image_height = Some(MAX_IMAGE_EDGE);
+    limits.max_alloc = Some(max_alloc);
     reader.limits(limits);
-    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
-    let (w, h) = decoder.dimensions();
-    if w == 0 || h == 0 || w > 16384 || h > 16384 || decoder.total_bytes() > 128 * 1024 * 1024 { return Err("图片尺寸或解码内存超过限制".into()); }
+    reader.into_decoder()
+}
+
+fn valid_image_dimensions((w, h): (u32, u32)) -> bool {
+    w > 0 && h > 0 && w <= MAX_IMAGE_EDGE && h <= MAX_IMAGE_EDGE
+}
+
+fn within_preview_budget(dimensions: (u32, u32), max_bytes: u64) -> bool {
+    let (w, h) = dimensions;
+    valid_image_dimensions(dimensions) && u64::from(w) * u64::from(h) * 4 <= max_bytes
+}
+
+fn decode_oriented_image(bytes: &[u8], max_alloc: u64, is_preview: bool) -> Result<(DynamicImage, Orientation), String> {
+    let mut decoder = image_source_decoder(bytes, max_alloc).map_err(|e| e.to_string())?;
+    let dimensions = decoder.dimensions();
+    if !valid_image_dimensions(dimensions) || decoder.total_bytes() > max_alloc
+        || (is_preview && !within_preview_budget(dimensions, max_alloc))
+    {
+        return Err("图片尺寸或解码内存超过限制".into());
+    }
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     img.apply_orientation(orientation);
-    Ok(img)
+    Ok((img, orientation))
 }
 
 fn encode_image(img: &DynamicImage, quality: u8) -> Result<(Vec<u8>, &'static str, &'static str), String> {
@@ -126,14 +160,14 @@ fn encode_image(img: &DynamicImage, quality: u8) -> Result<(Vec<u8>, &'static st
 
 fn compress_image_bytes(bytes: &[u8], max_dimension: u32, quality: u8) -> Result<(Vec<u8>, &'static str, &'static str), String> {
     if animated(bytes) { return Err("动画图片不压缩".into()); }
-    let mut img = decode_oriented_image(bytes)?;
+    let (mut img, _) = decode_oriented_image(bytes, 128 * 1024 * 1024, false)?;
     if max_dimension > 0 && (img.width() > max_dimension || img.height() > max_dimension) {
         img = img.resize(max_dimension, max_dimension, FilterType::Lanczos3);
     }
     encode_image(&img, quality)
 }
 
-fn read_thumbnail_source(file: fs::File) -> Option<Vec<u8>> {
+fn read_image_source(file: fs::File) -> Option<Vec<u8>> {
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > MAX_TOTAL_ATTACHMENT_BYTES {
         return None;
@@ -144,12 +178,63 @@ fn read_thumbnail_source(file: fs::File) -> Option<Vec<u8>> {
 }
 
 fn thumbnail_data_url(bytes: &[u8], max_edge: u32) -> Option<String> {
-    let mut img = decode_oriented_image(bytes).ok()?;
+    let (mut img, _) = decode_oriented_image(bytes, 128 * 1024 * 1024, false).ok()?;
     if img.width() > max_edge || img.height() > max_edge {
         img = img.thumbnail(max_edge, max_edge);
     }
     let (encoded, _, mime) = encode_image(&img, 80).ok()?;
     Some(format!("data:{mime};base64,{}", STANDARD.encode(encoded)))
+}
+
+fn preview_payload(bytes: &[u8], mime: &str, dimensions: Option<(u32, u32)>) -> AttachmentPreviewPayload {
+    let (width, height) = dimensions.unzip();
+    AttachmentPreviewPayload {
+        data_url: format!("data:{mime};base64,{}", STANDARD.encode(bytes)),
+        mime_type: mime.to_owned(),
+        width,
+        height,
+    }
+}
+
+fn image_preview(bytes: &[u8]) -> Option<AttachmentPreviewPayload> {
+    let format = image::guess_format(bytes).ok()?;
+    let mime = match format {
+        ImageFormat::Jpeg => "image/jpeg",
+        ImageFormat::Png => "image/png",
+        ImageFormat::WebP => "image/webp",
+        ImageFormat::Bmp => "image/bmp",
+        ImageFormat::Gif => {
+            // The logical screen dimensions are stored in the GIF header.
+            let header = bytes.get(6..13)?;
+            let width = u16::from_le_bytes([header[0], header[1]]).into();
+            let height = u16::from_le_bytes([header[2], header[3]]).into();
+            if !within_preview_budget((width, height), MAX_ANIMATED_PREVIEW_BYTES) {
+                return None;
+            }
+            return Some(preview_payload(bytes, "image/gif", Some((width, height))));
+        }
+        _ => return None,
+    };
+
+    if matches!(format, ImageFormat::Png | ImageFormat::WebP) && animated(bytes) {
+        let dimensions = image_source_decoder(bytes, MAX_ANIMATED_PREVIEW_BYTES).ok()?.dimensions();
+        if !within_preview_budget(dimensions, MAX_ANIMATED_PREVIEW_BYTES) {
+            return None;
+        }
+        return Some(preview_payload(bytes, mime, Some(dimensions)));
+    }
+
+    let (mut img, orientation) = decode_oriented_image(bytes, MAX_STATIC_PREVIEW_BYTES, true).ok()?;
+    let oversized = img.width() > MAX_PREVIEW_EDGE || img.height() > MAX_PREVIEW_EDGE;
+    if !oversized && orientation == Orientation::NoTransforms && format != ImageFormat::Bmp {
+        return Some(preview_payload(bytes, mime, Some((img.width(), img.height()))));
+    }
+    if oversized {
+        // Avoid the full-width RGBA32F intermediate used by Lanczos resizing.
+        img = img.thumbnail(MAX_PREVIEW_EDGE, MAX_PREVIEW_EDGE);
+    }
+    let (encoded, _, mime) = encode_image(&img, 90).ok()?;
+    Some(preview_payload(&encoded, mime, Some((img.width(), img.height()))))
 }
 
 impl AttachmentStore {
@@ -158,6 +243,7 @@ impl AttachmentStore {
             base_dir,
             io_lock: RwLock::new(()),
             compress_lock: Mutex::new(()),
+            preview_lock: Mutex::new(()),
             staged: Mutex::new(HashMap::new()),
             thumbnails: Mutex::new(HashMap::new()),
         }
@@ -179,7 +265,7 @@ impl AttachmentStore {
         if !fs::metadata(path).ok()?.is_file() {
             return None;
         }
-        let bytes = read_thumbnail_source(fs::File::open(path).ok()?)?;
+        let bytes = read_image_source(fs::File::open(path).ok()?)?;
         thumbnail_data_url(&bytes, max_edge)
     }
 
@@ -189,7 +275,7 @@ impl AttachmentStore {
         if let Some(cached) = self.thumbnails.lock().ok()?.get(&key) {
             return cached.clone();
         }
-        let bytes = read_thumbnail_source(file)?;
+        let bytes = read_image_source(file)?;
         let result = thumbnail_data_url(&bytes, max_edge);
         if let Ok(mut cache) = self.thumbnails.lock() {
             if cache.len() >= 256 {
@@ -198,6 +284,30 @@ impl AttachmentStore {
             cache.insert(key, result.clone());
         }
         result
+    }
+
+    pub(crate) fn stored_preview(&self, storage_key: &str) -> Option<AttachmentPreviewPayload> {
+        let _guard = self.lock_prepare().ok()?;
+        let path = self.resolve_safe_path(storage_key).ok()?;
+        self.read_preview(&path)
+    }
+
+    pub(crate) fn staged_preview(&self, token: &str) -> Option<AttachmentPreviewPayload> {
+        let _guard = self.lock_prepare().ok()?;
+        let file_name = self.staged.lock().ok()?.get(token)?.storage_file_name.clone();
+        self.read_preview(&self.base_dir.join(".staging").join(file_name))
+    }
+
+    fn read_preview(&self, path: &Path) -> Option<AttachmentPreviewPayload> {
+        let _preview = self.preview_lock.lock().ok()?;
+        if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
+            return None;
+        }
+        for parent in path.ancestors().skip(1) {
+            reject_link(&fs::symlink_metadata(parent).ok()?).ok()?;
+        }
+        let bytes = read_image_source(open_snapshot(path).ok()?)?;
+        image_preview(&bytes)
     }
 
     pub fn lock_prepare(&self) -> Result<RwLockReadGuard<'_, ()>, String> {
@@ -530,6 +640,116 @@ mod tests {
         assert_eq!(store.staged_thumbnail("missing", 96), None);
     }
 
+    #[test]
+    fn static_png_and_jpeg_previews_preserve_bytes_and_dimensions() {
+        for (format, mime) in [
+            (ImageFormat::Png, "image/png"),
+            (ImageFormat::Jpeg, "image/jpeg"),
+        ] {
+            let mut source = Cursor::new(Vec::new());
+            DynamicImage::new_rgb8(20, 10).write_to(&mut source, format).unwrap();
+            let preview = image_preview(source.get_ref()).unwrap();
+            assert_eq!(preview.mime_type, mime);
+            assert_eq!((preview.width, preview.height), (Some(20), Some(10)));
+            assert_eq!(preview.data_url, format!("data:{mime};base64,{}", STANDARD.encode(source.get_ref())));
+        }
+    }
+
+    #[test]
+    fn oversized_preview_is_resized_proportionally() {
+        let mut source = Cursor::new(Vec::new());
+        DynamicImage::new_rgb8(3200, 10).write_to(&mut source, ImageFormat::Png).unwrap();
+        let preview = image_preview(source.get_ref()).unwrap();
+        assert_eq!(preview.mime_type, "image/jpeg");
+        assert_eq!((preview.width, preview.height), (Some(2560), Some(8)));
+        let decoded = decode_thumbnail(&preview.data_url, "image/jpeg", ImageFormat::Jpeg);
+        assert_eq!((decoded.width(), decoded.height()), (2560, 8));
+    }
+
+    #[test]
+    fn gif_previews_preserve_original_bytes() {
+        let mut bytes = STANDARD.decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7").unwrap();
+        for signature in [b"GIF87a", b"GIF89a"] {
+            bytes[..6].copy_from_slice(signature);
+            let preview = image_preview(&bytes).unwrap();
+            assert_eq!(preview.mime_type, "image/gif");
+            assert_eq!((preview.width, preview.height), (Some(1), Some(1)));
+            assert_eq!(preview.data_url, format!("data:image/gif;base64,{}", STANDARD.encode(&bytes)));
+        }
+    }
+
+    #[test]
+    fn oversized_animated_previews_are_rejected() {
+        let mut gif = STANDARD.decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7").unwrap();
+        for (width, height) in [(0u16, 1u16), (16385, 1), (8192, 4097)] {
+            gif[6..8].copy_from_slice(&width.to_le_bytes());
+            gif[8..10].copy_from_slice(&height.to_le_bytes());
+            assert!(image_preview(&gif).is_none());
+        }
+
+        let mut png = Cursor::new(Vec::new());
+        DynamicImage::new_rgb8(1, 1).write_to(&mut png, ImageFormat::Png).unwrap();
+        let mut apng = png.into_inner();
+        apng.splice(33..33, *b"\0\0\0\x08acTL\0\0\0\x01\0\0\0\0\xb4\x2d\xe9\xa0");
+        for (width, height, crc) in [(8192u32, 4097u32, 0x9ef72bf9u32), (16385, 1, 0x463f4a31)] {
+            apng[16..20].copy_from_slice(&width.to_be_bytes());
+            apng[20..24].copy_from_slice(&height.to_be_bytes());
+            apng[29..33].copy_from_slice(&crc.to_be_bytes());
+            assert!(animated(&apng));
+            if width <= MAX_IMAGE_EDGE {
+                assert_eq!(image_source_decoder(&apng, MAX_ANIMATED_PREVIEW_BYTES).unwrap().dimensions(), (width, height));
+            }
+            assert!(image_preview(&apng).is_none());
+        }
+
+        let mut frame = Cursor::new(Vec::new());
+        DynamicImage::new_rgb8(1, 1).write_to(&mut frame, ImageFormat::WebP).unwrap();
+        let frame_chunk = &frame.get_ref()[12..];
+        let mut webp = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x02\0\0\0\0\0\0\0\0\0ANIM\x06\0\0\0\0\0\0\0\0\0ANMF".to_vec();
+        webp.extend_from_slice(&(16 + frame_chunk.len() as u32).to_le_bytes());
+        webp.extend_from_slice(&[0; 16]); // Frame position, size minus one, duration and flags.
+        webp.extend_from_slice(frame_chunk);
+        let riff_size = (webp.len() - 8) as u32;
+        webp[4..8].copy_from_slice(&riff_size.to_le_bytes());
+        assert!(image_preview(&webp).is_some());
+        webp[24..27].copy_from_slice(&[0xff, 0x1f, 0]); // Canvas width 8192.
+        webp[27..30].copy_from_slice(&[0, 0x10, 0]); // Canvas height 4097.
+        assert_eq!(image_source_decoder(&webp, MAX_ANIMATED_PREVIEW_BYTES).unwrap().dimensions(), (8192, 4097));
+        assert!(image_preview(&webp).is_none());
+    }
+
+    #[test]
+    fn preview_rejects_non_images_and_invalid_static_images() {
+        for bytes in [
+            b"<svg xmlns='http://www.w3.org/2000/svg'/>".as_slice(),
+            b"plain text",
+            b"\x89PNG\r\n\x1a\n",
+            b"\x89PNG\r\n\x1a\n\0\0\0\0acTL\0\0\0\0",
+            b"RIFF\x0e\0\0\0WEBPVP8X\x01\0\0\0\x02\0",
+        ] {
+            assert!(image_preview(bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn preview_rejects_paths_outside_storage() {
+        let dir = std::env::temp_dir().join(format!("dmail-preview-{}", Uuid::new_v4()));
+        let base = dir.join("attachments");
+        fs::create_dir_all(&base).unwrap();
+        let outside = dir.join("outside.png");
+        DynamicImage::new_rgb8(2, 1).save(&outside).unwrap();
+        let stored = base.join("inside.png");
+        fs::copy(&outside, &stored).unwrap();
+        let store = AttachmentStore::new(base.clone());
+        let inside = store.stored_preview("inside.png");
+        let escaped_key = store.stored_preview("../outside.png");
+        let escaped_path = store.read_preview(&base.join("../outside.png"));
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(inside.is_some());
+        assert!(escaped_key.is_none());
+        assert!(escaped_path.is_none());
+    }
+
     fn draft(id: &str, attachments: Vec<MailAttachment>) -> MailDraft {
         MailDraft {
             id: id.into(), sender_id: None, sender_email: String::new(), recipient_email: String::new(),
@@ -740,6 +960,10 @@ mod tests {
         oriented.extend_from_slice(&original[2..]);
         let (encoded, _, _) = compress_image_bytes(&oriented, 0, 78).unwrap();
         let decoded = image::load_from_memory(&encoded).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (20, 40));
+        let preview = image_preview(&oriented).unwrap();
+        assert_eq!((preview.width, preview.height), (Some(20), Some(40)));
+        let decoded = decode_thumbnail(&preview.data_url, "image/jpeg", ImageFormat::Jpeg);
         assert_eq!((decoded.width(), decoded.height()), (20, 40));
     }
     #[test]

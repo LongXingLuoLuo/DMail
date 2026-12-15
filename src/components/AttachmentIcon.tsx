@@ -187,7 +187,33 @@ const EXTENSION_KIND_MAP: Record<string, AttachmentVisualKind> = {
 }
 
 const DECODABLE_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'bmp'])
+const PREVIEWABLE_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'bmp', 'gif'])
+const PREVIEWABLE_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/bmp',
+  'image/gif',
+])
 const NON_DECODABLE_IMAGE_EXTENSIONS = new Set(['svg', 'ico'])
+
+/**
+ * Determine whether an attachment should open in the in-app image preview dialog.
+ * Strictly allows common raster formats (incl. GIF) and excludes SVG/ICO/HEIC/TIFF/etc.
+ */
+export function isPreviewableImageAttachment(
+  fileName: string,
+  mimeType: string
+): boolean {
+  const ext = extractFileExtension(fileName)
+  const mime = normalizeMimeType(mimeType)
+
+  if (ext) {
+    return PREVIEWABLE_IMAGE_EXTENSIONS.has(ext)
+  }
+  return PREVIEWABLE_IMAGE_MIMES.has(mime)
+}
 
 function extractFileExtension(fileName: string): string {
   const trimmed = fileName.trim()

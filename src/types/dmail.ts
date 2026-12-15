@@ -151,6 +151,13 @@ export type AttachmentThumbnailSource =
   | { kind: 'staged'; stagedToken: string }
   | { kind: 'localPath'; sourcePath: string }
 
+export interface AttachmentPreviewPayload {
+  dataUrl: string
+  mimeType: string
+  width?: number | null
+  height?: number | null
+}
+
 export type DraftSourceKind = 'manual' | 'recovery'
 
 export interface MailDraft {

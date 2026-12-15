@@ -2,6 +2,7 @@ use std::path::Path;
 use serde::Deserialize;
 use tauri::State;
 use uuid::Uuid;
+use crate::{attachments::{AttachmentPreviewPayload, AttachmentStore}, db::Database};
 use crate::{credentials, imap::{self, ImapCredentials}, models::*, scheduler::{self, AppState}, smtp};
 
 type Result<T> = std::result::Result<T, String>;
@@ -203,6 +204,35 @@ pub enum AttachmentThumbnailSource {
     Staged { staged_token: String },
     #[serde(rename_all = "camelCase")]
     LocalPath { source_path: String },
+}
+
+#[tauri::command]
+pub async fn get_attachment_preview(
+    state: State<'_, AppState>,
+    source: AttachmentThumbnailSource,
+) -> Result<Option<AttachmentPreviewPayload>> {
+    let db = state.db.clone();
+    let store = state.attachments.clone();
+    tokio::task::spawn_blocking(move || attachment_preview(&db, &store, source))
+        .await.map_err(|e| e.to_string())?
+}
+
+fn attachment_preview(db: &Database, store: &AttachmentStore, source: AttachmentThumbnailSource) -> Result<Option<AttachmentPreviewPayload>> {
+    let (attachments, attachment_id) = match source {
+        AttachmentThumbnailSource::Task { task_id, attachment_id } => {
+            (db.get_task(&task_id)?.map(|task| task.attachments), attachment_id)
+        }
+        AttachmentThumbnailSource::Draft { draft_id, attachment_id } => {
+            (db.get_draft(&draft_id)?.map(|draft| draft.attachments), attachment_id)
+        }
+        AttachmentThumbnailSource::Staged { staged_token } => {
+            return Ok(store.staged_preview(&staged_token));
+        }
+        AttachmentThumbnailSource::LocalPath { .. } => return Ok(None),
+    };
+    Ok(attachments.into_iter().flatten()
+        .find(|attachment| attachment.id == attachment_id)
+        .and_then(|attachment| store.stored_preview(&attachment.storage_key)))
 }
 
 #[tauri::command]
@@ -424,4 +454,26 @@ pub fn confirm_force_exit(app: tauri::AppHandle, state: State<'_, AppState>) {
     state.force_exit_allowed.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = state.wake_lock.set(false);
     app.exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attachments_preview_rejects_local_path() {
+        let db = Database::open_in_memory().unwrap();
+        let root = std::env::temp_dir().join(format!("dmail-preview-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("local.png");
+        image::DynamicImage::new_rgb8(1, 1).save(&path).unwrap();
+        let store = AttachmentStore::new(root.clone());
+        assert!(store.stored_preview("local.png").is_some());
+
+        let result = attachment_preview(&db, &store, AttachmentThumbnailSource::LocalPath {
+            source_path: path.to_str().unwrap().to_owned(),
+        });
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(result.unwrap().is_none());
+    }
 }
