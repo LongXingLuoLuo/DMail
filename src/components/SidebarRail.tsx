@@ -332,93 +332,95 @@ export function SidebarRail({
         })}
       </nav>
 
-      {/* Bottom Settings */}
-      <div className={cn('mt-auto px-2.5', engineReady && !privacyMode ? 'pb-4' : 'pb-1.5', collapsed && 'px-2')}>
-        <Tooltip delayDuration={collapsed ? 200 : 500}>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label="设置"
-              aria-current={activeView === 'settings' ? 'page' : undefined}
-              onClick={() => onSelectView('settings')}
-              className={cn(
-                'relative flex h-[34px] w-full items-center rounded-[8px] text-[13px] transition-colors',
-                collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
-                activeView === 'settings'
-                  ? 'bg-[#EFF6FF] font-medium text-[#18181B] dark:bg-blue-500/[0.14] dark:text-[#FAFAFA]'
-                  : 'text-zinc-600 hover:bg-black/[0.04] hover:text-[#18181B] dark:text-zinc-400 dark:hover:bg-white/[0.05] dark:hover:text-[#FAFAFA]'
-              )}
-            >
-              <Settings2
+      {/* Bottom Status & Settings */}
+      <div className="mt-auto">
+        {(!engineReady || privacyMode) && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <div
+                role="group"
+                aria-label={!engineReady ? '本地发信引擎异常' : '脱敏模式'}
+                tabIndex={0}
                 className={cn(
-                  'h-4 w-4 shrink-0',
-                  activeView === 'settings'
-                    ? 'text-cobalt'
-                    : 'text-zinc-500 dark:text-zinc-400'
+                  'flex items-center gap-1.5 pb-2 pt-1.5 text-[11px] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+                  collapsed ? 'justify-center px-1' : 'px-4'
                 )}
-              />
-              {!collapsed && <span className="truncate">设置</span>}
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="right" className="flex items-center gap-1.5">
-            <span>设置</span>
-            <span className="text-zinc-400">Ctrl+7</span>
-          </TooltipContent>
-        </Tooltip>
-      </div>
-
-      {(!engineReady || privacyMode) && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <div
-              role="group"
-              aria-label={!engineReady ? '本地发信引擎异常' : '脱敏模式'}
-              tabIndex={0}
-              className={cn(
-                'flex items-center gap-1.5 pb-3.5 pt-2 text-[11px] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
-                collapsed ? 'justify-center px-1' : 'px-4'
-              )}
-            >
+              >
+                {!engineReady && (
+                  <>
+                    <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-danger" />
+                    {!collapsed && <span className="font-medium text-danger-foreground">引擎异常</span>}
+                  </>
+                )}
+                {privacyMode && (
+                  <EyeOff aria-hidden="true" className="h-3 w-3 shrink-0 text-cobalt" />
+                )}
+                {engineReady && !collapsed && <span className="text-cobalt">脱敏模式</span>}
+              </div>
+            </TooltipTrigger>
+            <TooltipContent side="right" className="max-w-xs space-y-1">
               {!engineReady && (
                 <>
-                  <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-danger" />
-                  {!collapsed && <span className="font-medium text-danger-foreground">引擎异常</span>}
+                  <div className="font-medium">本地发信调度引擎异常</div>
+                  {engineStatus.errorReason && (
+                    <div className="text-[11px] text-danger-foreground">{engineStatus.errorReason}</div>
+                  )}
+                  <div className="text-[11px] text-muted-foreground">
+                    {pendingSummary} ·{' '}
+                    {wakeActive
+                      ? '防休眠锁已激活'
+                      : wakeLockEnabled
+                        ? '防休眠已开启（待命）'
+                        : '防休眠已关闭'}
+                  </div>
+                  <div className="tabular-nums text-[11px] text-muted-foreground">
+                    {formatClockHMS(localNowMs)} ({offsetLabel})
+                  </div>
                 </>
               )}
               {privacyMode && (
-                <EyeOff aria-hidden="true" className="h-3 w-3 shrink-0 text-cobalt" />
+                <div className="text-[11px] font-medium text-cobalt">
+                  脱敏模式已开启（Ctrl+Shift+H 退出）
+                </div>
               )}
-              {engineReady && !collapsed && <span className="text-cobalt">脱敏模式</span>}
-            </div>
-          </TooltipTrigger>
-          <TooltipContent side="right" className="max-w-xs space-y-1">
-            {!engineReady && (
-              <>
-                <div className="font-medium">本地发信调度引擎异常</div>
-                {engineStatus.errorReason && (
-                  <div className="text-[11px] text-danger-foreground">{engineStatus.errorReason}</div>
+            </TooltipContent>
+          </Tooltip>
+        )}
+
+        <div className={cn('px-2.5 pb-4', collapsed && 'px-2')}>
+          <Tooltip delayDuration={collapsed ? 200 : 500}>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="设置"
+                aria-current={activeView === 'settings' ? 'page' : undefined}
+                onClick={() => onSelectView('settings')}
+                className={cn(
+                  'relative flex h-[34px] w-full items-center rounded-[8px] text-[13px] transition-colors',
+                  collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
+                  activeView === 'settings'
+                    ? 'bg-[#EFF6FF] font-medium text-[#18181B] dark:bg-blue-500/[0.14] dark:text-[#FAFAFA]'
+                    : 'text-zinc-600 hover:bg-black/[0.04] hover:text-[#18181B] dark:text-zinc-400 dark:hover:bg-white/[0.05] dark:hover:text-[#FAFAFA]'
                 )}
-                <div className="text-[11px] text-muted-foreground">
-                  {pendingSummary} ·{' '}
-                  {wakeActive
-                    ? '防休眠锁已激活'
-                    : wakeLockEnabled
-                      ? '防休眠已开启（待命）'
-                      : '防休眠已关闭'}
-                </div>
-                <div className="tabular-nums text-[11px] text-muted-foreground">
-                  {formatClockHMS(localNowMs)} ({offsetLabel})
-                </div>
-              </>
-            )}
-            {privacyMode && (
-              <div className="text-[11px] font-medium text-cobalt">
-                脱敏模式已开启（Ctrl+Shift+H 退出）
-              </div>
-            )}
-          </TooltipContent>
-        </Tooltip>
-      )}
+              >
+                <Settings2
+                  className={cn(
+                    'h-4 w-4 shrink-0',
+                    activeView === 'settings'
+                      ? 'text-cobalt'
+                      : 'text-zinc-500 dark:text-zinc-400'
+                  )}
+                />
+                {!collapsed && <span className="truncate">设置</span>}
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right" className="flex items-center gap-1.5">
+              <span>设置</span>
+              <span className="text-zinc-400">Ctrl+7</span>
+            </TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
     </aside>
   )
 }
