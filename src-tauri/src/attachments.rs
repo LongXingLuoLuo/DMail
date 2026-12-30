@@ -298,6 +298,15 @@ impl AttachmentStore {
         self.read_preview(&self.base_dir.join(".staging").join(file_name))
     }
 
+    pub(crate) fn local_preview(&self, path: &Path) -> Option<AttachmentPreviewPayload> {
+        let _preview = self.preview_lock.lock().ok()?;
+        if !fs::metadata(path).ok()?.is_file() {
+            return None;
+        }
+        let bytes = read_image_source(fs::File::open(path).ok()?)?;
+        image_preview(&bytes)
+    }
+
     fn read_preview(&self, path: &Path) -> Option<AttachmentPreviewPayload> {
         let _preview = self.preview_lock.lock().ok()?;
         if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
@@ -386,10 +395,71 @@ impl AttachmentStore {
     pub fn cleanup_on_startup(&self, db: &Database) -> Result<usize, String> {
         self.cleanup_impl(|| Self::referenced_keys(db), true)
     }
+    pub fn cleanup_temp_previews() -> Result<usize, String> {
+        Self::cleanup_temp_previews_in(&std::env::temp_dir().join("dmail-preview"))
+    }
+    fn cleanup_temp_previews_in(dir: &Path) -> Result<usize, String> {
+        let meta = match fs::symlink_metadata(dir) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e.to_string()),
+        };
+        reject_link(&meta)?;
+        if !meta.is_dir() {
+            return Ok(0);
+        }
+        let mut removed = 0;
+        for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let Ok(entry) = entry else { continue };
+            let path = entry.path();
+            let Ok(entry_meta) = fs::symlink_metadata(&path) else { continue };
+            if reject_link(&entry_meta).is_err() {
+                continue;
+            }
+            if entry_meta.is_dir() {
+                let Ok(children) = fs::read_dir(&path) else { continue };
+                for child in children.flatten() {
+                    let child_path = child.path();
+                    if let Ok(child_meta) = fs::symlink_metadata(&child_path) {
+                        if reject_link(&child_meta).is_ok() && child_meta.is_file() {
+                            let _ = fs::remove_file(&child_path);
+                        }
+                    }
+                }
+                if fs::remove_dir(&path).is_ok() {
+                    removed += 1;
+                }
+            } else if entry_meta.is_file() && fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+        let _ = fs::remove_dir(dir);
+        Ok(removed)
+    }
+    fn reject_dangerous_open_extension(display_file_name: &str) -> Result<(), String> {
+        let ext = display_file_name.trim_end_matches([' ', '.']).rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        if ["exe","com","bat","cmd","ps1","psm1","vbs","vbe","js","jse","wsf","wsh","msi","msp","scr","pif","cpl","lnk","reg","hta","dll","sys","inf","jar","appref-ms"].contains(&ext.as_str()) {
+            return Err("出于安全考虑，不能直接打开可执行文件、脚本或快捷方式附件".into());
+        }
+        Ok(())
+    }
+
+    fn copy_to_temp_preview(mut src: fs::File, display_file_name: &str, scope: &str, item_id: &str) -> Result<PathBuf, String> {
+        let safe_id = |s: &str| -> String { let v: String = s.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect(); if v.is_empty() { "unknown".into() } else { v } };
+        let name: String = display_file_name.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).take(180).collect();
+        let name = name.trim_matches([' ', '.']);
+        let name = if name.is_empty() { "attachment" } else { name };
+        let dir = std::env::temp_dir().join("dmail-preview").join(format!("{}-{}-{}", safe_id(scope), safe_id(item_id), Uuid::new_v4()));
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let dest = dir.join(name);
+        let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&dest).map_err(|e| e.to_string())?;
+        std::io::copy(&mut src, &mut out).map_err(|e| e.to_string())?;
+        Ok(dest)
+    }
+
     pub fn prepare_preview_copy(&self, storage_key: &str, display_file_name: &str, task_id: &str, attachment_id: &str) -> Result<PathBuf, String> {
         let _guard = self.lock_prepare()?;
-        let ext = display_file_name.trim_end_matches([' ', '.']).rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-        if ["exe","com","bat","cmd","ps1","psm1","vbs","vbe","js","jse","wsf","wsh","msi","msp","scr","pif","cpl","lnk","reg","hta","dll","sys","inf","jar","appref-ms"].contains(&ext.as_str()) { return Err("出于安全考虑，不能直接打开可执行文件、脚本或快捷方式附件".into()); }
+        Self::reject_dangerous_open_extension(display_file_name)?;
         let (hash, suffix) = storage_key.split_once('.').map_or((storage_key, None), |(h, s)| (h, Some(s)));
         if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) || suffix.is_some_and(|s| s.is_empty() || s.len() > 12 || !s.bytes().all(|b| b.is_ascii_alphanumeric())) { return Err("附件存储键无效".into()); }
         reject_link(&fs::symlink_metadata(&self.base_dir).map_err(|e| e.to_string())?)?;
@@ -397,17 +467,33 @@ impl AttachmentStore {
         let path = self.base_dir.join(storage_key);
         let canonical = fs::canonicalize(&path).map_err(|e| e.to_string())?;
         if canonical.parent() != Some(base.as_path()) { return Err("附件路径不安全".into()); }
-        let mut src = open_snapshot(&path)?;
-        let safe_id = |s: &str| -> String { let v: String = s.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect(); if v.is_empty() { "unknown".into() } else { v } };
-        let name: String = display_file_name.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).take(180).collect();
-        let name = name.trim_matches([' ', '.']);
-        let name = if name.is_empty() { "attachment" } else { name };
-        let dir = std::env::temp_dir().join("dmail-preview").join(format!("{}-{}-{}", safe_id(task_id), safe_id(attachment_id), Uuid::new_v4()));
-        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let dest = dir.join(name);
-        let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&dest).map_err(|e| e.to_string())?;
-        std::io::copy(&mut src, &mut out).map_err(|e| e.to_string())?;
-        Ok(dest)
+        let src = open_snapshot(&path)?;
+        Self::copy_to_temp_preview(src, display_file_name, task_id, attachment_id)
+    }
+
+    pub fn prepare_staged_preview_copy(&self, token: &str) -> Result<PathBuf, String> {
+        let _guard = self.lock_prepare()?;
+        let staged = self.staged.lock().map_err(|e| e.to_string())?.get(token).cloned().ok_or("暂存附件已失效，请重新添加")?;
+        Self::reject_dangerous_open_extension(&staged.file_name)?;
+        let dir = self.base_dir.join(".staging");
+        reject_link(&fs::symlink_metadata(&dir).map_err(|e| e.to_string())?)?;
+        let src = open_snapshot(&dir.join(&staged.storage_file_name))?;
+        Self::copy_to_temp_preview(src, &staged.file_name, "staged", token)
+    }
+
+    pub fn validate_local_open_path(source_path: &str) -> Result<PathBuf, String> {
+        let trimmed = source_path.trim();
+        if trimmed.is_empty() {
+            return Err("附件路径为空".into());
+        }
+        let path = PathBuf::from(trimmed);
+        let meta = fs::metadata(&path).map_err(|_| "本地附件不存在或无法访问".to_string())?;
+        if !meta.is_file() {
+            return Err("本地附件不是有效文件".into());
+        }
+        let file_name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+        Self::reject_dangerous_open_extension(file_name)?;
+        Ok(path)
     }
     pub fn inspect_and_stage_paths(&self, paths: &[String], compress_enabled: bool, max_dimension: u32, quality: u8) -> Result<Vec<AttachmentInspectItem>, String> {
         let _guard = self.lock_prepare()?;
@@ -978,5 +1064,19 @@ mod tests {
         assert_eq!(a.file_name, "tiny.png");
         assert_eq!(fs::read(store.resolve_safe_path(&a.storage_key).unwrap()).unwrap(), fs::read(path).unwrap());
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn cleanup_temp_previews_removes_preview_copies_and_handles_missing_dir() {
+        let root = std::env::temp_dir().join(format!("dmail-preview-gc-{}", Uuid::new_v4()));
+        assert_eq!(AttachmentStore::cleanup_temp_previews_in(&root).unwrap(), 0);
+        let sub_a = root.join("task-1-uuid-a");
+        let sub_b = root.join("draft-2-uuid-b");
+        fs::create_dir_all(&sub_a).unwrap();
+        fs::create_dir_all(&sub_b).unwrap();
+        fs::write(sub_a.join("report.pdf"), b"pdf").unwrap();
+        fs::write(sub_b.join("photo.jpg"), b"jpg").unwrap();
+        fs::write(root.join("stray.tmp"), b"tmp").unwrap();
+        assert_eq!(AttachmentStore::cleanup_temp_previews_in(&root).unwrap(), 3);
+        assert!(!root.exists());
     }
 }

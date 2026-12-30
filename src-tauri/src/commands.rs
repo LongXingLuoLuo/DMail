@@ -228,7 +228,9 @@ fn attachment_preview(db: &Database, store: &AttachmentStore, source: Attachment
         AttachmentThumbnailSource::Staged { staged_token } => {
             return Ok(store.staged_preview(&staged_token));
         }
-        AttachmentThumbnailSource::LocalPath { .. } => return Ok(None),
+        AttachmentThumbnailSource::LocalPath { source_path } => {
+            return Ok(store.local_preview(std::path::Path::new(&source_path)));
+        }
     };
     Ok(attachments.into_iter().flatten()
         .find(|attachment| attachment.id == attachment_id)
@@ -261,6 +263,33 @@ pub async fn open_task_attachment(state: State<'_, AppState>, task_id: String, a
         let task = db.get_task(&task_id)?.ok_or("任务不存在")?;
         let att = task.attachments.iter().find(|a| a.id == attachment_id).ok_or("附件不存在")?;
         crate::win32::open_path_with_default_app(&store.prepare_preview_copy(&att.storage_key, &att.file_name, &task_id, &attachment_id)?)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn open_attachment_source(state: State<'_, AppState>, source: AttachmentThumbnailSource) -> Result<()> {
+    let db = state.db.clone();
+    let store = state.attachments.clone();
+    tokio::task::spawn_blocking(move || {
+        let target = match source {
+            AttachmentThumbnailSource::Task { task_id, attachment_id } => {
+                let task = db.get_task(&task_id)?.ok_or("任务不存在")?;
+                let att = task.attachments.iter().find(|a| a.id == attachment_id).ok_or("附件不存在")?;
+                store.prepare_preview_copy(&att.storage_key, &att.file_name, &task_id, &attachment_id)?
+            }
+            AttachmentThumbnailSource::Draft { draft_id, attachment_id } => {
+                let draft = db.get_draft(&draft_id)?.ok_or("草稿不存在")?;
+                let att = draft.attachments.iter().find(|a| a.id == attachment_id).ok_or("附件不存在")?;
+                store.prepare_preview_copy(&att.storage_key, &att.file_name, &draft_id, &attachment_id)?
+            }
+            AttachmentThumbnailSource::Staged { staged_token } => {
+                store.prepare_staged_preview_copy(&staged_token)?
+            }
+            AttachmentThumbnailSource::LocalPath { source_path } => {
+                AttachmentStore::validate_local_open_path(&source_path)?
+            }
+        };
+        crate::win32::open_path_with_default_app(&target)
     }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
@@ -461,19 +490,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn attachments_preview_rejects_local_path() {
+    fn attachments_preview_supports_local_path_images_and_rejects_missing() {
         let db = Database::open_in_memory().unwrap();
         let root = std::env::temp_dir().join(format!("dmail-preview-{}", Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         let path = root.join("local.png");
-        image::DynamicImage::new_rgb8(1, 1).save(&path).unwrap();
+        image::DynamicImage::new_rgb8(2, 2).save(&path).unwrap();
         let store = AttachmentStore::new(root.clone());
-        assert!(store.stored_preview("local.png").is_some());
 
-        let result = attachment_preview(&db, &store, AttachmentThumbnailSource::LocalPath {
+        let ok_result = attachment_preview(&db, &store, AttachmentThumbnailSource::LocalPath {
             source_path: path.to_str().unwrap().to_owned(),
         });
+        assert!(ok_result.unwrap().is_some());
+
+        let missing_result = attachment_preview(&db, &store, AttachmentThumbnailSource::LocalPath {
+            source_path: root.join("missing.png").to_str().unwrap().to_owned(),
+        });
         std::fs::remove_dir_all(root).unwrap();
-        assert!(result.unwrap().is_none());
+        assert!(missing_result.unwrap().is_none());
     }
 }

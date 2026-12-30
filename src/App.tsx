@@ -42,6 +42,7 @@ import {
   extractErrorMessage,
   getBootstrapState,
   isTauriRuntime,
+  openAttachmentSource,
   openDraftAttachment,
   openTaskAttachment,
   recheckTaskImap,
@@ -81,6 +82,7 @@ import {
 } from '@/lib/updater'
 import type {
   AppSettings,
+  AttachmentThumbnailSource,
   AvailableUpdateSummary,
   ComposeRequest,
   CreateTaskInput,
@@ -1062,23 +1064,26 @@ function AppContent() {
     []
   )
 
-  const handleOpenPreviewItemWithDefaultApp = async (item: ImagePreviewItem) => {
-    try {
-      if (item.source.kind === 'task') {
-        await openTaskAttachment(item.source.taskId, item.source.attachmentId)
-      } else if (item.source.kind === 'draft') {
-        await openDraftAttachment(item.source.draftId, item.source.attachmentId)
+  const handleOpenAttachmentSource = React.useCallback(
+    async (fileName: string, source: AttachmentThumbnailSource) => {
+      try {
+        await openAttachmentSource(source)
+      } catch (err) {
+        const privacy = isPrivacyModeEnabled()
+        const displayName = maskFileName(fileName, privacy)
+        toast.error(`无法打开附件「${displayName}」`, {
+          description: maskTextEmails(
+            extractErrorMessage(err, '本地附件快照不存在或无法使用默认程序打开'),
+            privacy
+          ),
+        })
       }
-    } catch (err) {
-      const privacy = isPrivacyModeEnabled()
-      const displayName = maskFileName(item.fileName, privacy)
-      toast.error(`无法打开附件「${displayName}」`, {
-        description: maskTextEmails(
-          extractErrorMessage(err, '本地附件快照不存在或无法使用默认程序打开'),
-          privacy
-        ),
-      })
-    }
+    },
+    []
+  )
+
+  const handleOpenPreviewItemWithDefaultApp = async (item: ImagePreviewItem) => {
+    await handleOpenAttachmentSource(item.fileName, item.source)
   }
 
   const handleSaveSender = async (input: SenderInput): Promise<boolean> => {
@@ -1646,6 +1651,7 @@ function AppContent() {
           recipients={recipients}
           tasks={tasks}
           settings={settings}
+          imagePreviewOpen={Boolean(imagePreviewState)}
           onClose={() => setComposeRequest(null)}
           onGoAddSender={() => {
             setComposeRequest(null)
@@ -1655,6 +1661,8 @@ function AppContent() {
           onQuickSaveRecipient={handleQuickSaveRecipient}
           onSaveDraft={handleSaveDraft}
           onSubmitMail={handleSubmitMail}
+          onPreviewImageAttachments={handlePreviewImageAttachments}
+          onOpenAttachmentSource={handleOpenAttachmentSource}
         />
 
         {/* Cancel Scheduled Task Confirmation */}

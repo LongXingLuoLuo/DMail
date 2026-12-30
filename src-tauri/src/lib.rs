@@ -43,6 +43,7 @@ pub fn run() {
             let recovered_draft_ids = db.promote_recovery_drafts_on_startup(now).map_err(std::io::Error::other)?;
             let attachments = Arc::new(attachments::AttachmentStore::new(path.join("attachments")));
             let _ = attachments.cleanup_on_startup(&db);
+            let _ = attachments::AttachmentStore::cleanup_temp_previews();
             let mut state = AppState::with_attachments(db, attachments, Arc::new(TauriEvents(app.handle().clone())));
             state.recovered_draft_ids = Arc::new(recovered_draft_ids);
             app.manage(state.clone());
@@ -97,7 +98,7 @@ pub fn run() {
             commands::cancel_mail_task, commands::delete_mail_task, commands::recheck_task_imap, commands::confirm_force_exit,
             commands::prepare_for_update_install, commands::inspect_attachment_paths, commands::discard_staged_attachments, commands::open_task_attachment,
             commands::save_draft, commands::save_recovery_draft, commands::discard_recovery_draft,
-            commands::delete_draft, commands::open_draft_attachment, commands::get_attachment_thumbnail,
+            commands::delete_draft, commands::open_draft_attachment, commands::open_attachment_source, commands::get_attachment_thumbnail,
             commands::get_attachment_preview
         ])
         .run(tauri::generate_context!())

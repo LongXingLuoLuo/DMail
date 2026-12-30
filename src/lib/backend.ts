@@ -169,6 +169,12 @@ export function openTaskAttachment(
   return invoke<void>('open_task_attachment', { taskId, attachmentId })
 }
 
+export function openAttachmentSource(
+  source: AttachmentThumbnailSource
+): Promise<void> {
+  return invoke<void>('open_attachment_source', { source })
+}
+
 export function getAttachmentThumbnail(
   source: AttachmentThumbnailSource,
   maxEdge = 96

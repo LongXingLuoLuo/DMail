@@ -5,6 +5,8 @@ import {
   Calendar as CalendarIcon,
   ChevronDown,
   Clock,
+  ExternalLink,
+  Eye,
   Image as ImageIcon,
   ImageDown,
   Loader2,
@@ -24,7 +26,9 @@ import {
   AttachmentFileName,
   AttachmentIcon,
   formatCompressionSavedPercent,
+  isPreviewableImageAttachment,
 } from '@/components/AttachmentIcon'
+import type { ImagePreviewItem } from '@/components/ImagePreviewDialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -246,12 +250,15 @@ interface ComposeDialogProps {
   tasks: MailTask[]
   settings: AppSettings
   nowMs?: number
+  imagePreviewOpen?: boolean
   onClose: () => void
   onGoAddSender: () => void
   onQuickSaveRecipient: (email: string) => Promise<RecipientRecord | null>
   onSaveDraft: (input: SaveDraftInput) => Promise<void>
   onSubmitMail: (payload: CreateTaskInput & { editTaskId?: string }) =>
     Promise<{ ok: boolean; error?: string }>
+  onPreviewImageAttachments?: (items: ImagePreviewItem[], initialIndex: number) => void
+  onOpenAttachmentSource?: (fileName: string, source: AttachmentThumbnailSource) => void
 }
 
 export function ComposeDialog({
@@ -261,11 +268,14 @@ export function ComposeDialog({
   recipients,
   tasks,
   settings,
+  imagePreviewOpen = false,
   onClose,
   onGoAddSender,
   onQuickSaveRecipient,
   onSaveDraft,
   onSubmitMail,
+  onPreviewImageAttachments,
+  onOpenAttachmentSource,
 }: ComposeDialogProps) {
   const { privacyMode } = usePrivacy()
   const [fullscreen, setFullscreen] = React.useState(false)
@@ -530,6 +540,11 @@ export function ComposeDialog({
     compressImages,
   }), [draft?.id, senderEmail, recipientEmail, subject, body, sendMode, parsedScheduledAt,
     timezone, attachments, compressImages])
+
+  const bodyCharCount = React.useMemo(
+    () => Array.from(body.replace(/\r?\n/g, '')).length,
+    [body]
+  )
 
   const hasComposeContent = Boolean(
     subject.trim() || body.trim() || attachments.length > 0
@@ -1193,7 +1208,7 @@ export function ComposeDialog({
 
   // Ctrl+Enter 提交当前发送模式
   React.useEffect(() => {
-    if (!open || discardDialogOpen) return
+    if (!open || discardDialogOpen || imagePreviewOpen) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return
       if (!e.ctrlKey || e.key !== 'Enter') return
@@ -1205,7 +1220,7 @@ export function ComposeDialog({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, discardDialogOpen, handleSubmit])
+  }, [open, discardDialogOpen, imagePreviewOpen, handleSubmit])
 
   const originalStillScheduled =
     !isEditing ||
@@ -1226,12 +1241,20 @@ export function ComposeDialog({
             bodyTextareaRef.current?.focus()
           }}
           onEscapeKeyDown={(e) => {
+            if (imagePreviewOpen) {
+              e.preventDefault()
+              return
+            }
             if (shouldConfirmDiscard) {
               e.preventDefault()
               handleRequestClose()
             }
           }}
           onPointerDownOutside={(e) => {
+            if (imagePreviewOpen) {
+              e.preventDefault()
+              return
+            }
             if (shouldConfirmDiscard) {
               e.preventDefault()
               handleRequestClose()
@@ -1563,9 +1586,123 @@ export function ComposeDialog({
             </div>
           </div>
 
-          {/* Compact Attachments Bar & Draft List */}
-          <div className="shrink-0 border-t border-black/[0.06] bg-surface px-5 py-2 dark:border-white/[0.07]">
+          {/* Compact Attachments List & Toolbar */}
+          <div className="shrink-0 bg-surface px-5 py-2">
             <div className={cn(fullscreen && 'mx-auto w-full max-w-3xl')}>
+              {attachments.length > 0 && (() => {
+                const previewableImageItems: ImagePreviewItem[] = attachments.flatMap((item) => {
+                  const view = resolveDraftAttachmentView(item, compressImages)
+                  if (!isPreviewableImageAttachment(view.fileName, view.mimeType)) {
+                    return []
+                  }
+                  return [{
+                    id: item.key,
+                    fileName: view.fileName,
+                    mimeType: view.mimeType,
+                    sizeBytes: view.sizeBytes,
+                    originalSizeBytes: view.originalSizeBytes,
+                    compressed: view.showCompressed,
+                    source: resolveDraftAttachmentThumbnailSource(item, compressImages),
+                  }]
+                })
+
+                return (
+                  <div className="mb-2 max-h-[144px] overflow-y-auto pr-0.5">
+                    <div
+                      className={cn(
+                        'grid grid-cols-1 gap-1.5 sm:grid-cols-2',
+                        fullscreen && 'lg:grid-cols-3'
+                      )}
+                    >
+                      {attachments.map((item) => {
+                        const view = resolveDraftAttachmentView(item, compressImages)
+                        const source = resolveDraftAttachmentThumbnailSource(item, compressImages)
+                        const displayName = maskFileName(view.fileName, privacyMode)
+                        const previewable = isPreviewableImageAttachment(
+                          view.fileName,
+                          view.mimeType
+                        )
+                        const actionVerb = previewable ? '点击预览' : '点击打开'
+                        const isCompressedSmaller =
+                          view.showCompressed && view.originalSizeBytes > view.sizeBytes
+                        const savedPercent = isCompressedSmaller
+                          ? formatCompressionSavedPercent(
+                              view.originalSizeBytes,
+                              view.sizeBytes
+                            )
+                          : 0
+                        const tooltipText = isCompressedSmaller
+                          ? `${actionVerb} ${displayName} · 已压缩：${formatFileSize(view.originalSizeBytes)} → ${formatFileSize(view.sizeBytes)}（节省 ${savedPercent}%）`
+                          : `${actionVerb} ${displayName}（${formatFileSize(view.sizeBytes)}）`
+
+                        return (
+                          <div
+                            key={item.key}
+                            className="group flex w-full min-w-0 items-center gap-1 rounded-[8px] bg-[#F4F4F5]/90 pr-1.5 text-left transition-colors hover:bg-[#EAECEF] dark:bg-white/[0.06] dark:hover:bg-white/[0.1]"
+                          >
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <button
+                                  type="button"
+                                  disabled={submitting}
+                                  onClick={() => {
+                                    if (previewable && onPreviewImageAttachments) {
+                                      const idx = previewableImageItems.findIndex(
+                                        (candidate) => candidate.id === item.key
+                                      )
+                                      if (idx >= 0) {
+                                        onPreviewImageAttachments(previewableImageItems, idx)
+                                        return
+                                      }
+                                    }
+                                    onOpenAttachmentSource?.(view.fileName, source)
+                                  }}
+                                  className="flex min-w-0 flex-1 items-center gap-2 rounded-l-[8px] px-2.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50"
+                                >
+                                  <AttachmentIcon
+                                    fileName={view.fileName}
+                                    mimeType={view.mimeType}
+                                    size="compact"
+                                    thumbnailSource={source}
+                                  />
+                                  <span className="min-w-0 flex-1">
+                                    <AttachmentFileName
+                                      fileName={displayName}
+                                      className="text-xs font-medium leading-snug text-foreground"
+                                    />
+                                    <span className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
+                                      <span>{formatFileSize(view.sizeBytes)}</span>
+                                      {isCompressedSmaller && (
+                                        <AttachmentCompressionBadge percent={savedPercent} />
+                                      )}
+                                    </span>
+                                  </span>
+                                  {previewable ? (
+                                    <Eye className="h-3 w-3 shrink-0 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" />
+                                  ) : (
+                                    <ExternalLink className="h-3 w-3 shrink-0 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" />
+                                  )}
+                                </button>
+                              </TooltipTrigger>
+                              <TooltipContent>{tooltipText}</TooltipContent>
+                            </Tooltip>
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={() => handleRemoveAttachment(item.key)}
+                              aria-label={`移除附件 ${displayName}`}
+                              className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 dark:hover:bg-white/[0.1]"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+              })()}
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <Button
@@ -1599,7 +1736,7 @@ export function ComposeDialog({
                     </span>
                   ) : attachments.length === 0 ? (
                     <span className="hidden text-[11px] text-muted-foreground sm:inline">
-                      支持拖拽文件 · 最多 {MAX_ATTACHMENT_COUNT} 个 / 25 MB
+                      最多 {MAX_ATTACHMENT_COUNT} 个，总计 ≤ 25 MB
                     </span>
                   ) : (
                     <span
@@ -1615,107 +1752,43 @@ export function ComposeDialog({
                   )}
                 </div>
 
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      aria-pressed={compressImages}
-                      disabled={submitting || inspectingAttachments}
-                      onClick={handleToggleCompressImages}
-                      className={cn(
-                        'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50',
-                        compressImages
-                          ? 'bg-[#F4F4F5] text-foreground hover:bg-[#EAECEF] dark:bg-white/[0.08] dark:hover:bg-white/[0.12]'
-                          : 'text-zinc-500 hover:bg-[#F4F4F5] hover:text-foreground dark:text-zinc-400 dark:hover:bg-white/[0.06]'
-                      )}
-                    >
-                      {compressImages ? (
-                        <ImageDown className="h-3.5 w-3.5 shrink-0 text-zinc-600 dark:text-zinc-300" />
-                      ) : (
-                        <ImageIcon className="h-3.5 w-3.5 shrink-0" />
-                      )}
-                      <span>{compressImages ? '自动压缩图片' : '发送原图'}</span>
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" className="max-w-xs leading-relaxed">
-                    {compressImages
-                      ? `开启时放入图片后立即将 JPG/PNG/WebP/BMP ${compressionPolicySummary}（保留透明 PNG 与动图原件）。点击可即时切换为发送原图。`
-                      : `当前发送原图。点击开启后将立即对新增图片执行自动压缩（${compressionPolicySummary}）。`}
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-
-              {attachments.length > 0 && (
-                <div className="mt-2 max-h-[144px] overflow-y-auto pr-0.5">
-                  <div
-                    className={cn(
-                      'grid grid-cols-1 gap-1.5 sm:grid-cols-2',
-                      fullscreen && 'lg:grid-cols-3'
-                    )}
+                <div className="flex shrink-0 items-center gap-2.5">
+                  <span
+                    className="tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500"
+                    title="正文字符数（不含换行）"
                   >
-                    {attachments.map((item) => {
-                      const view = resolveDraftAttachmentView(item, compressImages)
-                      const displayName = maskFileName(view.fileName, privacyMode)
-                      const isCompressedSmaller =
-                        view.showCompressed && view.originalSizeBytes > view.sizeBytes
-                      const savedPercent = isCompressedSmaller
-                        ? formatCompressionSavedPercent(
-                            view.originalSizeBytes,
-                            view.sizeBytes
-                          )
-                        : 0
-                      const tooltipText = isCompressedSmaller
-                        ? `${displayName} · 已压缩：${formatFileSize(view.originalSizeBytes)} → ${formatFileSize(view.sizeBytes)}（节省 ${savedPercent}%）`
-                        : `${displayName}（${formatFileSize(view.sizeBytes)}）`
-
-                      return (
-                        <div
-                          key={item.key}
-                          className="group flex w-full min-w-0 items-center gap-2 rounded-[8px] bg-[#F4F4F5]/90 px-2.5 py-1.5 text-left dark:bg-white/[0.06]"
-                        >
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <div className="flex min-w-0 flex-1 items-center gap-2">
-                                <AttachmentIcon
-                                  fileName={view.fileName}
-                                  mimeType={view.mimeType}
-                                  size="compact"
-                                  thumbnailSource={resolveDraftAttachmentThumbnailSource(
-                                    item,
-                                    compressImages
-                                  )}
-                                />
-                                <div className="min-w-0 flex-1">
-                                  <AttachmentFileName
-                                    fileName={displayName}
-                                    className="text-xs font-medium leading-snug text-foreground"
-                                  />
-                                  <div className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
-                                    <span>{formatFileSize(view.sizeBytes)}</span>
-                                    {isCompressedSmaller && (
-                                      <AttachmentCompressionBadge percent={savedPercent} />
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-                            </TooltipTrigger>
-                            <TooltipContent>{tooltipText}</TooltipContent>
-                          </Tooltip>
-                          <button
-                            type="button"
-                            disabled={submitting}
-                            onClick={() => handleRemoveAttachment(item.key)}
-                            aria-label={`移除附件 ${displayName}`}
-                            className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </div>
-                      )
-                    })}
-                  </div>
+                    {bodyCharCount} 字
+                  </span>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        aria-pressed={compressImages}
+                        disabled={submitting || inspectingAttachments}
+                        onClick={handleToggleCompressImages}
+                        className={cn(
+                          'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50',
+                          compressImages
+                            ? 'border-cobalt/25 bg-info-subtle text-cobalt hover:bg-info-subtle/80 dark:border-cobalt/35 dark:bg-cobalt/15 dark:text-blue-300 dark:hover:bg-cobalt/20'
+                            : 'border-black/[0.08] bg-transparent text-zinc-500 hover:bg-zinc-100/80 hover:text-foreground dark:border-white/[0.1] dark:text-zinc-400 dark:hover:bg-white/[0.06]'
+                        )}
+                      >
+                        {compressImages ? (
+                          <ImageDown className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <ImageIcon className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span>{compressImages ? '压缩图片' : '发送原图'}</span>
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" className="max-w-xs leading-relaxed">
+                      {compressImages
+                        ? `开启时放入图片后立即将 JPG/PNG/WebP/BMP ${compressionPolicySummary}（保留透明 PNG 与动图原件）。点击可即时切换为发送原图。`
+                        : `当前发送原图。点击开启后将立即对新增图片执行自动压缩（${compressionPolicySummary}）。`}
+                    </TooltipContent>
+                  </Tooltip>
                 </div>
-              )}
+              </div>
 
               {attachmentBlockingError && (
                 <div
@@ -1732,8 +1805,13 @@ export function ComposeDialog({
           {/* Precision Schedule Bar (Collapsible single-line strip) */}
           <Collapsible open={sendMode === 'scheduled'} className="shrink-0">
             <CollapsibleContent>
-              <div className="border-t border-black/[0.06] bg-zinc-50/75 px-5 py-2.5 dark:border-white/[0.07] dark:bg-white/[0.02]">
-                <div className={cn(fullscreen && 'mx-auto w-full max-w-3xl')}>
+              <div className="bg-surface px-5 py-1">
+                <div
+                  className={cn(
+                    'rounded-[10px] border border-black/[0.05] bg-zinc-50/80 px-3 py-2 dark:border-white/[0.06] dark:bg-white/[0.03]',
+                    fullscreen && 'mx-auto w-full max-w-3xl'
+                  )}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     {/* Left: Merged Precision Time Capsule + Quick Presets Popover */}
                     <div className="flex flex-wrap items-center gap-2">
@@ -1937,7 +2015,12 @@ export function ComposeDialog({
           </Collapsible>
 
           {/* Footer */}
-          <div className="shrink-0 border-t border-black/[0.06] bg-surface px-5 py-3 dark:border-white/[0.07]">
+          <div
+            className={cn(
+              'shrink-0 bg-surface px-5 pb-3.5 pt-2.5',
+              fullscreen && 'pb-5 pt-3'
+            )}
+          >
             <div
               className={cn(
                 'flex items-center justify-between gap-3',
@@ -2031,7 +2114,7 @@ export function ComposeDialog({
                   ) : (
                     <>
                       {!submitting && <Clock className="h-3.5 w-3.5" />}
-                      创建定时预约
+                      定时发送
                     </>
                   )}
                 </Button>
