@@ -49,28 +49,15 @@ const scenes = {
   },
   'delivery-timeline': async (page) => {
     await showSent(page)
-    await page.getByRole('button', { name: /展开时序$/ }).click()
-    const transcript = page.getByRole('button', { name: /^认证 SMTP 投递简录/ })
-    await transcript.click()
-    const messageId = page.getByText('Message-ID', { exact: true })
-    await messageId.waitFor()
-    const timeline = page.locator('section').filter({
-      has: page.getByRole('heading', { name: '四节点时序标尺' }),
-    })
+    await page.getByRole('button', { name: /查看时序$/ }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('四节点时序标尺', { exact: true }).waitFor()
+    await dialog.getByText('Message-ID', { exact: true }).waitFor()
     await page.evaluate(() => document.fonts.ready)
-    await timeline.evaluate((section) => {
-      const scroller = section.closest('[data-radix-scroll-area-viewport]')
-      if (!scroller) throw new Error('找不到投递详情滚动区')
-      scroller.scrollTop += section.getBoundingClientRect().top -
-        scroller.getBoundingClientRect().top - 8
-    })
-    const scrollArea = timeline.locator('xpath=ancestor::*[@data-radix-scroll-area-viewport][1]')
-    const [area, scale, logTop] = await Promise.all([
-      scrollArea.boundingBox(), timeline.boundingBox(), messageId.boundingBox(),
-    ])
-    assert(area && scale && logTop && scale.y >= area.y - 1 &&
-      logTop.y + logTop.height <= Math.min(area.y + area.height, viewport.height) + 1,
-    '四节点时序标尺或 SMTP 简录顶部被裁切')
+    const box = await dialog.boundingBox()
+    assert(box && box.x >= 0 && box.y >= 0 &&
+      box.x + box.width <= viewport.width && box.y + box.height <= viewport.height,
+    '投递时序弹窗超出视口')
   },
   'settings-sender': async (page) => {
     await page.getByRole('navigation', { name: '主导航' })

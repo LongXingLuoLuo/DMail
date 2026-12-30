@@ -31,10 +31,16 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu'
 import { Input } from '@/components/ui/input'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -118,6 +124,7 @@ export function DraftsWorkbench({
   const [deleteTarget, setDeleteTarget] = React.useState<MailDraft | null>(null)
   const [deleting, setDeleting] = React.useState(false)
   const [deleteError, setDeleteError] = React.useState<string | null>(null)
+  const [contextMenuDraftId, setContextMenuDraftId] = React.useState<string | null>(null)
 
   const selectedId = selectedDraft?.id
   React.useEffect(() => {
@@ -129,6 +136,11 @@ export function DraftsWorkbench({
     draft.subject.trim() ? maskSubject(draft.subject, privacyMode) : '(无主题)'
   const displayRecipient = (draft: MailDraft) =>
     draft.recipientEmail.trim() ? maskEmail(draft.recipientEmail, privacyMode) : '未填写收件人'
+
+  function openDeleteDialog(draft: MailDraft) {
+    setDeleteError(null)
+    setDeleteTarget(draft)
+  }
 
   async function handleDelete() {
     if (!deleteTarget || deleting) return
@@ -198,50 +210,82 @@ export function DraftsWorkbench({
                 >
                   {drafts.map((draft) => {
                     const selected = draft.id === selectedId
+                    const contextMenuActive = draft.id === contextMenuDraftId
                     const plannedAt = scheduledTime(draft)
                     const expired = plannedAt != null && plannedAt <= now
                     return (
-                      <div
+                      <ContextMenu
                         key={draft.id}
-                        id={`${listId}-${draft.id}`}
-                        ref={selected ? selectedRowRef : undefined}
-                        role="option"
-                        aria-selected={selected}
-                        onClick={() => {
-                          onSelectDraft(draft.id)
-                          listRef.current?.focus({ preventScroll: true })
+                        onOpenChange={(open) => {
+                          setContextMenuDraftId((prev) =>
+                            open ? draft.id : prev === draft.id ? null : prev
+                          )
                         }}
-                        className={cn(
-                          'cursor-pointer space-y-1.5 rounded-[8px] border border-transparent px-3 py-2.5',
-                          selected ? 'border-cobalt/20 bg-info-subtle' : 'hover:bg-surface-elevated'
-                        )}
                       >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span className="flex-1 truncate text-[13px] font-semibold">{displaySubject(draft)}</span>
-                          {draft.sourceKind === 'recovery' && <Badge variant="info">意外恢复</Badge>}
-                        </div>
-                        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                          <span className="min-w-0 truncate">{displayRecipient(draft)}</span>
-                          <time className="shrink-0 tabular-nums" dateTime={new Date(draft.updatedAt).toISOString()}>
-                            {formatDateTimeSec(draft.updatedAt)}
-                          </time>
-                        </div>
-                        {(draft.attachments.length > 0 || plannedAt != null) && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {draft.attachments.length > 0 && (
-                              <Badge variant="neutral" className="tabular-nums">
-                                <Paperclip className="h-3 w-3" aria-hidden="true" />
-                                {draft.attachments.length} 个附件
-                              </Badge>
+                        <ContextMenuTrigger asChild>
+                          <div
+                            id={`${listId}-${draft.id}`}
+                            ref={selected ? selectedRowRef : undefined}
+                            role="option"
+                            aria-selected={selected}
+                            onClick={() => {
+                              onSelectDraft(draft.id)
+                              listRef.current?.focus({ preventScroll: true })
+                            }}
+                            className={cn(
+                              'cursor-pointer space-y-1.5 rounded-[8px] border border-transparent px-3 py-2.5',
+                              selected
+                                ? 'border-cobalt/20 bg-info-subtle'
+                                : contextMenuActive
+                                  ? 'bg-info-subtle/60 ring-1 ring-inset ring-[hsl(var(--cobalt)/0.45)]'
+                                  : 'hover:bg-surface-elevated'
                             )}
-                            {plannedAt != null && (
-                              <Badge variant={expired ? 'warning' : 'outline'} className="tabular-nums">
-                                {expired ? '已过期' : '定时'} {formatDateTimeMs(plannedAt)}
-                              </Badge>
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="flex-1 truncate text-[13px] font-semibold">{displaySubject(draft)}</span>
+                              {draft.sourceKind === 'recovery' && <Badge variant="info">意外恢复</Badge>}
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                              <span className="min-w-0 truncate">{displayRecipient(draft)}</span>
+                              <time className="shrink-0 tabular-nums" dateTime={new Date(draft.updatedAt).toISOString()}>
+                                {formatDateTimeSec(draft.updatedAt)}
+                              </time>
+                            </div>
+                            {(draft.attachments.length > 0 || plannedAt != null) && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {draft.attachments.length > 0 && (
+                                  <Badge variant="neutral" className="tabular-nums">
+                                    <Paperclip className="h-3 w-3" aria-hidden="true" />
+                                    {draft.attachments.length} 个附件
+                                  </Badge>
+                                )}
+                                {plannedAt != null && (
+                                  <Badge variant={expired ? 'warning' : 'outline'} className="tabular-nums">
+                                    {expired ? '已过期' : '定时'} {formatDateTimeMs(plannedAt)}
+                                  </Badge>
+                                )}
+                              </div>
                             )}
                           </div>
-                        )}
-                      </div>
+                        </ContextMenuTrigger>
+                        <ContextMenuContent className="w-40">
+                          <ContextMenuItem
+                            className="gap-2"
+                            onSelect={() => window.setTimeout(() => { onEditDraft(draft) }, 0)}
+                          >
+                            <FilePenLine className="h-3.5 w-3.5 text-muted-foreground" />
+                            继续编辑
+                          </ContextMenuItem>
+                          <ContextMenuSeparator />
+                          <ContextMenuItem
+                            className="gap-2 text-red-600 focus:bg-red-50 focus:text-red-600 dark:text-red-400 dark:focus:bg-red-500/15 dark:focus:text-red-400"
+                            onSelect={() => window.setTimeout(() => { openDeleteDialog(draft) }, 0)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            删除草稿
+                          </ContextMenuItem>
+                        </ContextMenuContent>
+                      </ContextMenu>
                     )
                   })}
                 </div>
@@ -254,81 +298,51 @@ export function DraftsWorkbench({
           <ResizablePanel defaultSize={60} minSize={42} className="min-w-0">
             {selectedDraft ? (
               <div className="flex h-full flex-col">
-                <AlertDialog
-                  open={deleteTarget !== null}
-                  onOpenChange={(open) => {
-                    if (open) {
-                      setDeleteError(null)
-                      setDeleteTarget(selectedDraft)
-                    } else if (!deleting) {
-                      setDeleteTarget(null)
-                    }
-                  }}
-                >
-                  <div className="flex shrink-0 items-center justify-between gap-2 px-6 pb-2 pt-3">
-                    <div className="flex min-w-0 items-center gap-2 overflow-hidden">
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] px-6 pb-2.5 pt-3 dark:border-white/[0.06]">
+                  <div className="flex min-w-0 items-center gap-2 overflow-hidden">
+                    <span
+                      className={cn(
+                        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium leading-none',
+                        selectedDraft.sourceKind === 'recovery'
+                          ? 'bg-blue-50/90 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300'
+                          : 'bg-[#F4F4F5] text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-300'
+                      )}
+                    >
                       <span
                         className={cn(
-                          'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium leading-none',
+                          'h-1.5 w-1.5 rounded-full',
                           selectedDraft.sourceKind === 'recovery'
-                            ? 'bg-blue-50/90 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300'
-                            : 'bg-[#F4F4F5] text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-300'
+                            ? 'bg-cobalt'
+                            : 'bg-zinc-400 dark:bg-zinc-500'
                         )}
-                      >
-                        <span
-                          className={cn(
-                            'h-1.5 w-1.5 rounded-full',
-                            selectedDraft.sourceKind === 'recovery'
-                              ? 'bg-cobalt'
-                              : 'bg-zinc-400 dark:bg-zinc-500'
-                          )}
-                        />
-                        {selectedDraft.sourceKind === 'recovery' ? '意外恢复' : '草稿'}
-                      </span>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <Button variant="cobalt" size="sm" onClick={() => onEditDraft(selectedDraft)}>
-                        <FilePenLine className="h-3.5 w-3.5" />
-                        继续编辑
-                      </Button>
-                      <span
-                        aria-hidden="true"
-                        className="mx-0.5 h-4 w-px bg-black/[0.08] dark:bg-white/[0.09]"
                       />
-                      <AlertDialogTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className={INSPECTOR_DANGER_BTN_CLASS}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          删除草稿
-                        </Button>
-                      </AlertDialogTrigger>
-                    </div>
+                      {selectedDraft.sourceKind === 'recovery' ? '意外恢复' : '草稿'}
+                    </span>
                   </div>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>删除草稿？</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        {deleteTarget && `草稿「${displaySubject(deleteTarget)}」删除后无法恢复。`}
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    {deleteError && <p role="alert" className="break-words text-sm text-danger-foreground">
-                      {maskTextEmails(deleteError, privacyMode)}
-                    </p>}
-                    <AlertDialogFooter>
-                      <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
-                      <Button variant="destructive" disabled={deleting} onClick={() => void handleDelete()}>
-                        删除草稿
-                      </Button>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button variant="cobalt" size="sm" onClick={() => onEditDraft(selectedDraft)}>
+                      <FilePenLine className="h-3.5 w-3.5" />
+                      继续编辑
+                    </Button>
+                    <span
+                      aria-hidden="true"
+                      className="mx-0.5 h-4 w-px bg-black/[0.08] dark:bg-white/[0.09]"
+                    />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className={INSPECTOR_DANGER_BTN_CLASS}
+                      onClick={() => openDeleteDialog(selectedDraft)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      删除草稿
+                    </Button>
+                  </div>
+                </div>
 
                 <ScrollArea ref={detailScrollRef} className="min-h-0 flex-1">
-                  <div className="w-full min-w-0 px-6 pb-10 pt-2 sm:px-7">
+                  <div className="w-full min-w-0 px-6 pb-10 pt-4 sm:px-7">
                     <div className="min-w-0">
                       <h2 className="select-text break-words text-[18px] font-semibold leading-snug tracking-tight text-foreground">
                         {displaySubject(selectedDraft)}
@@ -391,7 +405,7 @@ export function DraftsWorkbench({
                                         <Button
                                           variant="ghost"
                                           size="icon-sm"
-                                          className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                                          className="h-5 w-5 shrink-0 opacity-35 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
                                           onClick={() => void copyText(selectedDraft.senderEmail, '发件邮箱', 'email')}
                                           aria-label="复制发件邮箱"
                                         >
@@ -422,7 +436,7 @@ export function DraftsWorkbench({
                                       <Button
                                         variant="ghost"
                                         size="icon-sm"
-                                        className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                                        className="h-5 w-5 shrink-0 opacity-35 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
                                         onClick={() => void copyText(selectedDraft.recipientEmail, '收件邮箱', 'email')}
                                         aria-label="复制收件邮箱"
                                       >
@@ -489,7 +503,7 @@ export function DraftsWorkbench({
                     {/* Email Body — Direct Reading Flow without redundant heading */}
                     <section className="group/body relative mt-7 border-t border-black/[0.06] pt-6 dark:border-white/[0.07]">
                       {selectedDraft.body && (
-                        <div className="absolute right-0 top-5 opacity-0 transition-opacity group-hover/body:opacity-100 focus-within:opacity-100">
+                        <div className="absolute right-0 top-5 opacity-35 transition-opacity group-hover/body:opacity-100 focus-within:opacity-100">
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <Button
@@ -656,6 +670,36 @@ export function DraftsWorkbench({
           </ResizablePanel>
         </ResizablePanelGroup>
       </div>
+
+      <AlertDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleting) {
+            setDeleteTarget(null)
+            setDeleteError(null)
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除草稿？</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteTarget && `草稿「${displaySubject(deleteTarget)}」删除后无法恢复。`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {deleteError && (
+            <p role="alert" className="break-words text-sm text-danger-foreground">
+              {maskTextEmails(deleteError, privacyMode)}
+            </p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
+            <Button variant="destructive" disabled={deleting} onClick={() => void handleDelete()}>
+              删除草稿
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

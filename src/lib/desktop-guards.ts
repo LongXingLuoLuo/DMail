@@ -47,11 +47,11 @@ export function installDesktopEventGuards(targetWindow: Window = window): () => 
     if (shouldBlockBrowserShortcut(event)) event.preventDefault()
   }
 
-  targetWindow.addEventListener('contextmenu', onContextMenu, options)
+  targetWindow.addEventListener('contextmenu', onContextMenu)
   targetWindow.addEventListener('keydown', onKeyDown, options)
 
   return () => {
-    targetWindow.removeEventListener('contextmenu', onContextMenu, options)
+    targetWindow.removeEventListener('contextmenu', onContextMenu)
     targetWindow.removeEventListener('keydown', onKeyDown, options)
   }
 }
