@@ -1,16 +1,26 @@
 import * as React from 'react'
 import {
-  ArrowUpCircle,
+  AlertTriangle,
+  ArrowRight,
   Calendar,
+  ChevronRight,
+  Download,
+  Info,
   Loader2,
   RefreshCw,
-  ScrollText,
   Sparkles,
+  XCircle,
 } from 'lucide-react'
 import changelogRaw from '../../CHANGELOG.md?raw'
+import type { UpdateDialogPhase } from '@/components/UpdateDialog'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import { Switch } from '@/components/ui/switch'
 import {
   formatChangelogDate,
@@ -20,12 +30,13 @@ import {
   parseKeepAChangelog,
   parseReleaseNotesBody,
 } from '@/lib/changelog'
+import { formatBytes, type UpdateDownloadProgress } from '@/lib/updater'
 import { cn } from '@/lib/utils'
 import type { AvailableUpdateSummary } from '@/types/dmail'
 
 const CHANGELOG_RELEASES = parseKeepAChangelog(changelogRaw)
 
-interface SettingsUpdatesTabProps {
+export interface SettingsUpdatesTabProps {
   appVersion: string
   autoCheckUpdates: boolean
   checkingUpdate: boolean
@@ -35,7 +46,13 @@ interface SettingsUpdatesTabProps {
   availableUpdateSummary: AvailableUpdateSummary | null
   onToggleAutoCheckUpdates: (checked: boolean) => void
   onCheckUpdate: () => void
-  onOpenUpdateDialog: () => void
+  activeTaskCount: number
+  scheduledCount: number
+  sendingCount: number
+  updatePhase: UpdateDialogPhase
+  updateProgress: UpdateDownloadProgress
+  updateErrorMessage: string | null
+  onInstallUpdate: () => void
 }
 
 function InlineFormattedText({ text }: { text: string }) {
@@ -54,7 +71,7 @@ function InlineFormattedText({ text }: { text: string }) {
           return (
             <code
               key={idx}
-              className="mx-0.5 rounded bg-[#F4F4F5] px-1.5 py-0.5 font-mono text-[11px] text-foreground dark:bg-zinc-800/80"
+              className="mx-0.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground"
             >
               {token.value}
             </code>
@@ -85,7 +102,7 @@ function PendingReleaseNotesBody({ body }: { body?: string }) {
   if (blocks.length === 0) {
     return (
       <p className="text-xs leading-relaxed text-muted-foreground">
-        此版本未附带额外更新说明，点击右上角按钮可查看详情并更新。
+        此版本未附带额外更新说明。
       </p>
     )
   }
@@ -143,7 +160,13 @@ export function SettingsUpdatesTab({
   availableUpdateSummary,
   onToggleAutoCheckUpdates,
   onCheckUpdate,
-  onOpenUpdateDialog,
+  activeTaskCount,
+  scheduledCount,
+  sendingCount,
+  updatePhase,
+  updateProgress,
+  updateErrorMessage,
+  onInstallUpdate,
 }: SettingsUpdatesTabProps) {
   const normalizedAppVersion = React.useMemo(
     () => normalizeVersionCore(appVersion),
@@ -155,262 +178,387 @@ export function SettingsUpdatesTab({
     [availableUpdateSummary?.date]
   )
 
+  const isDownloading = updatePhase === 'downloading'
+  const isInstalling =
+    updatePhase === 'ready-to-install' || updatePhase === 'installing'
+  const isTransferring = isDownloading || isInstalling
+
+  const downloadProgressSummary = React.useMemo(() => {
+    if (updateProgress.total !== null) {
+      return `${formatBytes(updateProgress.downloaded)} / ${formatBytes(updateProgress.total)}`
+    }
+    if (updateProgress.downloaded > 0) {
+      return `已下载 ${formatBytes(updateProgress.downloaded)}`
+    }
+    return '正在连接下载服务器…'
+  }, [updateProgress.downloaded, updateProgress.total])
+
+  const [openReleases, setOpenReleases] = React.useState<
+    Record<number, boolean>
+  >((): Record<number, boolean> => (CHANGELOG_RELEASES.length > 0 ? { 0: true } : {}))
+
+  const toggleRelease = React.useCallback((index: number, open: boolean) => {
+    setOpenReleases((prev) => ({ ...prev, [index]: open }))
+  }, [])
+
   return (
     <div className="space-y-5">
-      {/* Software Update & About */}
-      <Card className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
-        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-foreground">
-                软件更新与关于
-              </h2>
-              <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+      {/* Version & Auto-Check Settings */}
+      <section>
+        <h2 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
+          版本与更新
+        </h2>
+        <div className="rounded-xl bg-zinc-100/75 px-4 py-1 dark:bg-zinc-900/70">
+          <div
+            data-setting-id="updates-check"
+            className="flex items-center justify-between gap-3 py-2.5"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="text-[13px] font-medium text-foreground">
                 DMail
               </span>
-              <Badge variant="secondary" className="tabular-nums">
+              <span className="font-mono text-xs tabular-nums text-muted-foreground">
                 {formatVersionTag(appVersion)}
-              </Badge>
-              <Badge variant="secondary">MIT</Badge>
-              {hasAvailableUpdate ? (
-                <Badge variant="cobalt" className="gap-1">
-                  <span className="h-1.5 w-1.5 rounded-full bg-info" />
-                  {updateStatusText || '发现新版本'}
-                </Badge>
-              ) : updateStatusText ? (
-                <Badge
-                  variant={
-                    updateStatusText.includes('失败') ? 'destructive' : 'secondary'
-                  }
-                >
-                  {updateStatusText}
-                </Badge>
-              ) : null}
+              </span>
             </div>
-          </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {hasAvailableUpdate ? (
-              <>
-                <Button
-                  type="button"
-                  variant="cobalt"
-                  size="sm"
-                  onClick={onOpenUpdateDialog}
-                >
-                  <ArrowUpCircle className="h-3.5 w-3.5" />
-                  查看新版本并更新
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={updateBusy}
-                  onClick={onCheckUpdate}
-                >
-                  {checkingUpdate ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3.5 w-3.5" />
+            <div className="flex shrink-0 items-center gap-3">
+              {(hasAvailableUpdate || updateStatusText) && (
+                <span
+                  className={cn(
+                    'max-w-[180px] truncate text-xs',
+                    hasAvailableUpdate
+                      ? 'font-medium text-cobalt'
+                      : updateStatusText?.includes('失败')
+                        ? 'text-destructive'
+                        : 'text-muted-foreground'
                   )}
-                  重新检查
-                </Button>
-              </>
-            ) : (
+                >
+                  {updateStatusText || '发现新版本'}
+                </span>
+              )}
+
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={updateBusy}
+                disabled={updateBusy || isTransferring}
                 onClick={onCheckUpdate}
+                className="h-8 shrink-0 bg-surface dark:bg-zinc-800/80"
               >
                 {checkingUpdate ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <RefreshCw className="h-3.5 w-3.5" />
                 )}
-                {checkingUpdate ? '检查中…' : '检查更新'}
+                {checkingUpdate
+                  ? '检查中…'
+                  : hasAvailableUpdate
+                    ? '重新检查'
+                    : '检查更新'}
               </Button>
-            )}
+            </div>
           </div>
-        </div>
 
-        <div className="flex items-center justify-between gap-4 px-5 py-4">
-          <div className="min-w-0 flex-1">
-            <div className="text-[13px] font-medium text-foreground">
+          <div
+            data-setting-id="updates-auto"
+            className="flex items-center justify-between gap-4 py-2.5"
+          >
+            <div className="min-w-0 flex-1 text-[13px] font-medium text-foreground">
               启动时自动检查更新
             </div>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              打开 DMail 时静默检查 GitHub Releases 是否有新版本，发现后弹窗提醒
-            </p>
+            <Switch
+              aria-label="启动时自动检查更新"
+              checked={autoCheckUpdates}
+              onCheckedChange={onToggleAutoCheckUpdates}
+            />
           </div>
-          <Switch
-            checked={autoCheckUpdates}
-            onCheckedChange={onToggleAutoCheckUpdates}
-          />
         </div>
-      </Card>
+      </section>
 
-      {/* Highlighted Pending Update Release Notes */}
+      {/* Inline Available Update Section */}
       {hasAvailableUpdate && availableUpdateSummary && (
-        <Card className="overflow-hidden border-info/25 bg-info-subtle/35 dark:bg-info-subtle/25">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-info/15 px-5 py-3.5">
+        <section
+          data-setting-id="updates-available"
+          className="space-y-3.5 rounded-xl bg-info-subtle/40 p-4 ring-1 ring-info/20 dark:bg-info-subtle/20"
+        >
+          {/* Version Upgrade Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-info-subtle text-info-foreground">
                 <Sparkles className="h-3.5 w-3.5" />
               </div>
               <h3 className="text-sm font-semibold text-foreground">
-                新版本更新说明
+                发现新版本
               </h3>
-              <Badge variant="cobalt" className="tabular-nums font-semibold">
-                {formatVersionTag(availableUpdateSummary.version)}
-              </Badge>
-              {pendingReleaseDate && (
-                <span className="inline-flex items-center gap-1 tabular-nums text-[11px] text-muted-foreground">
-                  <Calendar className="h-3 w-3" />
-                  {pendingReleaseDate}
-                </span>
-              )}
+              <div className="inline-flex items-center gap-1.5">
+                <Badge variant="secondary" className="tabular-nums">
+                  {formatVersionTag(appVersion)}
+                </Badge>
+                <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+                <Badge variant="cobalt" className="tabular-nums font-semibold">
+                  {formatVersionTag(availableUpdateSummary.version)}
+                </Badge>
+              </div>
             </div>
-            <Button
-              type="button"
-              variant="cobalt"
-              size="sm"
-              className="shrink-0"
-              onClick={onOpenUpdateDialog}
-            >
-              <ArrowUpCircle className="h-3.5 w-3.5" />
-              查看新版本并更新
-            </Button>
+            {pendingReleaseDate && (
+              <span className="inline-flex items-center gap-1 tabular-nums text-[11px] text-muted-foreground">
+                <Calendar className="h-3 w-3" />
+                {pendingReleaseDate}
+              </span>
+            )}
           </div>
 
-          <div className="px-5 py-4">
+          {/* Pending Release Notes */}
+          <div className="max-h-[220px] overflow-y-auto rounded-lg bg-surface/85 px-3.5 py-3 dark:bg-zinc-900/60">
             <PendingReleaseNotesBody body={availableUpdateSummary.body} />
           </div>
-        </Card>
+
+          {/* Active Task Risk Alerts */}
+          {sendingCount > 0 ? (
+            <Alert variant="destructive">
+              <AlertTriangle />
+              <AlertTitle className="text-xs font-semibold">
+                当前有邮件正在发送中
+              </AlertTitle>
+              <AlertDescription>
+                当前有{' '}
+                <span className="tabular-nums font-semibold">
+                  {sendingCount}
+                </span>{' '}
+                封正在发送
+                {scheduledCount > 0 && (
+                  <>
+                    、
+                    <span className="tabular-nums font-semibold">
+                      {scheduledCount}
+                    </span>{' '}
+                    封待发定时
+                  </>
+                )}
+                的邮件任务。安装更新将关闭并重启 DMail，可能中断当前发信；建议等待发信完成后再安装重启。
+              </AlertDescription>
+            </Alert>
+          ) : activeTaskCount > 0 ? (
+            <Alert variant="info">
+              <Info />
+              <AlertTitle className="text-xs font-semibold">
+                当前有待发定时任务
+              </AlertTitle>
+              <AlertDescription>
+                当前有{' '}
+                <span className="tabular-nums font-semibold">
+                  {scheduledCount}
+                </span>{' '}
+                条待发定时任务，安装并重启 DMail 后会自动继续调度。
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          {/* Downloading Progress */}
+          {isDownloading && (
+            <div className="space-y-2 rounded-lg bg-surface/85 px-3.5 py-3 dark:bg-zinc-900/60">
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-cobalt" />
+                  正在下载更新包…
+                </span>
+                <div className="flex shrink-0 items-center gap-2 tabular-nums text-[11px] text-muted-foreground">
+                  <span>{downloadProgressSummary}</span>
+                  {updateProgress.percent !== null && (
+                    <span className="font-semibold text-foreground">
+                      {updateProgress.percent}%
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-border/80">
+                {updateProgress.percent !== null ? (
+                  <div
+                    className="h-full rounded-full bg-cobalt transition-[width] duration-150 ease-out"
+                    style={{
+                      width: `${Math.max(2, Math.min(100, updateProgress.percent))}%`,
+                    }}
+                  />
+                ) : (
+                  <div className="h-full w-full animate-pulse rounded-full bg-cobalt/75" />
+                )}
+              </div>
+
+              <p className="text-[11px] text-muted-foreground">
+                更新过程中请勿手动关闭窗口，安装完成后将自动重启 DMail。
+              </p>
+            </div>
+          )}
+
+          {/* Installing / Ready-to-Install Progress */}
+          {isInstalling && (
+            <div className="space-y-2 rounded-lg bg-surface/85 px-3.5 py-3 dark:bg-zinc-900/60">
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-cobalt" />
+                  正在安装更新并准备重启…
+                </span>
+                <span className="shrink-0 tabular-nums text-[11px] font-semibold text-foreground">
+                  100%
+                </span>
+              </div>
+
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-border/80">
+                <div className="h-full w-full animate-pulse rounded-full bg-cobalt" />
+              </div>
+
+              <p className="text-[11px] text-muted-foreground">
+                更新过程中请勿手动关闭窗口，安装完成后将自动重启 DMail。
+              </p>
+            </div>
+          )}
+
+          {/* Error Alert */}
+          {updatePhase === 'error' && (
+            <Alert variant="destructive">
+              <XCircle />
+              <AlertTitle className="text-xs font-semibold">
+                更新失败
+              </AlertTitle>
+              <AlertDescription className="break-words select-text">
+                {updateErrorMessage || '下载或安装更新时发生错误，请稍后重试。'}
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {/* Action Row */}
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+            <Button
+              type="button"
+              size="sm"
+              variant={
+                isTransferring
+                  ? 'cobalt'
+                  : sendingCount > 0 && updatePhase !== 'error'
+                    ? 'destructive'
+                    : 'cobalt'
+              }
+              disabled={isTransferring}
+              onClick={onInstallUpdate}
+            >
+              {isDownloading ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  正在下载…
+                </>
+              ) : isInstalling ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  正在安装…
+                </>
+              ) : updatePhase === 'error' ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  重试下载并安装
+                </>
+              ) : sendingCount > 0 ? (
+                <>
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  已知晓风险，立即下载并安装
+                </>
+              ) : (
+                <>
+                  <Download className="h-3.5 w-3.5" />
+                  立即下载并安装
+                </>
+              )}
+            </Button>
+          </div>
+        </section>
       )}
 
-      {/* Local Changelog Timeline */}
-      <Card className="overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-black/[0.05] px-5 py-3.5 dark:border-white/[0.06]">
-          <ScrollText className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
-          <h2 className="text-sm font-semibold text-foreground">更新日志</h2>
-        </div>
+      {/* Local Changelog Accordion */}
+      <section data-setting-id="updates-changelog">
+        <h2 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
+          更新日志
+        </h2>
 
         {CHANGELOG_RELEASES.length === 0 ? (
-          <div className="px-6 py-10 text-center text-xs text-muted-foreground">
+          <div className="rounded-xl bg-zinc-100/75 px-4 py-6 text-center text-xs text-muted-foreground dark:bg-zinc-900/70">
             暂无更新日志记录
           </div>
         ) : (
-          <div className="px-5 py-5">
+          <div className="space-y-2">
             {CHANGELOG_RELEASES.map((release, releaseIdx) => {
-              const isLast = releaseIdx === CHANGELOG_RELEASES.length - 1
+              const isOpen = Boolean(openReleases[releaseIdx])
               const isCurrentVersion =
                 !release.isUnreleased &&
                 normalizeVersionCore(release.version) === normalizedAppVersion
 
               return (
-                <div
+                <Collapsible
                   key={`${release.version}-${releaseIdx}`}
-                  className={cn('relative flex gap-3.5', !isLast && 'pb-6')}
+                  open={isOpen}
+                  onOpenChange={(nextOpen) =>
+                    toggleRelease(releaseIdx, nextOpen)
+                  }
+                  className="rounded-xl bg-zinc-100/75 dark:bg-zinc-900/70"
                 >
-                  {/* Timeline Rail */}
-                  <div
-                    className="relative flex w-4 shrink-0 flex-col items-center"
-                    aria-hidden="true"
-                  >
-                    <span
-                      className={cn(
-                        'relative z-10 mt-1.5 rounded-full',
-                        isCurrentVersion
-                          ? 'h-2.5 w-2.5 bg-cobalt ring-4 ring-info-subtle'
-                          : release.isUnreleased
-                            ? 'h-2.5 w-2.5 border-2 border-muted-foreground/55 bg-surface'
-                            : 'h-2 w-2 bg-muted-foreground/45'
-                      )}
-                    />
-                    {!isLast && (
-                      <span className="mt-1.5 w-px flex-1 bg-black/[0.06] dark:bg-white/[0.07]" />
-                    )}
-                  </div>
-
-                  {/* Release Block */}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {release.isUnreleased ? (
-                        <>
-                          <Badge
-                            variant="secondary"
-                            className="font-semibold"
-                          >
-                            Unreleased
-                          </Badge>
-                          <Badge variant="secondary">开发预览</Badge>
-                        </>
-                      ) : (
-                        <>
-                          <Badge
-                            variant="secondary"
-                            className="tabular-nums font-semibold text-foreground dark:text-zinc-200"
-                          >
-                            {formatVersionTag(release.version)}
-                          </Badge>
-                          {isCurrentVersion && (
-                            <Badge variant="secondary">当前版本</Badge>
+                  <CollapsibleTrigger asChild>
+                    <button
+                      type="button"
+                      className="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-left transition-colors hover:bg-zinc-200/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring dark:hover:bg-zinc-800/55"
+                    >
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <ChevronRight
+                          className={cn(
+                            'h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-200',
+                            isOpen && 'rotate-90'
                           )}
-                        </>
-                      )}
+                          aria-hidden="true"
+                        />
+                        {release.isUnreleased ? (
+                          <>
+                            <Badge
+                              variant="secondary"
+                              className="font-semibold"
+                            >
+                              Unreleased
+                            </Badge>
+                            <Badge variant="outline">开发预览</Badge>
+                          </>
+                        ) : (
+                          <>
+                            <Badge
+                              variant="secondary"
+                              className="tabular-nums font-semibold text-foreground dark:text-zinc-200"
+                            >
+                              {formatVersionTag(release.version)}
+                            </Badge>
+                            {isCurrentVersion && (
+                              <Badge variant="cobalt">当前版本</Badge>
+                            )}
+                          </>
+                        )}
+                      </div>
 
                       {release.date && (
-                        <span className="inline-flex items-center gap-1 tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500">
-                          <Calendar className="h-3 w-3" />
+                        <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
                           {release.date}
                         </span>
                       )}
-                    </div>
+                    </button>
+                  </CollapsibleTrigger>
 
-                    <div className="mt-2.5 space-y-3.5 rounded-[8px] bg-zinc-50/80 px-4 py-3.5 dark:bg-white/[0.03]">
-                      {release.looseItems.length > 0 && (
-                        <ul className="space-y-1.5 select-text">
-                          {release.looseItems.map((item, itemIdx) => (
-                            <li
-                              key={itemIdx}
-                              className="flex items-start gap-2.5 text-xs leading-[1.65] text-foreground/85"
-                            >
-                              <span
-                                className="mt-[8px] h-1 w-1 shrink-0 rounded-full bg-muted-foreground/65"
-                                aria-hidden="true"
-                              />
-                              <span className="min-w-0 flex-1 break-words">
-                                <InlineFormattedText text={item} />
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-
-                      {release.sections.map((section, sectionIdx) => (
-                        <div key={`${section.title}-${sectionIdx}`}>
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={cn(
-                                'h-1.5 w-1.5 shrink-0 rounded-full',
-                                getSectionAccentDotClass(section.title)
-                              )}
-                              aria-hidden="true"
-                            />
-                            <h3 className="text-xs font-semibold text-foreground">
-                              {section.title}
-                            </h3>
-                          </div>
-                          <ul className="mt-2 space-y-1.5 select-text">
-                            {section.items.map((item, itemIdx) => (
+                  <CollapsibleContent>
+                    <div className="px-4 pb-3.5 pt-0.5">
+                      <div className="space-y-3 rounded-lg bg-surface/85 px-3.5 py-3 dark:bg-zinc-800/55">
+                        {release.looseItems.length > 0 && (
+                          <ul className="space-y-1 select-text">
+                            {release.looseItems.map((item, itemIdx) => (
                               <li
                                 key={itemIdx}
-                                className="flex items-start gap-2.5 text-xs leading-[1.65] text-foreground/85"
+                                className="flex items-start gap-2 text-xs leading-[1.6] text-foreground/85"
                               >
                                 <span
-                                  className="mt-[8px] h-1 w-1 shrink-0 rounded-full bg-muted-foreground/65"
+                                  className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-muted-foreground/65"
                                   aria-hidden="true"
                                 />
                                 <span className="min-w-0 flex-1 break-words">
@@ -419,16 +567,49 @@ export function SettingsUpdatesTab({
                               </li>
                             ))}
                           </ul>
-                        </div>
-                      ))}
+                        )}
+
+                        {release.sections.map((section, sectionIdx) => (
+                          <div key={`${section.title}-${sectionIdx}`}>
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={cn(
+                                  'h-1.5 w-1.5 shrink-0 rounded-full',
+                                  getSectionAccentDotClass(section.title)
+                                )}
+                                aria-hidden="true"
+                              />
+                              <h3 className="text-xs font-semibold text-foreground">
+                                {section.title}
+                              </h3>
+                            </div>
+                            <ul className="mt-1.5 space-y-1 select-text">
+                              {section.items.map((item, itemIdx) => (
+                                <li
+                                  key={itemIdx}
+                                  className="flex items-start gap-2 text-xs leading-[1.6] text-foreground/85"
+                                >
+                                  <span
+                                    className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-muted-foreground/65"
+                                    aria-hidden="true"
+                                  />
+                                  <span className="min-w-0 flex-1 break-words">
+                                    <InlineFormattedText text={item} />
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                </div>
+                  </CollapsibleContent>
+                </Collapsible>
               )
             })}
           </div>
         )}
-      </Card>
+      </section>
     </div>
   )
 }

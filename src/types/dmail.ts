@@ -1,8 +1,11 @@
-export type NavView = 'queue' | 'drafts' | 'sent' | 'issues' | 'senders' | 'recipients' | 'settings'
+export type NavView = 'queue' | 'drafts' | 'sent' | 'issues' | 'senders' | 'recipients'
 export type SettingsTab =
   | 'appearance'
-  | 'updates'
+  | 'runtime'
+  | 'scheduling'
+  | 'attachments'
   | 'shortcuts'
+  | 'updates'
 
 export interface AvailableUpdateSummary {
   version: string

@@ -25,6 +25,8 @@ import { cn } from '@/lib/utils'
 import type { EngineStatus, NavView } from '@/types/dmail'
 
 interface SidebarRailProps {
+  settingsOpen: boolean
+  onOpenSettings: () => void
   activeView: NavView
   onSelectView: (view: NavView) => void
   collapsed: boolean
@@ -93,6 +95,8 @@ function SidebarBrandMark() {
 }
 
 export function SidebarRail({
+  settingsOpen,
+  onOpenSettings,
   activeView,
   onSelectView,
   collapsed,
@@ -393,12 +397,13 @@ export function SidebarRail({
               <button
                 type="button"
                 aria-label="设置"
-                aria-current={activeView === 'settings' ? 'page' : undefined}
-                onClick={() => onSelectView('settings')}
+                title="设置 (Ctrl+,)"
+                aria-expanded={settingsOpen}
+                onClick={onOpenSettings}
                 className={cn(
                   'relative flex h-[34px] w-full items-center rounded-[8px] text-[13px] transition-colors',
                   collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
-                  activeView === 'settings'
+                  settingsOpen
                     ? 'bg-[#EFF6FF] font-medium text-[#18181B] dark:bg-blue-500/[0.14] dark:text-[#FAFAFA]'
                     : 'text-zinc-600 hover:bg-black/[0.04] hover:text-[#18181B] dark:text-zinc-400 dark:hover:bg-white/[0.05] dark:hover:text-[#FAFAFA]'
                 )}
@@ -406,7 +411,7 @@ export function SidebarRail({
                 <Settings2
                   className={cn(
                     'h-4 w-4 shrink-0',
-                    activeView === 'settings'
+                    settingsOpen
                       ? 'text-cobalt'
                       : 'text-zinc-500 dark:text-zinc-400'
                   )}
@@ -416,7 +421,7 @@ export function SidebarRail({
             </TooltipTrigger>
             <TooltipContent side="right" className="flex items-center gap-1.5">
               <span>设置</span>
-              <span className="text-zinc-400">Ctrl+7</span>
+              <span className="text-zinc-400">(Ctrl+,)</span>
             </TooltipContent>
           </Tooltip>
         </div>

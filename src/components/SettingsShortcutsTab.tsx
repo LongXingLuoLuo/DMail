@@ -1,7 +1,3 @@
-import * as React from 'react'
-import { Compass, ListFilter, PenLine } from 'lucide-react'
-import { Card } from '@/components/ui/card'
-
 type KeySegment =
   | { kind: 'key'; label: string }
   | { kind: 'sep'; label: string }
@@ -9,25 +5,26 @@ type KeySegment =
 interface ShortcutItem {
   id: string
   title: string
+  description?: string
   keys: KeySegment[]
 }
 
 interface ShortcutGroup {
   id: string
+  settingId: string
   title: string
-  icon: React.ComponentType<{ className?: string }>
   items: ShortcutItem[]
 }
 
 const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     id: 'global',
+    settingId: 'shortcuts-global',
     title: '全局与导航',
-    icon: Compass,
     items: [
       {
         id: 'new-mail',
-        title: '打开专注撰写器',
+        title: '新建邮件',
         keys: [
           { kind: 'key', label: 'Ctrl' },
           { kind: 'sep', label: '+' },
@@ -35,66 +32,24 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
         ],
       },
       {
-        id: 'switch-1',
-        title: '待发队列',
+        id: 'switch-views',
+        title: '切换主视图',
+        description: '待发队列、草稿箱、已发送、异常与取消、发件账号、常用收件人',
         keys: [
           { kind: 'key', label: 'Ctrl' },
           { kind: 'sep', label: '+' },
           { kind: 'key', label: '1' },
-        ],
-      },
-      {
-        id: 'switch-2',
-        title: '草稿箱',
-        keys: [
-          { kind: 'key', label: 'Ctrl' },
-          { kind: 'sep', label: '+' },
-          { kind: 'key', label: '2' },
-        ],
-      },
-      {
-        id: 'switch-3',
-        title: '已发送',
-        keys: [
-          { kind: 'key', label: 'Ctrl' },
-          { kind: 'sep', label: '+' },
-          { kind: 'key', label: '3' },
-        ],
-      },
-      {
-        id: 'switch-4',
-        title: '异常与取消',
-        keys: [
-          { kind: 'key', label: 'Ctrl' },
-          { kind: 'sep', label: '+' },
-          { kind: 'key', label: '4' },
-        ],
-      },
-      {
-        id: 'switch-5',
-        title: '发件账号',
-        keys: [
-          { kind: 'key', label: 'Ctrl' },
-          { kind: 'sep', label: '+' },
-          { kind: 'key', label: '5' },
-        ],
-      },
-      {
-        id: 'switch-6',
-        title: '常用收件人',
-        keys: [
-          { kind: 'key', label: 'Ctrl' },
-          { kind: 'sep', label: '+' },
+          { kind: 'sep', label: '~' },
           { kind: 'key', label: '6' },
         ],
       },
       {
-        id: 'switch-7',
-        title: '设置',
+        id: 'toggle-settings',
+        title: '打开 / 关闭设置',
         keys: [
           { kind: 'key', label: 'Ctrl' },
           { kind: 'sep', label: '+' },
-          { kind: 'key', label: '7' },
+          { kind: 'key', label: ',' },
         ],
       },
       {
@@ -117,8 +72,8 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
   },
   {
     id: 'task-list',
+    settingId: 'shortcuts-list',
     title: '任务列表',
-    icon: ListFilter,
     items: [
       {
         id: 'navigate-tasks',
@@ -138,8 +93,8 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
   },
   {
     id: 'composer',
+    settingId: 'shortcuts-composer',
     title: '专注撰写器',
-    icon: PenLine,
     items: [
       {
         id: 'submit-compose',
@@ -172,7 +127,7 @@ function KeyCombo({ segments }: { segments: KeySegment[] }) {
         seg.kind === 'key' ? (
           <kbd
             key={idx}
-            className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-[5px] bg-[#F4F4F5] px-1.5 text-[11px] font-medium leading-none text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-300"
+            className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-[5px] border border-border/80 bg-surface px-1.5 font-mono text-[11px] font-medium leading-none text-foreground/85 shadow-[0_1px_0_rgba(0,0,0,0.04)] dark:border-white/[0.1] dark:bg-zinc-800 dark:text-zinc-200 dark:shadow-[0_1px_0_rgba(0,0,0,0.28)]"
           >
             {seg.label}
           </kbd>
@@ -192,32 +147,35 @@ function KeyCombo({ segments }: { segments: KeySegment[] }) {
 
 export function SettingsShortcutsTab() {
   return (
-    <div className="space-y-3.5">
-      {SHORTCUT_GROUPS.map((group) => {
-        const Icon = group.icon
-        return (
-          <Card key={group.id} className="divide-y divide-black/[0.05] overflow-hidden dark:divide-white/[0.06]">
-            <div className="flex items-center gap-2 bg-zinc-50/70 px-5 py-2.5 dark:bg-white/[0.02]">
-              <Icon className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
-              <h3 className="text-xs font-semibold text-foreground">
-                {group.title}
-              </h3>
-            </div>
+    <div className="space-y-5">
+      {SHORTCUT_GROUPS.map((group) => (
+        <section key={group.id} data-setting-id={group.settingId}>
+          <h3 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
+            {group.title}
+          </h3>
 
+          <div className="rounded-xl bg-zinc-100/75 px-4 py-1.5 dark:bg-zinc-900/70">
             {group.items.map((item) => (
               <div
                 key={item.id}
-                className="flex items-center justify-between gap-4 px-5 py-2.5"
+                className="flex items-center justify-between gap-4 py-2"
               >
-                <span className="min-w-0 flex-1 text-[13px] text-foreground">
-                  {item.title}
-                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-medium text-foreground">
+                    {item.title}
+                  </div>
+                  {item.description && (
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {item.description}
+                    </p>
+                  )}
+                </div>
                 <KeyCombo segments={item.keys} />
               </div>
             ))}
-          </Card>
-        )
-      })}
+          </div>
+        </section>
+      ))}
     </div>
   )
 }

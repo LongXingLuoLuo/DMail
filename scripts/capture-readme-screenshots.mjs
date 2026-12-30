@@ -27,9 +27,11 @@ const scenes = {
   'hero-workbench-light': showSent,
   'hero-workbench-dark': async (page) => {
     await button(page, '设置').click()
-    await page.getByRole('tab', { name: '运行与外观', exact: true }).click()
-    await page.getByRole('tab', { name: '深色', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '设置' })
+    await dialog.getByRole('tab', { name: '深色', exact: true }).click()
     await page.waitForFunction(() => document.documentElement.classList.contains('dark'))
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
     await showSent(page)
   },
   'compose-scheduled': async (page) => {

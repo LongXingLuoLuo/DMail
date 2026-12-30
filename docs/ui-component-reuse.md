@@ -19,4 +19,4 @@ UI UX Pro Max 负责设计系统和视觉指导，成熟组件库负责提供可
 2. **Cobalt Blue 强调色与语义状态令牌**：以 Cobalt Blue（`--cobalt` / `--ring`）作为唯一精密强调色，并统一使用克制语义状态令牌（`--success`、`--warning`、`--info`、`--danger` 及其 `-foreground` / `-subtle` 变体）。
 3. **三态主题与等宽数值排版**：外观支持 `System / Light / Dark` 三态，亮/暗双主题均配置对应 `color-scheme` 适配原生控件；时间、偏差、端点等数值使用等宽数字（`.tabular-nums` / `.tabular-mono`），并遵循 `prefers-reduced-motion`。
 4. **单一组件体系**：严格使用 `src/components/ui/` 下的 `shadcn/ui` 组件体系，避免多套组件库混用。
-5. **单层浮层规范**：新增/编辑均使用单层 `Sheet`，删除与关键退出确认均使用 `AlertDialog`，严禁弹窗套娃。
+5. **单层浮层规范**：新增/编辑均使用单层 `Sheet`，删除与关键退出确认均使用 `AlertDialog`，禁止在 Dialog/Sheet 内再打开同级业务编辑表单。设置等工作区级大弹窗最多允许叠加一层轻量确认 AlertDialog，须确保 Esc 逐层关闭、遮罩不二次加深。

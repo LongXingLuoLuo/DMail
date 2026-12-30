@@ -26,7 +26,7 @@ import { MailWorkbench } from '@/components/MailWorkbench'
 import { SendersPanel } from '@/components/SendersPanel'
 import { RecipientsPanel } from '@/components/RecipientsPanel'
 import { RecipientEditorSheet } from '@/components/RecipientEditorSheet'
-import { SettingsPanel } from '@/components/SettingsPanel'
+import { SettingsDialog } from '@/components/SettingsDialog'
 import { SidebarRail } from '@/components/SidebarRail'
 import { UpdateDialog, type UpdateDialogPhase } from '@/components/UpdateDialog'
 import { WindowControls } from '@/components/WindowControls'
@@ -125,7 +125,6 @@ const NAV_VIEW_TITLES: Record<NavView, string> = {
   issues: '异常与取消',
   senders: '发件账号',
   recipients: '常用收件人',
-  settings: '设置',
 }
 const DEFAULT_FILTER: WorkbenchFilter = {
   issueStatus: 'all',
@@ -279,6 +278,11 @@ function AppContent() {
   )
   const [narrowCollapsed, setNarrowCollapsed] = React.useState(true)
   const sidebarCollapsed = isNarrowViewport ? narrowCollapsed : userPrefCollapsed
+  const [settingsOpen, setSettingsOpen] = React.useState(false)
+  const settingsOpenRef = React.useRef(false)
+  React.useLayoutEffect(() => {
+    settingsOpenRef.current = settingsOpen
+  }, [settingsOpen])
   const [settingsTab, setSettingsTab] = React.useState<SettingsTab>('appearance')
 
   const [senders, setSenders] = React.useState<SenderRecord[]>([])
@@ -301,7 +305,6 @@ function AppContent() {
   const [engineStatus, setEngineStatus] = React.useState<EngineStatus>(() =>
     createInitialEngineStatus()
   )
-  const [engineChecking, setEngineChecking] = React.useState(false)
 
   const [settings, setSettings] = React.useState<AppSettings>(() =>
     createDefaultSettings()
@@ -554,7 +557,7 @@ function AppContent() {
             setUpdateProgress(EMPTY_UPDATE_PROGRESS)
             setUpdateError(null)
             setUpdateStatusText(`发现新版本 v${found.version}`)
-            setUpdateDialogOpen(true)
+            if (!settingsOpenRef.current) setUpdateDialogOpen(true)
           } else {
             setUpdateStatusText('已是最新版本')
           }
@@ -707,7 +710,19 @@ function AppContent() {
         target?.tagName === 'SELECT' ||
         target?.isContentEditable
 
-      if (hasOpenModalLayer()) return
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === ',') {
+        e.preventDefault()
+        if (e.repeat) return
+        if (settingsOpen) {
+          if (document.querySelector('[role="alertdialog"][data-state="open"]')) return
+          if (updatePhase === 'downloading' || updatePhase === 'ready-to-install' || updatePhase === 'installing') return
+          setSettingsOpen(false)
+        } else if (!hasOpenModalLayer()) {
+          setSettingsOpen(true)
+        }
+        return
+      }
+      if (settingsOpen || hasOpenModalLayer()) return
 
       if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault()
@@ -715,9 +730,9 @@ function AppContent() {
         return
       }
 
-      if (e.ctrlKey && !e.altKey && !e.shiftKey && /^[1-7]$/.test(e.key)) {
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && /^[1-6]$/.test(e.key)) {
         e.preventDefault()
-        const views: NavView[] = ['queue', 'drafts', 'sent', 'issues', 'senders', 'recipients', 'settings']
+        const views: NavView[] = ['queue', 'drafts', 'sent', 'issues', 'senders', 'recipients']
         setActiveView(views[Number(e.key) - 1])
         return
       }
@@ -772,6 +787,8 @@ function AppContent() {
   }, [
     runtimeState,
     activeView,
+    settingsOpen,
+    updatePhase,
     composeRequest,
     cancelTarget,
     deleteTarget,
@@ -1220,38 +1237,6 @@ function AppContent() {
     }
   }
 
-  const handleRecheckEngine = async () => {
-    setEngineChecking(true)
-    try {
-      const status = await checkEngineStatus()
-      setEngineStatus(status)
-      if (status.ready) {
-        toast.success('本地发信调度引擎已就绪', {
-          description: `待发 ${status.scheduledCount} 条 · 发送中 ${status.sendingCount} 条`,
-        })
-      } else {
-        toast.error('本地发信调度引擎处于异常状态', {
-          description: status.errorReason
-            ? maskTextEmails(status.errorReason, isPrivacyModeEnabled())
-            : '请检查本地运行环境与网络设置',
-        })
-      }
-    } catch (err) {
-      const errorReason = extractErrorMessage(err)
-      const lastCheckedAt = Date.now()
-      setEngineStatus((previous) => ({
-        ...previous,
-        ready: false,
-        lastCheckedAt,
-        errorReason,
-      }))
-      toast.error('检查本地发信调度引擎状态失败', {
-        description: maskTextEmails(errorReason, isPrivacyModeEnabled()),
-      })
-    } finally {
-      setEngineChecking(false)
-    }
-  }
 
   const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
     if (patch.theme && Object.keys(patch).length === 1 && patch.theme === settings.theme) {
@@ -1321,7 +1306,7 @@ function AppContent() {
         setUpdateProgress(EMPTY_UPDATE_PROGRESS)
         setUpdateError(null)
         setUpdateStatusText(`发现新版本 v${found.version}`)
-        setUpdateDialogOpen(true)
+        if (!settingsOpenRef.current) setUpdateDialogOpen(true)
       } else {
         replacePendingUpdate(null)
         setUpdatePhase('available')
@@ -1345,15 +1330,6 @@ function AppContent() {
         setCheckingUpdate(false)
       }
     }
-  }
-
-  const handleOpenUpdateDialog = () => {
-    if (!pendingUpdate) return
-    if (updatePhase === 'error') {
-      setUpdatePhase('available')
-      setUpdateError(null)
-    }
-    setUpdateDialogOpen(true)
   }
 
   const handleInstallUpdate = async () => {
@@ -1550,6 +1526,8 @@ function AppContent() {
       <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground select-none">
         <SidebarRail
           activeView={activeView}
+          settingsOpen={settingsOpen}
+          onOpenSettings={() => setSettingsOpen(true)}
           onSelectView={setActiveView}
           collapsed={sidebarCollapsed}
           onToggleCollapse={handleToggleSidebar}
@@ -1642,25 +1620,6 @@ function AppContent() {
                 onSaveRecipient={handleSaveRecipient}
                 onDeleteRecipient={handleDeleteRecipient}
                 onTestImap={handleTestImap}
-              />
-            )}
-            {activeView === 'settings' && (
-              <SettingsPanel
-                activeTab={settingsTab}
-                onTabChange={setSettingsTab}
-                settings={settings}
-                engineStatus={engineStatus}
-                engineChecking={engineChecking}
-                onRecheckEngine={handleRecheckEngine}
-                onUpdateSettings={handleUpdateSettings}
-                appVersion={appVersion}
-                checkingUpdate={checkingUpdate}
-                updateBusy={updateBusy}
-                updateStatusText={updateStatusText}
-                hasAvailableUpdate={Boolean(pendingUpdate)}
-                availableUpdateSummary={availableUpdateSummary}
-                onCheckUpdate={() => void handleCheckUpdate()}
-                onOpenUpdateDialog={handleOpenUpdateDialog}
               />
             )}
             </div>
@@ -1837,6 +1796,28 @@ function AppContent() {
         />
 
         {/* In-App Auto-Updater Dialog */}
+        <SettingsDialog
+          open={settingsOpen}
+          onOpenChange={setSettingsOpen}
+          activeTab={settingsTab}
+          onTabChange={setSettingsTab}
+          settings={settings}
+          onUpdateSettings={handleUpdateSettings}
+          appVersion={appVersion}
+          checkingUpdate={checkingUpdate}
+          updateBusy={updateBusy}
+          updateStatusText={updateStatusText}
+          hasAvailableUpdate={Boolean(pendingUpdate)}
+          availableUpdateSummary={availableUpdateSummary}
+          onCheckUpdate={() => void handleCheckUpdate()}
+          activeTaskCount={dialogActiveTaskCount}
+          scheduledCount={dialogScheduledCount}
+          sendingCount={dialogSendingCount}
+          updatePhase={updatePhase}
+          updateProgress={updateProgress}
+          updateErrorMessage={updateError}
+          onInstallUpdate={() => void handleInstallUpdate()}
+        />
         <UpdateDialog
           open={updateDialogOpen}
           onOpenChange={setUpdateDialogOpen}
