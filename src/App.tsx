@@ -171,6 +171,8 @@ function createDefaultSettings(): AppSettings {
     imageCompressEnabled: true,
     imageMaxDimension: 1920,
     imageQuality: 78,
+    autoPurgeAttachmentsEnabled: false,
+    autoPurgeAttachmentsDays: 90,
   }
 }
 
@@ -434,12 +436,14 @@ function AppContent() {
   }, [settings.theme])
 
   // Load initial state from Tauri v2 backend
-  const loadBootstrap = React.useCallback(async () => {
+  const loadBootstrap = React.useCallback(async (options?: { silent?: boolean }) => {
     if (!isTauriRuntime()) {
       setRuntimeState('non_tauri')
       return
     }
-    setRuntimeState('loading')
+    if (!options?.silent) {
+      setRuntimeState('loading')
+    }
     setBootstrapError(null)
     try {
       const state = await getBootstrapState()
@@ -463,6 +467,9 @@ function AppContent() {
         imageCompressEnabled: state.settings.imageCompressEnabled ?? true,
         imageMaxDimension: state.settings.imageMaxDimension ?? 1920,
         imageQuality: state.settings.imageQuality ?? 78,
+        autoPurgeAttachmentsEnabled:
+          state.settings.autoPurgeAttachmentsEnabled ?? false,
+        autoPurgeAttachmentsDays: state.settings.autoPurgeAttachmentsDays ?? 90,
       }
       if (startupAutoCheckEnabledRef.current === null) {
         startupAutoCheckEnabledRef.current = hydratedSettings.autoCheckUpdates
@@ -1042,6 +1049,10 @@ function AppContent() {
     task: MailTask,
     attachment: MailAttachment
   ) => {
+    if (attachment.purged || !attachment.storageKey) {
+      toast.info('该附件的本地副本已清理')
+      return
+    }
     try {
       await openTaskAttachment(task.id, attachment.id)
     } catch (err) {
@@ -1825,6 +1836,7 @@ function AppContent() {
           updateProgress={updateProgress}
           updateErrorMessage={updateError}
           onInstallUpdate={() => void handleInstallUpdate()}
+          onStorageCleaned={() => loadBootstrap({ silent: true })}
         />
         <UpdateDialog
           open={updateDialogOpen}

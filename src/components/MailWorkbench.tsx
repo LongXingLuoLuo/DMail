@@ -1763,7 +1763,12 @@ export function MailWorkbench({
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(195px,1fr))] gap-2">
                   {(() => {
                     const previewableImageItems: ImagePreviewItem[] = taskAttachments
-                      .filter((item) => isPreviewableImageAttachment(item.fileName, item.mimeType))
+                      .filter(
+                        (item) =>
+                          !item.purged &&
+                          Boolean(item.storageKey) &&
+                          isPreviewableImageAttachment(item.fileName, item.mimeType)
+                      )
                       .map((item) => ({
                         id: item.id,
                         fileName: item.fileName,
@@ -1780,16 +1785,59 @@ export function MailWorkbench({
 
                     return taskAttachments.map((att) => {
                       const displayFileName = maskFileName(att.fileName, privacyMode)
-                      const previewable = isPreviewableImageAttachment(att.fileName, att.mimeType)
+                      const isPurged = Boolean(att.purged || !att.storageKey)
+                      const previewable =
+                        !isPurged &&
+                        isPreviewableImageAttachment(att.fileName, att.mimeType)
                       const actionVerb = previewable ? '点击预览' : '点击打开'
                       const isCompressedSmaller =
                         att.compressed && att.originalSizeBytes > att.sizeBytes
                       const savedPercent = isCompressedSmaller
                         ? formatCompressionSavedPercent(att.originalSizeBytes, att.sizeBytes)
                         : 0
-                      const tooltipText = isCompressedSmaller
-                        ? `${actionVerb} ${displayFileName} · 已压缩：${formatFileSize(att.originalSizeBytes)} → ${formatFileSize(att.sizeBytes)}（节省 ${savedPercent}%）`
-                        : `${actionVerb} ${displayFileName}（${formatFileSize(att.sizeBytes)}）`
+                      const purgedHint =
+                        '本地附件副本已清理，仅保留文件名与大小记录'
+                      const tooltipText = isPurged
+                        ? `${displayFileName}（${formatFileSize(att.sizeBytes)}）· ${purgedHint}`
+                        : isCompressedSmaller
+                          ? `${actionVerb} ${displayFileName} · 已压缩：${formatFileSize(att.originalSizeBytes)} → ${formatFileSize(att.sizeBytes)}（节省 ${savedPercent}%）`
+                          : `${actionVerb} ${displayFileName}（${formatFileSize(att.sizeBytes)}）`
+
+                      if (isPurged) {
+                        return (
+                          <Tooltip key={att.id}>
+                            <TooltipTrigger asChild>
+                              <div
+                                role="note"
+                                aria-disabled="true"
+                                title={purgedHint}
+                                className="flex w-full min-w-0 cursor-default select-none items-center gap-2.5 rounded-[8px] bg-[#F4F4F5]/55 px-2.5 py-1.5 text-left dark:bg-white/[0.03]"
+                              >
+                                <AttachmentIcon
+                                  fileName={att.fileName}
+                                  mimeType={att.mimeType}
+                                  size="compact"
+                                  disableThumbnail
+                                  className="opacity-60 grayscale"
+                                />
+                                <span className="min-w-0 flex-1">
+                                  <AttachmentFileName
+                                    fileName={displayFileName}
+                                    className="text-xs font-medium leading-snug text-zinc-500 dark:text-zinc-400"
+                                  />
+                                  <span className="mt-0.5 flex flex-wrap items-center gap-1.5 tabular-nums text-[11px] leading-none text-zinc-400 dark:text-zinc-500">
+                                    <span>{formatFileSize(att.sizeBytes)}</span>
+                                    <span className="inline-flex shrink-0 items-center rounded bg-zinc-200/80 px-1.5 py-0.5 text-[10px] font-medium leading-none text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
+                                      本地副本已清理
+                                    </span>
+                                  </span>
+                                </span>
+                              </div>
+                            </TooltipTrigger>
+                            <TooltipContent>{tooltipText}</TooltipContent>
+                          </Tooltip>
+                        )
+                      }
 
                       return (
                         <Tooltip key={att.id}>

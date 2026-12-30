@@ -128,6 +128,8 @@ export interface MailAttachment {
   originalSizeBytes: number
   compressed: boolean
   storageKey: string
+  purged?: boolean
+  purgedAt?: number
 }
 
 export interface AttachmentInspectItem {
@@ -242,6 +244,30 @@ export interface AppSettings {
   imageCompressEnabled: boolean
   imageMaxDimension: number
   imageQuality: number
+  autoPurgeAttachmentsEnabled: boolean
+  autoPurgeAttachmentsDays: number
+}
+
+export interface LocalStorageSummary {
+  totalAttachmentFiles: number
+  totalAttachmentBytes: number
+  protectedAttachmentBytes: number
+  reclaimableAttachmentBytes: number
+  terminalTaskCount: number
+  matchingTaskCount: number
+  matchingTasksWithAttachmentsCount: number
+  matchingReclaimableBytes: number
+  matchingPurgeableAttachmentCount: number
+  databaseBytes?: number
+  otherBytes?: number
+}
+
+export interface StorageCleanupResult {
+  affectedTasks: number
+  purgedAttachments: number
+  removedFiles: number
+  freedBytes: number
+  skippedFiles?: number
 }
 
 export interface EngineStatus {

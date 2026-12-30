@@ -1,7 +1,7 @@
 use crate::models::*;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{de::DeserializeOwned, Serialize};
-use std::{path::Path, sync::{Mutex, MutexGuard}};
+use std::{path::{Path, PathBuf}, sync::{Mutex, MutexGuard}};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, String>;
@@ -24,18 +24,18 @@ fn parse_saved_relay<T: DeserializeOwned>(data: String) -> Result<T> {
 fn now() -> i64 { chrono::Utc::now().timestamp_millis() }
 fn sql<T>(v: rusqlite::Result<T>) -> Result<T> { v.map_err(|e| e.to_string()) }
 
-pub struct Database { connection: Mutex<Connection> }
+pub struct Database { path: Option<PathBuf>, connection: Mutex<Connection> }
 impl Database {
-    pub fn open(path: impl AsRef<Path>) -> Result<Self> { Self::init(sql(Connection::open(path))?) }
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> { Self::init(sql(Connection::open(path.as_ref()))?, Some(path.as_ref().to_owned())) }
     pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         if !path.exists() { return Err(format!("数据库文件不存在：{}", path.display())); }
         let connection = sql(Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX))?;
         sql(connection.execute_batch("PRAGMA query_only=ON; PRAGMA busy_timeout=3000;"))?;
-        Ok(Self { connection: Mutex::new(connection) })
+        Ok(Self { path: Some(path.to_owned()), connection: Mutex::new(connection) })
     }
-    pub fn open_in_memory() -> Result<Self> { Self::init(sql(Connection::open_in_memory())?) }
-    fn init(connection: Connection) -> Result<Self> {
+    pub fn open_in_memory() -> Result<Self> { Self::init(sql(Connection::open_in_memory())?, None) }
+    fn init(connection: Connection, path: Option<PathBuf>) -> Result<Self> {
         sql(connection.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
              CREATE TABLE IF NOT EXISTS senders (id TEXT PRIMARY KEY, email TEXT NOT NULL COLLATE NOCASE UNIQUE, data TEXT NOT NULL);
@@ -45,8 +45,17 @@ impl Database {
              CREATE TABLE IF NOT EXISTS app_settings (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
              DROP TABLE IF EXISTS smtp_probe_history;"
         ))?;
-        Ok(Self { connection: Mutex::new(connection) })
+        Ok(Self { path, connection: Mutex::new(connection) })
     }
+    pub fn database_disk_bytes(&self) -> u64 {
+        let Some(path) = &self.path else { return 0; };
+        ["", "-wal", "-shm"].iter().map(|suffix| {
+            let mut file = path.as_os_str().to_owned();
+            file.push(suffix);
+            std::fs::metadata(file).map_or(0, |meta| meta.len())
+        }).sum()
+    }
+
     fn conn(&self) -> Result<MutexGuard<'_, Connection>> { self.connection.lock().map_err(|e| e.to_string()) }
     pub fn get_settings(&self) -> Result<AppSettings> {
         let c = self.conn()?;
@@ -130,6 +139,47 @@ impl Database {
         sql(tx.commit())?;
         Ok(ids)
     }
+    pub fn purge_terminal_task_attachments(&self, days: Option<u32>, now: i64) -> Result<(usize, usize)> {
+        self.clean_history(days, now, false)
+    }
+
+    pub fn delete_terminal_tasks_older_than(&self, days: Option<u32>, now: i64) -> Result<(usize, usize)> {
+        self.clean_history(days, now, true)
+    }
+
+    fn clean_history(&self, days: Option<u32>, now: i64, delete: bool) -> Result<(usize, usize)> {
+        let mut conn = self.conn()?;
+        let tx = sql(conn.transaction())?;
+        let mut affected = 0;
+        let mut count = 0;
+        {
+            let mut stmt = sql(tx.prepare("SELECT data FROM mail_tasks WHERE status IN ('accepted','missed','uncertain','failed','cancelled')"))?;
+            let rows = sql(stmt.query_map([], |row| row.get::<_, String>(0)))?;
+            let mut tasks = Vec::new();
+            for row in rows {
+                let task: MailTask = parse_saved_relay(sql(row)?)?;
+                if task.matches_history(days, now) { tasks.push(task); }
+            }
+            for mut task in tasks {
+                let before = count;
+                for att in task.attachments.iter_mut().filter(|a| a.available()) {
+                    att.storage_key = String::new();
+                    att.purged = true;
+                    att.purged_at = Some(now);
+                    count += 1;
+                }
+                if delete {
+                    affected += sql(tx.execute("DELETE FROM mail_tasks WHERE id=?1", [&task.id]))?;
+                } else if count > before {
+                    affected += sql(tx.execute("UPDATE mail_tasks SET data=?1 WHERE id=?2", params![json(&task)?, task.id]))?;
+                }
+            }
+        }
+        sql(tx.commit())?;
+        if delete && affected > 0 { let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);"); }
+        Ok((affected, count))
+    }
+
     pub fn delete_terminal_task(&self, id: &str) -> Result<()> {
         let mut c = self.conn()?;
         let tx = sql(c.transaction())?;
@@ -486,7 +536,7 @@ mod tests {
         snapshot.attachments.push(MailAttachment {
             id: "attachment".into(), file_name: "note.txt".into(), original_file_name: "note.txt".into(),
             mime_type: "text/plain".into(), size_bytes: 4, original_size_bytes: 4, compressed: false,
-            storage_key: "snapshot.txt".into(),
+            purged: false, purged_at: None, storage_key: "snapshot.txt".into(),
         });
         db.upsert_draft(&manual, false).unwrap();
         db.upsert_draft(&snapshot, true).unwrap();
@@ -527,11 +577,32 @@ mod tests {
         assert!(restored.attachments.is_empty());
         let db = Database::open_in_memory().unwrap();
         db.insert_task(&restored).unwrap();
-        let attachment = MailAttachment { id: "a".into(), file_name: "a.txt".into(), original_file_name: "a.txt".into(), mime_type: "text/plain".into(), size_bytes: 3, original_size_bytes: 3, compressed: false, storage_key: "abc.txt".into() };
+        let attachment = MailAttachment { id: "a".into(), file_name: "a.txt".into(), original_file_name: "a.txt".into(), mime_type: "text/plain".into(), size_bytes: 3, original_size_bytes: 3, compressed: false, purged: false, purged_at: None, storage_key: "abc.txt".into() };
         let input = UpdateTaskInput { sender_email: original.sender_email, recipient_email: original.recipient_email, subject: "s".into(), body: "b".into(), timezone: "UTC".into(), scheduled_at: 200, attachments: vec![], compress_images: None };
         db.update_scheduled_task("legacy", &input, vec![attachment.clone()]).unwrap();
         assert_eq!(db.get_task("legacy").unwrap().unwrap().attachments, vec![attachment]);
     }
+    #[test]
+fn history_limits() {
+        let db = Database::open_in_memory().unwrap();
+        let mut saved = draft("draft", 1);
+        saved.attachments.push(MailAttachment { id:"a".into(), file_name:"a".into(), original_file_name:"a".into(), mime_type:"text/plain".into(), size_bytes:1, original_size_bytes:1, compressed:false, storage_key:"k".into(), purged:false, purged_at:None });
+        db.upsert_draft(&saved, false).unwrap();
+        for (id,status) in [("old",TaskStatus::Failed),("recent",TaskStatus::Accepted),("scheduled",TaskStatus::Scheduled),("sending",TaskStatus::Sending)] {
+            let mut item = task(id,status,None);
+            item.attachments = saved.attachments.clone();
+            if id == "recent" { item.updated_at = 2; }
+            db.insert_task(&item).unwrap();
+        }
+        for expected in [(1,1),(0,0)] { assert_eq!(db.purge_terminal_task_attachments(Some(1),86400002).unwrap(),expected); }
+        assert_eq!(db.get_task("old").unwrap().unwrap().updated_at,1);
+        for expected in [(1,0),(0,0)] { assert_eq!(db.delete_terminal_tasks_older_than(Some(1),86400002).unwrap(),expected); }
+        assert_eq!(db.delete_terminal_tasks_older_than(None,86400002).unwrap(),(1,1));
+        assert_eq!(db.list_tasks().unwrap().len(),2);
+        assert!(db.list_tasks().unwrap().iter().all(|t| t.attachments[0].available()));
+        assert!(db.get_draft("draft").unwrap().unwrap().attachments[0].available());
+    }
+
     #[test]
     fn delete_terminal_tasks_only() {
         let db = Database::open_in_memory().unwrap();

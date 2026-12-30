@@ -5,6 +5,15 @@ import {
   searchSettings,
   type SettingsSearchItem,
 } from '@/components/settings/settings-search'
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -23,6 +32,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
@@ -31,27 +41,40 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import {
+  deleteHistoryTasks,
+  extractErrorMessage,
+  getLocalStorageSummary,
+  isTauriRuntime,
+  purgeHistoryAttachments,
+} from '@/lib/backend'
+import { formatFileSize } from '@/lib/dmail-utils'
 import { usePrivacy } from '@/lib/privacy'
 import type { UpdateDownloadProgress } from '@/lib/updater'
 import { cn } from '@/lib/utils'
 import type {
   AppSettings,
   AvailableUpdateSummary,
+  LocalStorageSummary,
   SettingsTab,
   ThemeMode,
 } from '@/types/dmail'
 import {
   Clock,
+  HardDrive,
   HelpCircle,
+  History,
   Image,
   Keyboard,
   Monitor,
   Moon,
   Palette,
+  Paperclip,
   RefreshCw,
   Search,
   ShieldCheck,
   Sun,
+  Trash2,
   X,
 } from 'lucide-react'
 import * as React from 'react'
@@ -78,6 +101,7 @@ export interface SettingsDialogProps {
   updateProgress: UpdateDownloadProgress
   updateErrorMessage: string | null
   onInstallUpdate: () => void
+  onStorageCleaned?: () => void | Promise<void>
 }
 
 interface NavItemConfig {
@@ -179,8 +203,10 @@ export function SettingsDialog({
   updateProgress,
   updateErrorMessage,
   onInstallUpdate,
+  onStorageCleaned,
 }: SettingsDialogProps) {
   const { privacyMode, setPrivacyMode } = usePrivacy()
+  const tauriRuntime = isTauriRuntime()
 
   // Missed grace threshold input state (1-300 seconds)
   const [graceSecondsInput, setGraceSecondsInput] = React.useState(
@@ -190,6 +216,19 @@ export function SettingsDialog({
   const [highlightedSettingId, setHighlightedSettingId] = React.useState<string | null>(
     null
   )
+
+  // Local storage summary & cleanup state (Attachments tab)
+  const [cleanupRangeDays, setCleanupRangeDays] = React.useState<number | null>(90)
+  const [storageSummary, setStorageSummary] =
+    React.useState<LocalStorageSummary | null>(null)
+  const [storageLoading, setStorageLoading] = React.useState(false)
+  const [storageError, setStorageError] = React.useState<string | null>(null)
+  const [cleanupConfirmKind, setCleanupConfirmKind] = React.useState<
+    'purge' | 'delete' | null
+  >(null)
+  const [cleanupBusy, setCleanupBusy] = React.useState(false)
+
+  const storageRequestSeqRef = React.useRef(0)
 
   const contentContainerRef = React.useRef<HTMLDivElement | null>(null)
   const pendingScrollTargetRef = React.useRef<{
@@ -201,7 +240,9 @@ export function SettingsDialog({
   const preventClose =
     updatePhase === 'downloading' ||
     updatePhase === 'ready-to-install' ||
-    updatePhase === 'installing'
+    updatePhase === 'installing' ||
+    cleanupConfirmKind !== null ||
+    cleanupBusy
 
   const closeBehaviorValue: 'always' | 'when_active' | 'exit' =
     settings.alwaysMinimizeToTray
@@ -220,11 +261,80 @@ export function SettingsDialog({
     setGraceSecondsInput(String(settings.missedGraceSeconds))
   }, [settings.missedGraceSeconds])
 
+  const loadStorageSummary = React.useCallback(
+    async (olderThanDays: number | null) => {
+      if (!tauriRuntime) return
+      const seq = ++storageRequestSeqRef.current
+      setStorageLoading(true)
+      setStorageError(null)
+      try {
+        const result = await getLocalStorageSummary(olderThanDays)
+        if (seq !== storageRequestSeqRef.current) return
+        setStorageSummary(result)
+      } catch (err) {
+        if (seq !== storageRequestSeqRef.current) return
+        setStorageError(extractErrorMessage(err, '无法读取本地存储统计'))
+      } finally {
+        if (seq === storageRequestSeqRef.current) {
+          setStorageLoading(false)
+        }
+      }
+    },
+    [tauriRuntime]
+  )
+
+  React.useEffect(() => {
+    if (!open || activeTab !== 'attachments' || !tauriRuntime) return
+    void loadStorageSummary(cleanupRangeDays)
+  }, [open, activeTab, cleanupRangeDays, tauriRuntime, loadStorageSummary])
+
+  const cleanupRangeLabel =
+    cleanupRangeDays === null ? '全部已终结任务' : `${cleanupRangeDays} 天前`
+
+  const handleConfirmCleanup = async () => {
+    if (!cleanupConfirmKind || !tauriRuntime || cleanupBusy) return
+    const kind = cleanupConfirmKind
+    setCleanupBusy(true)
+    try {
+      if (kind === 'purge') {
+        const res = await purgeHistoryAttachments(cleanupRangeDays)
+        const skippedFiles = res.skippedFiles ?? 0
+        const skippedSuffix =
+          skippedFiles > 0
+            ? `；另有 ${skippedFiles} 个附件文件正被占用，将在下次启动时自动回收`
+            : ''
+        toast.success('已清理本地附件副本', {
+          description: `处理 ${res.affectedTasks} 条历史任务，清理 ${res.purgedAttachments} 个附件副本，释放 ${formatFileSize(res.freedBytes)}${skippedSuffix}`,
+        })
+      } else {
+        const res = await deleteHistoryTasks(cleanupRangeDays)
+        const skippedFiles = res.skippedFiles ?? 0
+        const skippedSuffix =
+          skippedFiles > 0
+            ? `；另有 ${skippedFiles} 个附件文件正被占用，将在下次启动时自动回收`
+            : ''
+        toast.success('已批量删除本地历史记录', {
+          description: `删除 ${res.affectedTasks} 条本地记录，移除 ${res.removedFiles} 个孤立附件文件，释放 ${formatFileSize(res.freedBytes)}${skippedSuffix}`,
+        })
+      }
+      setCleanupConfirmKind(null)
+      await loadStorageSummary(cleanupRangeDays)
+      await onStorageCleaned?.()
+    } catch (err) {
+      toast.error(kind === 'purge' ? '清理附件副本失败' : '删除本地记录失败', {
+        description: extractErrorMessage(err, '请稍后重试'),
+      })
+    } finally {
+      setCleanupBusy(false)
+    }
+  }
+
   // Clear transient search & highlight state when dialog closes
   React.useEffect(() => {
     if (!open) {
       setSearchQuery('')
       setHighlightedSettingId(null)
+      setCleanupConfirmKind(null)
       pendingScrollTargetRef.current = null
       if (highlightTimerRef.current !== null) {
         window.clearTimeout(highlightTimerRef.current)
@@ -391,7 +501,8 @@ export function SettingsDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <>
+      <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         hideCloseButton
         onOpenAutoFocus={(e) => e.preventDefault()}
@@ -1030,6 +1141,404 @@ export function SettingsDialog({
                         </Select>
                       </div>
                     </div>
+
+                    <h3 className="mb-2 mt-6 px-1 text-xs font-medium text-muted-foreground">
+                      本地存储与清理
+                    </h3>
+                    <div className="rounded-xl bg-zinc-100/75 px-4 py-1 dark:bg-zinc-900/70">
+                      {/* Storage Overview */}
+                      <div
+                        data-setting-id="attachments-local-storage"
+                        className={cn(
+                          'py-3',
+                          settingHighlightClass('attachments-local-storage')
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-[13px] font-medium text-foreground">
+                            数据概览
+                          </span>
+                          {tauriRuntime && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              disabled={storageLoading || cleanupBusy}
+                              onClick={() => void loadStorageSummary(cleanupRangeDays)}
+                              title="刷新统计"
+                              aria-label="刷新统计"
+                              className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                            >
+                              <RefreshCw
+                                className={cn(
+                                  'h-3.5 w-3.5',
+                                  storageLoading && 'animate-spin'
+                                )}
+                              />
+                            </Button>
+                          )}
+                        </div>
+
+                        {!tauriRuntime ? (
+                          <p className="mt-2 text-xs text-muted-foreground">
+                            当前为浏览器预览环境，仅桌面端支持读取本地存储占用与执行清理。
+                          </p>
+                        ) : storageError ? (
+                          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-danger-foreground">
+                            <span>{storageError}</span>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="xs"
+                              onClick={() => void loadStorageSummary(cleanupRangeDays)}
+                            >
+                              重试
+                            </Button>
+                          </div>
+                        ) : (() => {
+                          const dbBytes = storageSummary?.databaseBytes ?? 0
+                          const reclaimableBytes =
+                            storageSummary?.reclaimableAttachmentBytes ?? 0
+                          const protectedBytes =
+                            storageSummary?.protectedAttachmentBytes ?? 0
+                          const otherBytes = storageSummary?.otherBytes ?? 0
+                          const totalLocalBytes =
+                            dbBytes + (storageSummary?.totalAttachmentBytes ?? 0)
+                          const barTotalBytes =
+                            dbBytes + reclaimableBytes + protectedBytes + otherBytes
+                          const segments = [
+                            {
+                              key: 'db',
+                              bytes: dbBytes,
+                              barClass: 'bg-cobalt',
+                            },
+                            {
+                              key: 'reclaimable',
+                              bytes: reclaimableBytes,
+                              barClass: 'bg-sky-500',
+                            },
+                            {
+                              key: 'protected',
+                              bytes: protectedBytes,
+                              barClass: 'bg-emerald-500',
+                            },
+                            {
+                              key: 'other',
+                              bytes: otherBytes,
+                              barClass: 'bg-zinc-400 dark:bg-zinc-500',
+                            },
+                          ].filter((seg) => seg.bytes > 0)
+
+                          return (
+                            <>
+                              <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                                    <History className="h-3 w-3 shrink-0 opacity-75" />
+                                    <span className="truncate">历史记录</span>
+                                  </div>
+                                  <div className="mt-1 tabular-nums text-[15px] font-semibold leading-none tracking-tight text-foreground">
+                                    {storageSummary
+                                      ? storageSummary.terminalTaskCount
+                                      : '—'}
+                                  </div>
+                                </div>
+
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                                    <Paperclip className="h-3 w-3 shrink-0 opacity-75" />
+                                    <span className="truncate">附件文件</span>
+                                  </div>
+                                  <div className="mt-1 tabular-nums text-[15px] font-semibold leading-none tracking-tight text-foreground">
+                                    {storageSummary
+                                      ? storageSummary.totalAttachmentFiles
+                                      : '—'}
+                                  </div>
+                                </div>
+
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                                    <Trash2 className="h-3 w-3 shrink-0 opacity-75" />
+                                    <span className="truncate">可释放</span>
+                                  </div>
+                                  <div
+                                    className={cn(
+                                      'mt-1 tabular-nums text-[15px] font-semibold leading-none tracking-tight',
+                                      reclaimableBytes > 0
+                                        ? 'text-cobalt'
+                                        : 'text-foreground'
+                                    )}
+                                  >
+                                    {storageSummary
+                                      ? formatFileSize(reclaimableBytes)
+                                      : '—'}
+                                  </div>
+                                </div>
+
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                                    <HardDrive className="h-3 w-3 shrink-0 opacity-75" />
+                                    <span className="truncate">存储占用</span>
+                                  </div>
+                                  <div className="mt-1 tabular-nums text-[15px] font-semibold leading-none tracking-tight text-foreground">
+                                    {storageSummary
+                                      ? formatFileSize(totalLocalBytes)
+                                      : storageLoading
+                                        ? '统计中…'
+                                        : '—'}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div
+                                className="mt-3.5 flex h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                                role="img"
+                                aria-label="本地存储占比分布"
+                              >
+                                {barTotalBytes > 0 &&
+                                  segments.map((seg) => (
+                                    <div
+                                      key={seg.key}
+                                      className={cn(
+                                        'h-full min-w-[3px] transition-all duration-300',
+                                        seg.barClass
+                                      )}
+                                      style={{
+                                        width: `${(seg.bytes / barTotalBytes) * 100}%`,
+                                      }}
+                                    />
+                                  ))}
+                              </div>
+
+                              <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums text-[11px] text-muted-foreground">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="h-2 w-2 shrink-0 rounded-full bg-cobalt" />
+                                  <span>
+                                    数据库{' '}
+                                    {storageSummary ? formatFileSize(dbBytes) : '—'}
+                                  </span>
+                                </span>
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="h-2 w-2 shrink-0 rounded-full bg-sky-500" />
+                                  <span>
+                                    可释放附件{' '}
+                                    {storageSummary
+                                      ? formatFileSize(reclaimableBytes)
+                                      : '—'}
+                                  </span>
+                                </span>
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                                  <span>
+                                    受保护附件{' '}
+                                    {storageSummary
+                                      ? formatFileSize(protectedBytes)
+                                      : '—'}
+                                  </span>
+                                </span>
+                                {otherBytes > 0 && (
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <span className="h-2 w-2 shrink-0 rounded-full bg-zinc-400 dark:bg-zinc-500" />
+                                    <span>其他 {formatFileSize(otherBytes)}</span>
+                                  </span>
+                                )}
+                              </div>
+                            </>
+                          )
+                        })()}
+                      </div>
+
+                      <Separator className="my-1 bg-border/60" />
+
+                      {/* Auto Purge Strategy (Option A) */}
+                      <div
+                        data-setting-id="attachments-auto-purge"
+                        className={cn(
+                          'py-2.5',
+                          settingHighlightClass('attachments-auto-purge')
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <span className="text-[13px] font-medium text-foreground">
+                              启动时自动清理历史附件副本
+                            </span>
+                            <SettingHelpTip content="启动时自动清理超过所选天数的本机历史附件副本，保留邮件正文与投递时序，不会影响原邮箱服务器中的邮件记录" />
+                          </div>
+                          <Switch
+                            aria-label="启动时自动清理历史附件副本"
+                            checked={settings.autoPurgeAttachmentsEnabled}
+                            onCheckedChange={(checked) =>
+                              void onUpdateSettings({
+                                autoPurgeAttachmentsEnabled: checked,
+                              })
+                            }
+                          />
+                        </div>
+
+                        {settings.autoPurgeAttachmentsEnabled && (
+                          <div className="mt-2 flex flex-wrap items-center justify-between gap-3 pt-0.5">
+                            <Label
+                              htmlFor="settings-auto-purge-days"
+                              className="min-w-0 flex-1 text-xs font-medium text-foreground"
+                            >
+                              自动清理范围
+                            </Label>
+                            <Select
+                              value={String(settings.autoPurgeAttachmentsDays)}
+                              onValueChange={(value) => {
+                                const parsed = Number(value)
+                                if (
+                                  !Number.isFinite(parsed) ||
+                                  parsed === settings.autoPurgeAttachmentsDays
+                                ) {
+                                  return
+                                }
+                                void onUpdateSettings({
+                                  autoPurgeAttachmentsDays: parsed,
+                                })
+                              }}
+                            >
+                              <SelectTrigger
+                                id="settings-auto-purge-days"
+                                className="h-8 w-[144px] shrink-0 text-xs"
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="30">30 天前</SelectItem>
+                                <SelectItem value="90">90 天前（推荐）</SelectItem>
+                                <SelectItem value="180">180 天前</SelectItem>
+                                {![30, 90, 180].includes(
+                                  settings.autoPurgeAttachmentsDays
+                                ) && (
+                                  <SelectItem
+                                    value={String(settings.autoPurgeAttachmentsDays)}
+                                  >
+                                    {settings.autoPurgeAttachmentsDays} 天前（自定义）
+                                  </SelectItem>
+                                )}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        )}
+                      </div>
+
+                      <Separator className="my-1 bg-border/60" />
+
+                      {/* Manual Cleanup (Option A & Option B) */}
+                      <div
+                        data-setting-id="attachments-manual-cleanup"
+                        className={cn(
+                          'divide-y divide-border/50',
+                          settingHighlightClass('attachments-manual-cleanup')
+                        )}
+                      >
+                        {/* Row 1: Range Filter */}
+                        <div className="flex items-center justify-between gap-4 py-2.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <Label
+                                htmlFor="settings-manual-cleanup-range"
+                                className="text-[13px] font-medium text-foreground"
+                              >
+                                手动清理范围
+                              </Label>
+                              <SettingHelpTip content="仅清理或删除 DMail 保存在本机的记录与附件副本，不会影响原邮箱服务器中已发送或已接收的邮件；草稿与预约中任务自动保留" />
+                            </div>
+                            <p className="mt-0.5 tabular-nums text-[11px] text-muted-foreground">
+                              {!tauriRuntime
+                                ? '仅桌面端支持按时间范围清理'
+                                : storageLoading && !storageSummary
+                                  ? '正在统计命中范围…'
+                                  : !storageSummary
+                                    ? '暂无统计数据'
+                                    : storageSummary.matchingTaskCount === 0
+                                      ? '当前范围无可清理项'
+                                      : `命中 ${storageSummary.matchingTaskCount} 条记录 · 预计可释放 ${formatFileSize(storageSummary.matchingReclaimableBytes)}`}
+                            </p>
+                          </div>
+                          <Select
+                            disabled={!tauriRuntime || cleanupBusy}
+                            value={
+                              cleanupRangeDays === null
+                                ? 'all'
+                                : String(cleanupRangeDays)
+                            }
+                            onValueChange={(value) => {
+                              setCleanupRangeDays(
+                                value === 'all' ? null : Number(value)
+                              )
+                            }}
+                          >
+                            <SelectTrigger
+                              id="settings-manual-cleanup-range"
+                              className="h-8 w-[120px] shrink-0 text-xs"
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="30">30 天前</SelectItem>
+                              <SelectItem value="90">90 天前</SelectItem>
+                              <SelectItem value="180">180 天前</SelectItem>
+                              <SelectItem value="all">全部</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        {/* Row 2: Option A - Purge attachment copies only */}
+                        <div className="flex items-center justify-between gap-4 py-2.5">
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <span className="text-[13px] font-medium text-foreground">
+                              仅清理附件副本
+                            </span>
+                            <SettingHelpTip content="仅清理所选范围内历史任务的本机附件副本，完整保留本机邮件正文与投递时序，不会影响原邮箱服务器中的邮件" />
+                          </div>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={
+                              !tauriRuntime ||
+                              storageLoading ||
+                              cleanupBusy ||
+                              !storageSummary ||
+                              storageSummary.matchingPurgeableAttachmentCount === 0
+                            }
+                            onClick={() => setCleanupConfirmKind('purge')}
+                            className="shrink-0"
+                          >
+                            清理副本
+                          </Button>
+                        </div>
+
+                        {/* Row 3: Option B - Delete local history records */}
+                        <div className="flex items-center justify-between gap-4 py-2.5">
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <span className="text-[13px] font-medium text-foreground">
+                              批量删除本地记录
+                            </span>
+                            <SettingHelpTip content="永久移除所选范围内的本机历史任务记录、时序日志与不再被引用的附件文件；草稿与预约中任务受保护，不会影响原邮箱服务器中的邮件" />
+                          </div>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={
+                              !tauriRuntime ||
+                              storageLoading ||
+                              cleanupBusy ||
+                              !storageSummary ||
+                              storageSummary.matchingTaskCount === 0
+                            }
+                            onClick={() => setCleanupConfirmKind('delete')}
+                            className="shrink-0 border-danger/35 text-danger-foreground hover:border-danger/55 hover:bg-danger-subtle hover:text-danger-foreground"
+                          >
+                            删除记录
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 )}
 
@@ -1065,5 +1574,92 @@ export function SettingsDialog({
         </section>
       </DialogContent>
     </Dialog>
+
+      <AlertDialog
+        open={cleanupConfirmKind !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && !cleanupBusy) {
+            setCleanupConfirmKind(null)
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {cleanupConfirmKind === 'purge'
+                ? '仅清理本地附件副本？'
+                : '批量删除本地历史记录？'}
+            </AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-xs leading-relaxed text-muted-foreground">
+                {cleanupConfirmKind === 'purge' ? (
+                  <>
+                    <p className="tabular-nums">
+                      将清理「{cleanupRangeLabel}」的{' '}
+                      <strong className="font-medium text-foreground">
+                        {storageSummary?.matchingTasksWithAttachmentsCount ?? 0}
+                      </strong>{' '}
+                      条历史任务的{' '}
+                      <strong className="font-medium text-foreground">
+                        {storageSummary?.matchingPurgeableAttachmentCount ?? 0}
+                      </strong>{' '}
+                      个本地附件副本，预计释放{' '}
+                      <strong className="font-medium text-foreground">
+                        {formatFileSize(storageSummary?.matchingReclaimableBytes ?? 0)}
+                      </strong>
+                      。
+                    </p>
+                    <p>
+                      本地邮件正文、收发件信息与投递时序将完整保留；此操作仅清理本机副本，不会影响原邮箱服务器里的邮件记录。
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="tabular-nums">
+                      将永久删除「{cleanupRangeLabel}」的{' '}
+                      <strong className="font-medium text-foreground">
+                        {storageSummary?.matchingTaskCount ?? 0}
+                      </strong>{' '}
+                      条本地已终结历史任务记录、时序日志与关联孤立附件，预计释放{' '}
+                      <strong className="font-medium text-foreground">
+                        {formatFileSize(storageSummary?.matchingReclaimableBytes ?? 0)}
+                      </strong>
+                      。
+                    </p>
+                    <p>
+                      草稿与预约中任务不受影响，且不会影响原邮箱服务器里的邮件记录。本地记录删除后无法恢复。
+                    </p>
+                  </>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={cleanupBusy}>取消</AlertDialogCancel>
+            {cleanupConfirmKind === 'purge' ? (
+              <Button
+                type="button"
+                variant="cobalt"
+                size="sm"
+                disabled={cleanupBusy}
+                onClick={() => void handleConfirmCleanup()}
+              >
+                {cleanupBusy ? '正在清理…' : '确认清理副本'}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={cleanupBusy}
+                onClick={() => void handleConfirmCleanup()}
+              >
+                {cleanupBusy ? '正在删除…' : '确认永久删除'}
+              </Button>
+            )}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   )
 }

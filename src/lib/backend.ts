@@ -12,6 +12,7 @@ import type {
   ExitConfirmPayload,
   ImapTestInput,
   ImapTestResult,
+  LocalStorageSummary,
   MailDraft,
   MailTask,
   RecipientInput,
@@ -21,6 +22,7 @@ import type {
   SenderRecord,
   SenderSmtpTestInput,
   SenderSmtpTestResult,
+  StorageCleanupResult,
   UpdateTaskInput,
 } from '@/types/dmail'
 
@@ -215,6 +217,24 @@ export function confirmForceExit(): Promise<void> {
 
 export function prepareForUpdateInstall(allow: boolean): Promise<void> {
   return invoke<void>('prepare_for_update_install', { allow })
+}
+
+export function getLocalStorageSummary(
+  olderThanDays: number | null
+): Promise<LocalStorageSummary> {
+  return invoke<LocalStorageSummary>('get_local_storage_summary', { olderThanDays })
+}
+
+export function purgeHistoryAttachments(
+  olderThanDays: number | null
+): Promise<StorageCleanupResult> {
+  return invoke<StorageCleanupResult>('purge_history_attachments', { olderThanDays })
+}
+
+export function deleteHistoryTasks(
+  olderThanDays: number | null
+): Promise<StorageCleanupResult> {
+  return invoke<StorageCleanupResult>('delete_history_tasks', { olderThanDays })
 }
 
 // ---------------------------------------------------------------------------

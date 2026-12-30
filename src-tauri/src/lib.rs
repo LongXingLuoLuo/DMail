@@ -42,6 +42,9 @@ pub fn run() {
             db.recover_on_startup(now, settings.missed_grace_seconds).map_err(std::io::Error::other)?;
             let recovered_draft_ids = db.promote_recovery_drafts_on_startup(now).map_err(std::io::Error::other)?;
             let attachments = Arc::new(attachments::AttachmentStore::new(path.join("attachments")));
+            if settings.auto_purge_attachments_enabled {
+                let _ = db.purge_terminal_task_attachments(Some(u32::from(settings.auto_purge_attachments_days)), now);
+            }
             let _ = attachments.cleanup_on_startup(&db);
             let _ = attachments::AttachmentStore::cleanup_temp_previews();
             let mut state = AppState::with_attachments(db, attachments, Arc::new(TauriEvents(app.handle().clone())));
@@ -99,7 +102,7 @@ pub fn run() {
             commands::prepare_for_update_install, commands::inspect_attachment_paths, commands::discard_staged_attachments, commands::open_task_attachment,
             commands::save_draft, commands::save_recovery_draft, commands::discard_recovery_draft,
             commands::delete_draft, commands::open_draft_attachment, commands::open_attachment_source, commands::get_attachment_thumbnail,
-            commands::get_attachment_preview
+            commands::get_local_storage_summary, commands::purge_history_attachments, commands::delete_history_tasks, commands::get_attachment_preview
         ])
         .run(tauri::generate_context!())
         .expect("运行 DMail 失败");

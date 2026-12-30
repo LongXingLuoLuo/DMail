@@ -383,15 +383,28 @@ export function ComposeDialog({
       setRecipientEmail(saved.recipientEmail)
       setSubject(saved.subject)
       setBody(saved.body)
-      const initialAttachments: DraftAttachment[] = saved.attachments.map((attachment) => ({
-        ...attachment,
-        key: `existingDraft:${saved.id}:${attachment.id}`,
-        kind: 'existingDraft',
-        sourceDraftId: saved.id,
-        attachmentId: attachment.id,
-      }))
+      const rawDraftAttachments = saved.attachments ?? []
+      const availableDraftAttachments = rawDraftAttachments.filter(
+        (attachment) => !attachment.purged && Boolean(attachment.storageKey)
+      )
+      const purgedDraftAttachmentCount =
+        rawDraftAttachments.length - availableDraftAttachments.length
+      const initialAttachments: DraftAttachment[] = availableDraftAttachments.map(
+        (attachment) => ({
+          ...attachment,
+          key: `existingDraft:${saved.id}:${attachment.id}`,
+          kind: 'existingDraft',
+          sourceDraftId: saved.id,
+          attachmentId: attachment.id,
+        })
+      )
       attachmentsRef.current = initialAttachments
       setAttachments(initialAttachments)
+      if (purgedDraftAttachmentCount > 0) {
+        toast.info(
+          `有 ${purgedDraftAttachmentCount} 个附件的本地副本已清理，已自动跳过，如需附带请重新添加`
+        )
+      }
       const targetTs = saved.scheduledAt ??
         Math.floor((Date.now() + 5 * 60 * 1000) / 1000) * 1000
       const missingSchedule = saved.mode === 'scheduled' && saved.scheduledAt == null
@@ -417,7 +430,13 @@ export function ComposeDialog({
       setRecipientEmail(t.recipientEmail)
       setSubject(t.subject)
       setBody(t.body)
-      const initialAttachments: DraftAttachment[] = (t.attachments ?? []).map((att) => ({
+      const rawTaskAttachments = t.attachments ?? []
+      const availableTaskAttachments = rawTaskAttachments.filter(
+        (att) => !att.purged && Boolean(att.storageKey)
+      )
+      const purgedTaskAttachmentCount =
+        rawTaskAttachments.length - availableTaskAttachments.length
+      const initialAttachments: DraftAttachment[] = availableTaskAttachments.map((att) => ({
         key: `existing:${t.id}:${att.id}`,
         kind: 'existing',
         sourceTaskId: t.id,
@@ -431,6 +450,11 @@ export function ComposeDialog({
       }))
       attachmentsRef.current = initialAttachments
       setAttachments(initialAttachments)
+      if (purgedTaskAttachmentCount > 0) {
+        toast.info(
+          `有 ${purgedTaskAttachmentCount} 个附件的本地副本已清理，已自动跳过，如需附带请重新添加`
+        )
+      }
       const targetTs =
         request.mode === 'edit'
           ? getTaskBaseTimestamp(t)

@@ -56,7 +56,39 @@ model!(RecipientInput {
     #[serde(skip_serializing_if = "Option::is_none")] imap_username: Option<String>, #[serde(skip_serializing_if = "Option::is_none")] imap_password: Option<String>
 });
 model!(SmtpTranscriptEntry { stage: String, #[serde(skip_serializing_if = "Option::is_none")] command: Option<String>, response: String, duration_ms: i64, ok: bool });
-model!(MailAttachment { id: String, file_name: String, original_file_name: String, mime_type: String, size_bytes: u64, original_size_bytes: u64, compressed: bool, storage_key: String });
+model!(MailAttachment { id: String, file_name: String, original_file_name: String, mime_type: String, size_bytes: u64, original_size_bytes: u64, compressed: bool, storage_key: String,
+    #[serde(default)] purged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")] purged_at: Option<i64>
+});
+impl MailAttachment {
+    pub fn available(&self) -> bool { !self.purged && !self.storage_key.is_empty() }
+}
+model!(LocalStorageSummary {
+    #[serde(default)] database_bytes: u64,
+    #[serde(default)] other_bytes: u64,
+    total_attachment_files: usize, total_attachment_bytes: u64, protected_attachment_bytes: u64,
+    reclaimable_attachment_bytes: u64, terminal_task_count: usize, matching_task_count: usize,
+    matching_tasks_with_attachments_count: usize, matching_purgeable_attachment_count: usize,
+    matching_reclaimable_bytes: u64
+});
+model!(StorageCleanupResult {
+    affected_tasks: usize, purged_attachments: usize, removed_files: usize, freed_bytes: u64,
+    #[serde(default)] skipped_files: usize
+});
+impl MailTask {
+    pub fn matches_history(&self, days: Option<u32>, now: i64) -> bool {
+        !matches!(self.status, TaskStatus::Scheduled | TaskStatus::Sending)
+            && days.is_none_or(|d| self.updated_at < now.saturating_sub(i64::from(d) * 86_400_000))
+    }
+}
+#[test]
+fn legacy_storage_defaults() {
+    let settings: AppSettings = serde_json::from_str("{}").unwrap();
+    assert!(!settings.auto_purge_attachments_enabled);
+    assert_eq!(settings.auto_purge_attachments_days, 90);
+    let att: MailAttachment = serde_json::from_str(r#"{"id":"a","fileName":"a","originalFileName":"a","mimeType":"text/plain","sizeBytes":1,"originalSizeBytes":1,"compressed":false,"storageKey":"k"}"#).unwrap();
+    assert!(att.available() && att.purged_at.is_none());
+}
 model!(AttachmentInspectItem { source_path: String, file_name: String, original_file_name: String, size_bytes: u64, original_size_bytes: u64, mime_type: String, compressible_image: bool, compressed: bool, #[serde(default, skip_serializing_if = "Option::is_none")] staged_token: Option<String> });
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -122,6 +154,8 @@ model!(MailTask {
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub theme: ThemeMode,
+    pub auto_purge_attachments_enabled: bool,
+    pub auto_purge_attachments_days: u16,
     pub close_to_tray: bool,
     pub auto_start_enabled: bool,
     pub always_minimize_to_tray: bool,
@@ -137,7 +171,7 @@ pub struct AppSettings {
 }
 impl Default for AppSettings {
     fn default() -> Self {
-        Self { theme: ThemeMode::System, close_to_tray: true, auto_start_enabled: false, always_minimize_to_tray: false, smtp_preconnect_enabled: true, smtp_preconnect_lead_seconds: 3, wake_lock_enabled: true, desktop_notifications: true, missed_grace_seconds: 5, auto_check_updates: true, image_compress_enabled: true, image_max_dimension: 1920, image_quality: 78 }
+        Self { theme: ThemeMode::System, auto_purge_attachments_enabled: false, auto_purge_attachments_days: 90, close_to_tray: true, auto_start_enabled: false, always_minimize_to_tray: false, smtp_preconnect_enabled: true, smtp_preconnect_lead_seconds: 3, wake_lock_enabled: true, desktop_notifications: true, missed_grace_seconds: 5, auto_check_updates: true, image_compress_enabled: true, image_max_dimension: 1920, image_quality: 78 }
     }
 }
 #[cfg(test)]

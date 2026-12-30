@@ -4,7 +4,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
-use crate::{db::Database, models::{AttachmentInput, AttachmentInspectItem, MailAttachment}};
+use crate::{db::Database, models::{AttachmentInput, AttachmentInspectItem, LocalStorageSummary, MailAttachment}};
 
 pub const MAX_ATTACHMENT_COUNT: usize = 10;
 pub const MAX_TOTAL_ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
@@ -366,6 +366,7 @@ impl AttachmentStore {
                 AttachmentInput::Existing { source_task_id, attachment_id } => {
                     let task = db.get_task(source_task_id)?.ok_or("源任务不存在")?;
                     let mut att = task.attachments.into_iter().find(|a| a.id == *attachment_id).ok_or("附件不存在")?;
+                    if !att.available() { return Err("该附件的本地副本已清理".into()); }
                     self.resolve_safe_path(&att.storage_key)?;
                     if editing_task_id != Some(source_task_id.as_str()) { att.id = Uuid::new_v4().to_string(); }
                     att
@@ -373,6 +374,7 @@ impl AttachmentStore {
                 AttachmentInput::ExistingDraft { source_draft_id, attachment_id } => {
                     let draft = db.get_draft(source_draft_id)?.ok_or("源草稿不存在")?;
                     let mut att = draft.attachments.into_iter().find(|a| a.id == *attachment_id).ok_or("附件不存在")?;
+                    if !att.available() { return Err("该附件的本地副本已清理".into()); }
                     self.resolve_safe_path(&att.storage_key)?;
                     att.id = Uuid::new_v4().to_string();
                     att
@@ -387,7 +389,7 @@ impl AttachmentStore {
     fn referenced_keys(db: &Database) -> Result<HashSet<String>, String> {
         let task_attachments = db.list_tasks()?.into_iter().flat_map(|task| task.attachments);
         let draft_attachments = db.list_all_drafts_including_recovery()?.into_iter().flat_map(|draft| draft.attachments);
-        Ok(task_attachments.chain(draft_attachments).map(|attachment| attachment.storage_key).collect())
+        Ok(task_attachments.chain(draft_attachments).filter(MailAttachment::available).map(|attachment| attachment.storage_key).collect())
     }
     pub fn cleanup_unreferenced(&self, db: &Database) -> Result<usize, String> {
         self.cleanup_with(|| Self::referenced_keys(db))
@@ -566,7 +568,7 @@ impl AttachmentStore {
         file.take(MAX_TOTAL_ATTACHMENT_BYTES + 1).read_to_end(&mut bytes).map_err(|_| invalid())?;
         if bytes.len() as u64 != staged.size_bytes || format!("{:x}", Sha256::digest(&bytes)) != staged.sha256 { return Err(invalid()); }
         let storage_key = self.store_bytes(&bytes, &staged.file_name)?;
-        Ok(MailAttachment { id: Uuid::new_v4().to_string(), storage_key, file_name: staged.file_name, original_file_name: staged.original_file_name, mime_type: staged.mime_type, size_bytes: staged.size_bytes, original_size_bytes: staged.original_size_bytes, compressed: staged.compressed })
+        Ok(MailAttachment { purged: false, purged_at: None, id: Uuid::new_v4().to_string(), storage_key, file_name: staged.file_name, original_file_name: staged.original_file_name, mime_type: staged.mime_type, size_bytes: staged.size_bytes, original_size_bytes: staged.original_size_bytes, compressed: staged.compressed })
     }
     pub fn store_local_file(&self, source_path: &Path, compress_enabled: bool, max_dimension: u32, quality: u8) -> Result<MailAttachment, String> {
         let (original_file_name, original_size_bytes, mut mime_type, compressible) = file_info(source_path)?;
@@ -593,7 +595,7 @@ impl AttachmentStore {
         }
         if bytes.len() as u64 > MAX_TOTAL_ATTACHMENT_BYTES { return Err("附件超过 25 MB".into()); }
         let storage_key = self.store_bytes(&bytes, &file_name)?;
-        Ok(MailAttachment { id: Uuid::new_v4().to_string(), file_name, original_file_name, mime_type, size_bytes: bytes.len() as u64, original_size_bytes, compressed, storage_key })
+        Ok(MailAttachment { purged: false, purged_at: None, id: Uuid::new_v4().to_string(), file_name, original_file_name, mime_type, size_bytes: bytes.len() as u64, original_size_bytes, compressed, storage_key })
     }
     fn store_bytes(&self, bytes: &[u8], file_name: &str) -> Result<String, String> {
         let hash = format!("{:x}", Sha256::digest(bytes));
@@ -639,12 +641,90 @@ impl AttachmentStore {
     pub fn cleanup_with<F>(&self, collect_referenced: F) -> Result<usize, String> where F: FnOnce() -> Result<HashSet<String>, String> {
         self.cleanup_impl(collect_referenced, false)
     }
-    fn cleanup_impl<F>(&self, collect_referenced: F, startup: bool) -> Result<usize, String> where F: FnOnce() -> Result<HashSet<String>, String> {
-        let _guard = self.lock_mutation()?;
-        let referenced = collect_referenced()?;
+    pub fn storage_summary(&self, db: &Database, days: Option<u32>, now: i64) -> Result<LocalStorageSummary, String> {
+        let mut protected = HashSet::new();
+        for draft in db.list_all_drafts_including_recovery()? {
+            protected.extend(draft.attachments.into_iter().filter(MailAttachment::available).map(|a| a.storage_key));
+        }
+        let mut kept = HashSet::new();
+        let mut matching = HashSet::new();
+        let mut summary = LocalStorageSummary {
+            database_bytes: db.database_disk_bytes(), other_bytes: 0,
+            total_attachment_files: 0, total_attachment_bytes: 0, protected_attachment_bytes: 0,
+            reclaimable_attachment_bytes: 0, terminal_task_count: 0, matching_task_count: 0,
+            matching_tasks_with_attachments_count: 0, matching_purgeable_attachment_count: 0,
+            matching_reclaimable_bytes: 0,
+        };
+        for task in db.list_tasks()? {
+            let keys = task.attachments.iter().filter(|a| a.available()).map(|a| a.storage_key.clone());
+            if !task.matches_history(None, now) {
+                protected.extend(keys);
+                continue;
+            }
+            summary.terminal_task_count += 1;
+            if task.matches_history(days, now) {
+                summary.matching_task_count += 1;
+                summary.matching_tasks_with_attachments_count += usize::from(!task.attachments.is_empty());
+                for key in keys {
+                    summary.matching_purgeable_attachment_count += 1;
+                    matching.insert(key);
+                }
+            } else {
+                kept.extend(keys);
+            }
+        }
         let entries = match fs::read_dir(&self.base_dir) {
             Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(summary),
+            Err(e) => return Err(e.to_string()),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let key = entry.file_name().to_string_lossy().into_owned();
+            let meta = entry.metadata().map_err(|e| e.to_string())?;
+            if key == ".staging" && meta.is_dir() {
+                for staged in fs::read_dir(entry.path()).map_err(|e| e.to_string())? {
+                    let staged = staged.and_then(|file| file.metadata()).map_err(|e| e.to_string())?;
+                    if staged.is_file() {
+                        summary.total_attachment_files += 1;
+                        summary.other_bytes += staged.len();
+                    }
+                }
+                continue;
+            }
+            if !meta.is_file() { continue; }
+            summary.total_attachment_files += 1;
+            if key.starts_with(".tmp-") {
+                summary.other_bytes += meta.len();
+            } else if protected.contains(&key) {
+                summary.protected_attachment_bytes += meta.len();
+            } else if matching.contains(&key) || kept.contains(&key) {
+                summary.reclaimable_attachment_bytes += meta.len();
+                if !kept.contains(&key) { summary.matching_reclaimable_bytes += meta.len(); }
+            } else {
+                summary.other_bytes += meta.len();
+            }
+        }
+        summary.total_attachment_bytes = summary.protected_attachment_bytes
+            + summary.reclaimable_attachment_bytes + summary.other_bytes;
+        Ok(summary)
+    }
+
+    // Caller holds the mutation lock across database changes and file removal.
+    pub fn cleanup_unreferenced_with_bytes(&self, db: &Database) -> Result<(usize, u64, usize), String> {
+        self.cleanup_locked(Self::referenced_keys(db)?, false, true)
+    }
+
+    fn cleanup_impl<F>(&self, collect_referenced: F, startup: bool) -> Result<usize, String> where F: FnOnce() -> Result<HashSet<String>, String> {
+        let _guard = self.lock_mutation()?;
+        self.cleanup_locked(collect_referenced()?, startup, false).map(|result| result.0)
+    }
+    fn cleanup_locked(&self, referenced: HashSet<String>, startup: bool, best_effort: bool) -> Result<(usize, u64, usize), String> {
+        let mut freed = 0;
+        let mut skipped = 0;
+        let entries = match fs::read_dir(&self.base_dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0, 0)),
             Err(e) => return Err(e.to_string()),
         };
         let mut removed = 0;
@@ -670,11 +750,17 @@ impl AttachmentStore {
             let entry = entry.map_err(|e| e.to_string())?;
             let name = entry.file_name().to_string_lossy().into_owned();
             if (startup || !name.starts_with(".tmp-")) && !referenced.contains(&name) && entry.file_type().map_err(|e| e.to_string())?.is_file() {
-                fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
+                let size = entry.metadata().map_err(|e| e.to_string())?.len();
+                if let Err(error) = fs::remove_file(entry.path()) {
+                    if !best_effort { return Err(error.to_string()); }
+                    skipped += 1;
+                    continue;
+                }
+                freed += size;
                 removed += 1;
             }
         }
-        Ok(removed)
+        Ok((removed, freed, skipped))
     }
 }
 
@@ -898,6 +984,97 @@ mod tests {
         assert!(db.get_draft("recovery").unwrap().is_none());
         assert!(!staged_path.exists());
         assert!(!store.staged.lock().unwrap().contains_key(&token));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn locked_orphan_is_skipped() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = std::env::temp_dir().join(format!("dmail-lock-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let store = AttachmentStore::new(root.clone());
+        let db = Database::open_in_memory().unwrap();
+        let path = root.join("locked");
+        fs::write(&path, b"locked").unwrap();
+        let file = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        fs::write(root.join("other"), b"abc").unwrap();
+        {
+            let _guard = store.lock_mutation().unwrap();
+            assert_eq!(store.cleanup_unreferenced_with_bytes(&db).unwrap(), (1, 3, 1));
+        }
+        assert!(path.exists());
+        drop(file);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn storage_breakdown_includes_database_and_staging() {
+        assert_eq!(Database::open_in_memory().unwrap().database_disk_bytes(), 0);
+        let root = std::env::temp_dir().join(format!("dmail-summary-{}", Uuid::new_v4()));
+        let dir = root.join("attachments");
+        fs::create_dir_all(dir.join(".staging")).unwrap();
+        let db = Database::open(root.join("dmail.sqlite3")).unwrap();
+        let store = AttachmentStore::new(dir.clone());
+        fs::write(dir.join("orphan"), b"abc").unwrap();
+        fs::write(dir.join(".tmp-test"), b"ab").unwrap();
+        fs::write(dir.join(".staging/file"), b"abcd").unwrap();
+        let summary = store.storage_summary(&db, None, 0).unwrap();
+        let bytes: u64 = ["dmail.sqlite3", "dmail.sqlite3-wal", "dmail.sqlite3-shm"].iter()
+            .map(|name| fs::metadata(root.join(name)).unwrap().len()).sum();
+        assert!(bytes > 0);
+        assert_eq!(db.database_disk_bytes(), bytes);
+        assert_eq!(summary.database_bytes, bytes);
+        assert_eq!(summary.other_bytes, 9);
+        assert_eq!(summary.total_attachment_bytes, 9);
+        assert_eq!(summary.total_attachment_bytes, summary.protected_attachment_bytes
+            + summary.reclaimable_attachment_bytes + summary.other_bytes);
+        drop(db);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn shared_history_storage() {
+        use crate::models::*;
+        let root = std::env::temp_dir().join(format!("dmail-history-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("note.txt");
+        let store = AttachmentStore::new(root.join("store"));
+        let db = Database::open_in_memory().unwrap();
+        let save = |bytes: &[u8]| {
+            fs::write(&source, bytes).unwrap();
+            store.store_local_file(&source, false, 0, 78).unwrap()
+        };
+        let shared = save(b"shared");
+        let unique = save(b"one");
+        db.upsert_draft(&draft("draft", vec![save(b"shared")]), false).unwrap();
+        let mut item = MailTask {
+            id: "old".into(), mode: TaskMode::Scheduled, status: TaskStatus::Failed, sender_email: "sender@example.com".into(),
+            sender_id: None, smtp_host: "smtp.example.com".into(), smtp_port: 465, smtp_security: SmtpSecurity::Ssl,
+            smtp_username: "sender@example.com".into(), smtp_allow_invalid_tls: false,
+            sender_display_name: Some("Original".into()), recipient_email: "recipient@example.com".into(),
+            recipient_label: None, subject: "subject".into(), body: "body".into(), message_id: "<id@example.com>".into(),
+            timezone: "UTC".into(), scheduled_at: None, started_at: None, smtp_accepted_at: None,
+            imap_received_at: None, imap_folder: None, imap_status: ImapTrackStatus::NotConfigured,
+            imap_reason: None, clock_jump_detected: false, clock_jump_note: None, failure_stage: None,
+            failure_reason: None, attachments: vec![shared.clone(), unique], smtp_transcript: vec![], created_at: 1, updated_at: 1,
+        };
+        db.insert_task(&item).unwrap();
+        item.id = "recent".into();
+        item.updated_at = 2;
+        item.attachments = vec![save(b"shared")];
+        db.insert_task(&item).unwrap();
+        let summary = store.storage_summary(&db, Some(1), 86400002).unwrap();
+        assert_eq!(summary.protected_attachment_bytes, 6);
+        assert_eq!(summary.matching_reclaimable_bytes, 3);
+        db.purge_terminal_task_attachments(Some(1),86400002).unwrap();
+        {
+            let _guard = store.lock_mutation().unwrap();
+            assert_eq!(store.cleanup_unreferenced_with_bytes(&db).unwrap(), (1,3,0));
+        }
+        assert!(store.base_dir.join(&shared.storage_key).exists());
+        let input = AttachmentInput::Existing { source_task_id: "old".into(), attachment_id: shared.id };
+        assert_eq!(store.prepare_attachments(&db, &[input], false, 0, 78, None).unwrap_err(), "该附件的本地副本已清理");
         fs::remove_dir_all(root).unwrap();
     }
 

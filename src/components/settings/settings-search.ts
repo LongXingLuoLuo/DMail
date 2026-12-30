@@ -117,6 +117,32 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
     keywords: ['画质', '压缩画质', '质量', '高画质', '均衡', '小体积', '85%', '78%', '65%', 'quality'],
     fallbackId: 'attachments-compress-toggle',
   },
+  {
+    id: 'attachments-local-storage',
+    tab: 'attachments',
+    tabLabel: '附件与压缩',
+    title: '本地存储与清理',
+    description: '查看本地附件目录占用、受保护与可释放空间及已终结历史任务数',
+    keywords: ['存储', '本地存储', '空间', '磁盘', '占用', '清理', '附件副本', '历史', '统计', 'storage', 'disk'],
+  },
+  {
+    id: 'attachments-auto-purge',
+    tab: 'attachments',
+    tabLabel: '附件与压缩',
+    title: '启动时自动清理历史附件副本',
+    description: '启动 DMail 时自动清理超过设定天数的已终结历史任务本地附件副本',
+    keywords: ['自动清理', '启动时', '历史附件', '附件副本', '天数', '30天', '90天', '180天', '空间', '清理', 'purge'],
+    fallbackId: 'attachments-local-storage',
+  },
+  {
+    id: 'attachments-manual-cleanup',
+    tab: 'attachments',
+    tabLabel: '附件与压缩',
+    title: '清理历史附件副本 / 批量删除本地记录',
+    description: '按时间范围仅清理本地附件副本，或批量删除本地已终结历史任务记录',
+    keywords: ['手动清理', '清理', '仅清理附件副本', '批量删除', '删除本地记录', '历史任务', '释放空间', '磁盘', '已终结', 'delete', 'purge'],
+    fallbackId: 'attachments-local-storage',
+  },
 
   // 快捷键
   {

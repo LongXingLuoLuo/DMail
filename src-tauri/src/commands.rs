@@ -55,6 +55,7 @@ pub async fn get_bootstrap_state(state: State<'_, AppState>) -> Result<Bootstrap
 pub fn check_engine_status(state: State<'_, AppState>) -> Result<EngineStatus> { state.engine_status() }
 #[tauri::command]
 pub fn update_settings(state: State<'_, AppState>, mut settings: AppSettings) -> Result<AppSettings> {
+    if !matches!(settings.auto_purge_attachments_days, 30 | 90 | 180) { settings.auto_purge_attachments_days = 90; }
     settings.missed_grace_seconds = settings.missed_grace_seconds.clamp(1, 300);
     settings.image_quality = settings.image_quality.clamp(40, 95);
     settings.smtp_preconnect_lead_seconds = settings.smtp_preconnect_lead_seconds.clamp(1, 10);
@@ -189,6 +190,7 @@ pub async fn get_attachment_thumbnail(
         let Some(attachment) = attachments.into_iter().flatten().find(|a| a.id == attachment_id) else {
             return Ok(None);
         };
+        if !attachment.available() { return Ok(None); }
         Ok(store.stored_thumbnail(&attachment.storage_key, max_edge))
     }).await.map_err(|e| e.to_string())?
 }
@@ -234,6 +236,7 @@ fn attachment_preview(db: &Database, store: &AttachmentStore, source: Attachment
     };
     Ok(attachments.into_iter().flatten()
         .find(|attachment| attachment.id == attachment_id)
+        .filter(MailAttachment::available)
         .and_then(|attachment| store.stored_preview(&attachment.storage_key)))
 }
 
@@ -262,6 +265,7 @@ pub async fn open_task_attachment(state: State<'_, AppState>, task_id: String, a
     tokio::task::spawn_blocking(move || {
         let task = db.get_task(&task_id)?.ok_or("任务不存在")?;
         let att = task.attachments.iter().find(|a| a.id == attachment_id).ok_or("附件不存在")?;
+        if !att.available() { return Err("该附件的本地副本已清理".into()); }
         crate::win32::open_path_with_default_app(&store.prepare_preview_copy(&att.storage_key, &att.file_name, &task_id, &attachment_id)?)
     }).await.map_err(|e| e.to_string())?
 }
@@ -275,11 +279,13 @@ pub async fn open_attachment_source(state: State<'_, AppState>, source: Attachme
             AttachmentThumbnailSource::Task { task_id, attachment_id } => {
                 let task = db.get_task(&task_id)?.ok_or("任务不存在")?;
                 let att = task.attachments.iter().find(|a| a.id == attachment_id).ok_or("附件不存在")?;
+                if !att.available() { return Err("该附件的本地副本已清理".into()); }
                 store.prepare_preview_copy(&att.storage_key, &att.file_name, &task_id, &attachment_id)?
             }
             AttachmentThumbnailSource::Draft { draft_id, attachment_id } => {
                 let draft = db.get_draft(&draft_id)?.ok_or("草稿不存在")?;
                 let att = draft.attachments.iter().find(|a| a.id == attachment_id).ok_or("附件不存在")?;
+                if !att.available() { return Err("该附件的本地副本已清理".into()); }
                 store.prepare_preview_copy(&att.storage_key, &att.file_name, &draft_id, &attachment_id)?
             }
             AttachmentThumbnailSource::Staged { staged_token } => {
@@ -509,4 +515,36 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
         assert!(missing_result.unwrap().is_none());
     }
+}
+
+#[tauri::command]
+pub fn get_local_storage_summary(state: State<'_, AppState>, older_than_days: Option<u32>) -> Result<LocalStorageSummary> {
+    let _guard = state.attachments.lock_mutation()?;
+    state.attachments.storage_summary(&state.db, older_than_days, scheduler::now_ms())
+}
+
+fn clean_history(state: &AppState, days: Option<u32>, delete: bool) -> Result<StorageCleanupResult> {
+    let store = &state.attachments;
+    let guard = store.lock_mutation()?;
+    let now = scheduler::now_ms();
+    let (affected_tasks, purged_attachments) = if delete {
+        state.db.delete_terminal_tasks_older_than(days, now)?
+    } else {
+        state.db.purge_terminal_task_attachments(days, now)?
+    };
+    let cleanup = store.cleanup_unreferenced_with_bytes(&state.db);
+    drop(guard);
+    if delete { let _ = state.refresh_engine(); }
+    let (removed_files, freed_bytes, skipped_files) = cleanup?;
+    Ok(StorageCleanupResult { affected_tasks, purged_attachments, removed_files, freed_bytes, skipped_files })
+}
+
+#[tauri::command]
+pub fn purge_history_attachments(state: State<'_, AppState>, older_than_days: Option<u32>) -> Result<StorageCleanupResult> {
+    clean_history(&state, older_than_days, false)
+}
+
+#[tauri::command]
+pub fn delete_history_tasks(state: State<'_, AppState>, older_than_days: Option<u32>) -> Result<StorageCleanupResult> {
+    clean_history(&state, older_than_days, true)
 }
