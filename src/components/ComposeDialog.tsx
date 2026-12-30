@@ -531,9 +531,16 @@ export function ComposeDialog({
   }), [draft?.id, senderEmail, recipientEmail, subject, body, sendMode, parsedScheduledAt,
     timezone, attachments, compressImages])
 
-  const hasDraftContent = Boolean(
-    subject.trim() || body.trim() || recipientEmail.trim() || attachments.length > 0
+  const hasComposeContent = Boolean(
+    subject.trim() || body.trim() || attachments.length > 0
   )
+
+  const hasDraftContent = Boolean(
+    hasComposeContent || recipientEmail.trim()
+  )
+
+  const shouldConfirmDiscard =
+    isDirty && (isEditing || Boolean(draft) || hasComposeContent)
 
   const cancelRecoveryTimer = React.useCallback(() => {
     window.clearTimeout(recoveryTimer.current)
@@ -1013,21 +1020,30 @@ export function ComposeDialog({
     setPresetOpen(false)
   }
 
+  const discardWithoutPrompt = (leave: () => void) => {
+    if (isDirty) {
+      cancelRecoveryTimer()
+      void discardRecoveryDraft().catch(() => {})
+      setIsDirty(false)
+    }
+    leave()
+  }
+
   const handleRequestClose = () => {
     if (commitInProgress.current) return
-    if (isDirty) {
+    if (shouldConfirmDiscard) {
       setDiscardAction('close')
     } else {
-      onClose()
+      discardWithoutPrompt(onClose)
     }
   }
 
   const handleRequestAddSender = () => {
     if (commitInProgress.current) return
-    if (isDirty) {
+    if (shouldConfirmDiscard) {
       setDiscardAction('addSender')
     } else {
-      onGoAddSender()
+      discardWithoutPrompt(onGoAddSender)
     }
   }
 
@@ -1210,13 +1226,13 @@ export function ComposeDialog({
             bodyTextareaRef.current?.focus()
           }}
           onEscapeKeyDown={(e) => {
-            if (isDirty) {
+            if (shouldConfirmDiscard) {
               e.preventDefault()
               handleRequestClose()
             }
           }}
           onPointerDownOutside={(e) => {
-            if (isDirty) {
+            if (shouldConfirmDiscard) {
               e.preventDefault()
               handleRequestClose()
             }
