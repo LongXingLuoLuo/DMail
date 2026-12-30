@@ -230,6 +230,32 @@ export interface MailTask {
   updatedAt: number
 }
 
+export type QuickTimeRelativeUnit = 'seconds' | 'minutes' | 'hours' | 'days'
+
+export type QuickTimeAnchor = 'daily' | 'weekday'
+
+export type QuickTimePresetItem =
+  | {
+      id: string
+      kind: 'relative'
+      amount: number
+      unit: QuickTimeRelativeUnit
+    }
+  | {
+      id: string
+      kind: 'clock'
+      anchor: QuickTimeAnchor
+      weekday?: number
+      time: string
+    }
+
+export interface QuickTimePresetsConfig {
+  items: QuickTimePresetItem[]
+  showNextHour: boolean
+  showZeroMs: boolean
+  rememberLastScheduled: boolean
+}
+
 export interface AppSettings {
   theme: ThemeMode
   autoStartEnabled: boolean
@@ -246,6 +272,7 @@ export interface AppSettings {
   imageQuality: number
   autoPurgeAttachmentsEnabled: boolean
   autoPurgeAttachmentsDays: number
+  quickTimePresets: QuickTimePresetsConfig
 }
 
 export interface LocalStorageSummary {

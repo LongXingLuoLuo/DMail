@@ -39,6 +39,7 @@ fn changed(state: &AppState, id: &str) -> Result<MailTask> {
 #[tauri::command]
 pub async fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapState> {
     let mut settings = state.db.get_settings()?;
+    settings.quick_time_presets.normalize();
     if let Ok(enabled) = crate::win32::is_auto_start_enabled() {
         if settings.auto_start_enabled != enabled {
             settings.auto_start_enabled = enabled;
@@ -63,6 +64,7 @@ pub fn update_settings(state: State<'_, AppState>, mut settings: AppSettings) ->
         crate::win32::set_auto_start(settings.auto_start_enabled)?;
     }
     if settings.image_max_dimension != 0 { settings.image_max_dimension = settings.image_max_dimension.clamp(320, 4096); }
+    settings.quick_time_presets.normalize();
     state.db.save_settings(&settings)?;
     state.wake_notify.notify_one();
     Ok(settings)

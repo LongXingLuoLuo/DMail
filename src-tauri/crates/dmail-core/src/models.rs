@@ -150,9 +150,114 @@ model!(MailTask {
     smtp_transcript: Vec<SmtpTranscriptEntry>, created_at: i64, updated_at: i64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")] attachments: Vec<MailAttachment>
 });
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QuickTimeRelativeUnit { Seconds, Minutes, Hours, Days }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QuickTimeAnchor { Daily, Weekday }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum QuickTimePresetItem {
+    Relative {
+        #[serde(default)]
+        id: String,
+        amount: u32,
+        unit: QuickTimeRelativeUnit,
+    },
+    Clock {
+        #[serde(default)]
+        id: String,
+        anchor: QuickTimeAnchor,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        weekday: Option<u8>,
+        time: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QuickTimePresetsConfig {
+    pub items: Vec<QuickTimePresetItem>,
+    pub show_next_hour: bool,
+    pub show_zero_ms: bool,
+    pub remember_last_scheduled: bool,
+}
+
+impl Default for QuickTimePresetsConfig {
+    fn default() -> Self {
+        use QuickTimeAnchor::*;
+        use QuickTimePresetItem::*;
+        use QuickTimeRelativeUnit::*;
+        Self {
+            items: vec![
+                Relative { id: "rel-15s".into(), amount: 15, unit: Seconds },
+                Relative { id: "rel-1m".into(), amount: 1, unit: Minutes },
+                Clock { id: "clk-wd6-1930".into(), anchor: Weekday, weekday: Some(6), time: "19:30".into() },
+            ],
+            show_next_hour: true,
+            show_zero_ms: true,
+            remember_last_scheduled: true,
+        }
+    }
+}
+
+impl QuickTimePresetsConfig {
+    pub fn normalize(&mut self) {
+        use QuickTimeAnchor::*;
+        use QuickTimePresetItem::*;
+        use QuickTimeRelativeUnit::*;
+        let mut offsets = std::collections::HashSet::new();
+        let mut clocks = std::collections::HashSet::new();
+        self.items.retain_mut(|item| {
+            if offsets.len() + clocks.len() >= 12 {
+                return false;
+            }
+            match item {
+                Relative { id, amount, unit } => {
+                    let (max, suffix) = match unit {
+                        Seconds => (86400, "s"),
+                        Minutes => (10080, "m"),
+                        Hours => (720, "h"),
+                        Days => (365, "d"),
+                    };
+                    *amount = (*amount).clamp(1, max);
+                    if id.is_empty() {
+                        *id = format!("rel-{amount}{suffix}");
+                    }
+                    offsets.insert((*amount, *unit))
+                }
+                Clock { id, anchor, weekday, time } => {
+                    if !valid_preset_time(time) {
+                        *time = "09:00".into();
+                    }
+                    *weekday = (*anchor == Weekday).then(|| weekday.unwrap_or(1).clamp(1, 7));
+                    if id.is_empty() {
+                        let label = match anchor {
+                            Daily => "daily".into(),
+                            Weekday => format!("wd{}", weekday.unwrap_or(1)),
+                        };
+                        *id = format!("clk-{label}-{}", time.replace(':', ""));
+                    }
+                    clocks.insert((*anchor, *weekday, time.clone()))
+                }
+            }
+        });
+    }
+}
+
+fn valid_preset_time(value: &str) -> bool {
+    matches!(value.as_bytes(),
+        [b'0'..=b'1', b'0'..=b'9', b':', b'0'..=b'5', b'0'..=b'9'] |
+        [b'2', b'0'..=b'3', b':', b'0'..=b'5', b'0'..=b'9'])
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
+    pub quick_time_presets: QuickTimePresetsConfig,
     pub theme: ThemeMode,
     pub auto_purge_attachments_enabled: bool,
     pub auto_purge_attachments_days: u16,
@@ -171,12 +276,70 @@ pub struct AppSettings {
 }
 impl Default for AppSettings {
     fn default() -> Self {
-        Self { theme: ThemeMode::System, auto_purge_attachments_enabled: false, auto_purge_attachments_days: 90, close_to_tray: true, auto_start_enabled: false, always_minimize_to_tray: false, smtp_preconnect_enabled: true, smtp_preconnect_lead_seconds: 3, wake_lock_enabled: true, desktop_notifications: true, missed_grace_seconds: 5, auto_check_updates: true, image_compress_enabled: true, image_max_dimension: 1920, image_quality: 78 }
+        Self { quick_time_presets: QuickTimePresetsConfig::default(), theme: ThemeMode::System, auto_purge_attachments_enabled: false, auto_purge_attachments_days: 90, close_to_tray: true, auto_start_enabled: false, always_minimize_to_tray: false, smtp_preconnect_enabled: true, smtp_preconnect_lead_seconds: 3, wake_lock_enabled: true, desktop_notifications: true, missed_grace_seconds: 5, auto_check_updates: true, image_compress_enabled: true, image_max_dimension: 1920, image_quality: 78 }
     }
 }
 #[cfg(test)]
 mod settings_tests {
-    use super::AppSettings;
+    use super::{AppSettings, QuickTimePresetsConfig};
+    use serde_json::json;
+
+    #[test]
+    fn legacy_settings_include_default_presets() {
+        for raw in [json!({}), json!({"quickTimePresets":{"enabledSlots":["plus1m"]}})] {
+            let settings: AppSettings = serde_json::from_value(raw).unwrap();
+            let config = serde_json::to_value(settings).unwrap()["quickTimePresets"].clone();
+            assert_eq!(config["items"].as_array().unwrap().len(), 3);
+            assert_eq!(config["items"][0], json!({"kind":"relative","id":"rel-15s","amount":15,"unit":"seconds"}));
+            assert_eq!(config["items"][1], json!({"kind":"relative","id":"rel-1m","amount":1,"unit":"minutes"}));
+            assert_eq!(config["items"][2], json!({"kind":"clock","id":"clk-wd6-1930","anchor":"weekday","weekday":6,"time":"19:30"}));
+            for key in ["showNextHour", "showZeroMs", "rememberLastScheduled"] {
+                assert_eq!(config[key], true);
+            }
+        }
+    }
+
+    #[test]
+    fn normalize_offsets_and_limit_unique_items() {
+        for (unit, max) in [("seconds",86400),("minutes",10080),("hours",720),("days",365)] {
+            let mut items = vec![json!({"kind":"relative","unit":unit,"amount":0,"id":"first"})];
+            for amount in [1, max+1, max, 2,3,4,5,6,7,8,9,10,11,12] {
+                items.push(json!({"kind":"relative","unit":unit,"amount":amount}));
+            }
+            let mut config: QuickTimePresetsConfig = serde_json::from_value(json!({"items":items})).unwrap();
+            config.normalize();
+            let result = serde_json::to_value(config.items).unwrap();
+            assert_eq!(result.as_array().unwrap().len(), 12);
+            assert_eq!(result[0]["id"], "first");
+            assert_eq!(result[0]["amount"], 1);
+            assert_eq!(result[1]["amount"], max);
+            assert_eq!(result[11]["amount"], 11);
+        }
+    }
+
+    #[test]
+    fn normalize_clocks_and_empty_items() {
+        let mut config: QuickTimePresetsConfig = serde_json::from_value(json!({
+            "items":[
+                {"kind":"clock","anchor":"weekday","time":"24:00"},
+                {"kind":"clock","anchor":"weekday","weekday":0,"time":"09:00","id":"duplicate"},
+                {"kind":"clock","anchor":"weekday","weekday":8,"time":"23:59"},
+                {"kind":"clock","anchor":"daily","weekday":4,"time":"9:00"}
+            ], "showZeroMs":false
+        })).unwrap();
+        config.normalize();
+        let items = serde_json::to_value(&config.items).unwrap();
+        assert_eq!(items.as_array().unwrap().len(), 3);
+        assert_eq!(items[0]["id"], "clk-wd1-0900");
+        assert_eq!(items[1]["weekday"], 7);
+        assert_eq!(items[1]["time"], "23:59");
+        assert!(items[2].get("weekday").is_none());
+        assert_eq!(items[2]["time"], "09:00");
+        assert!(!config.show_zero_ms && config.show_next_hour);
+        let mut empty: QuickTimePresetsConfig = serde_json::from_str(r#"{"items":[]}"#).unwrap();
+        empty.normalize();
+        assert!(empty.items.is_empty());
+    }
 
     #[test]
     fn legacy_settings_default_auto_update_check_and_preserve_false() {

@@ -311,6 +311,16 @@ function demoState(now) {
     settings: {
       theme: 'light', autoStartEnabled: false, closeToTray: true, alwaysMinimizeToTray: false,
       wakeLockEnabled: true, desktopNotifications: true,
+      quickTimePresets: {
+        items: [
+          { id: 'rel-15s', kind: 'relative', amount: 15, unit: 'seconds' },
+          { id: 'rel-1m', kind: 'relative', amount: 1, unit: 'minutes' },
+          { id: 'clk-wd6-1930', kind: 'clock', anchor: 'weekday', weekday: 6, time: '19:30' },
+        ],
+        showNextHour: true,
+        showZeroMs: true,
+        rememberLastScheduled: true,
+      },
       missedGraceSeconds: 30, smtpPreconnectEnabled: true, smtpPreconnectLeadSeconds: 3,
       autoCheckUpdates: true,
       imageCompressEnabled: true, imageMaxDimension: 1920, imageQuality: 78,

@@ -1,3 +1,7 @@
+import {
+  normalizeQuickTimePresets, resolveQuickTimeItem, resolveNextHourTs, resolveZeroMsTs,
+  formatQuickTimePreview, readLastScheduledAt, writeLastScheduledAt,
+} from '@/lib/quick-time'
 import * as React from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import {
@@ -545,6 +549,35 @@ export function ComposeDialog({
     [dateStr, timeMsStr, timeValidation.valid]
   )
 
+  const presets = React.useMemo(
+    () => normalizeQuickTimePresets(settings.quickTimePresets),
+    [settings.quickTimePresets]
+  )
+  const lastScheduledAt = presetOpen && presets.rememberLastScheduled ? readLastScheduledAt() : null
+  type Row = { id: string; label: string; preview?: string; resolve: () => number }
+  const relative: Row[] = []
+  const clocks: Row[] = []
+  const tools: Row[] = []
+  for (const item of presets.items) {
+    const group = item.kind === 'relative' ? relative : clocks
+    group.push({
+      id: item.id,
+      ...resolveQuickTimeItem(item, liveNowMs),
+      resolve: () => resolveQuickTimeItem(item).ts,
+    })
+  }
+  if (presets.showNextHour) {
+    const ts = resolveNextHourTs(liveNowMs)
+    relative.push({
+      id: 'nextHour', label: '下个整点', preview: formatQuickTimePreview(ts, ts).slice(0, 5),
+      resolve: () => resolveNextHourTs(),
+    })
+  }
+  if (presets.showZeroMs) {
+    tools.push({ id: 'zeroMs', label: '.000 毫秒归零', resolve: () => resolveZeroMsTs(parsedScheduledAt) })
+  }
+  const presetGroups = [relative, clocks, tools].filter(group => group.length > 0)
+  const showLastScheduled = lastScheduledAt !== null && lastScheduledAt > liveNowMs + 1000
   const originalDraftTimeExpired =
     sendMode === 'scheduled' &&
     parsedScheduledAt !== null &&
@@ -1202,6 +1235,9 @@ export function ComposeDialog({
           setSubmitError(res.error || '提交失败，请检查表单内容')
           return
         }
+        if (presets.rememberLastScheduled && effectiveMode === 'scheduled' && parsedScheduledAt !== null) {
+          writeLastScheduledAt(parsedScheduledAt)
+        }
         await finishSavedCompose()
         onClose()
       } finally {
@@ -1220,6 +1256,7 @@ export function ComposeDialog({
       attachmentBlockingError,
       sendMode,
       parsedScheduledAt,
+      presets.rememberLastScheduled,
       scheduledTimeInputError,
       scheduledTimeTooSoon,
       isEditing,
@@ -1946,53 +1983,45 @@ export function ComposeDialog({
                           align="start"
                           side="top"
                           sideOffset={6}
-                          className="w-44 p-1"
+                          className="w-auto min-w-[148px] p-1"
                         >
-                          <DropdownMenuItem
-                            onSelect={() =>
-                              applyPresetTs(
-                                Math.floor((Date.now() + 15_000) / 1000) * 1000
-                              )
-                            }
-                          >
-                            <span>+15 秒</span>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onSelect={() =>
-                              applyPresetTs(
-                                Math.floor((Date.now() + 60_000) / 1000) * 1000
-                              )
-                            }
-                          >
-                            <span>+1 分钟</span>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onSelect={() =>
-                              applyPresetTs(
-                                Math.floor((Date.now() + 300_000) / 1000) * 1000
-                              )
-                            }
-                          >
-                            <span>+5 分钟</span>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onSelect={() => {
-                              const nextHour =
-                                Math.ceil((Date.now() + 1000) / 3_600_000) * 3_600_000
-                              applyPresetTs(nextHour)
-                            }}
-                          >
-                            <span>下个整点</span>
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            onSelect={() => {
-                              const base = parsedScheduledAt ?? Date.now() + 60_000
-                              applyPresetTs(Math.floor(base / 1000) * 1000)
-                            }}
-                          >
-                            <span className="tabular-mono">.000 毫秒归零</span>
-                          </DropdownMenuItem>
+                          {presetGroups.length === 0 && !showLastScheduled && (
+                            <DropdownMenuItem disabled className="text-muted-foreground">
+                              当前无可用快捷时间
+                            </DropdownMenuItem>
+                          )}
+                          {showLastScheduled && (
+                            <DropdownMenuItem
+                              className="gap-4"
+                              onSelect={() => {
+                                if (lastScheduledAt > Date.now() + 1000) applyPresetTs(lastScheduledAt)
+                              }}
+                            >
+                              <span>上次定时</span>
+                              <span className="ml-auto tabular-mono text-[11px] text-muted-foreground">
+                                {formatQuickTimePreview(lastScheduledAt, liveNowMs)}
+                              </span>
+                            </DropdownMenuItem>
+                          )}
+                          {presetGroups.map((group, index) => (
+                            <React.Fragment key={group[0].id}>
+                              {(index > 0 || showLastScheduled) && <DropdownMenuSeparator />}
+                              {group.map(({ id, label, preview, resolve }) => (
+                                <DropdownMenuItem
+                                  key={id}
+                                  className="gap-4"
+                                  onSelect={() => applyPresetTs(resolve())}
+                                >
+                                  <span>{label}</span>
+                                  {preview && (
+                                    <span className="ml-auto tabular-mono text-[11px] text-muted-foreground">
+                                      {preview}
+                                    </span>
+                                  )}
+                                </DropdownMenuItem>
+                              ))}
+                            </React.Fragment>
+                          ))}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </div>

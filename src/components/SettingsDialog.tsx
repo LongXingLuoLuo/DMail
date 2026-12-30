@@ -1,3 +1,4 @@
+import { ClockTimeInput } from '@/components/ClockTimeInput'
 import { SettingsShortcutsTab } from '@/components/SettingsShortcutsTab'
 import { SettingsUpdatesTab } from '@/components/SettingsUpdatesTab'
 import type { UpdateDialogPhase } from '@/components/UpdateDialog'
@@ -50,12 +51,28 @@ import {
 } from '@/lib/backend'
 import { formatFileSize } from '@/lib/dmail-utils'
 import { usePrivacy } from '@/lib/privacy'
+import {
+  DEFAULT_QUICK_TIME_PRESETS,
+  MAX_QUICK_TIME_PRESETS,
+  RELATIVE_UNIT_LABELS,
+  RELATIVE_UNIT_MAX,
+  WEEKDAY_LABELS,
+  createClockPresetItem,
+  createRelativePresetItem,
+  formatQuickTimeConfigLabel,
+  getQuickTimePresetKey,
+  isDefaultQuickTimePresets,
+  isValidClockHHmm,
+  normalizeQuickTimePresets,
+} from '@/lib/quick-time'
 import type { UpdateDownloadProgress } from '@/lib/updater'
 import { cn } from '@/lib/utils'
 import type {
   AppSettings,
   AvailableUpdateSummary,
   LocalStorageSummary,
+  QuickTimePresetItem,
+  QuickTimeRelativeUnit,
   SettingsTab,
   ThemeMode,
 } from '@/types/dmail'
@@ -70,6 +87,7 @@ import {
   Moon,
   Palette,
   Paperclip,
+  Plus,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -212,6 +230,63 @@ export function SettingsDialog({
   const [graceSecondsInput, setGraceSecondsInput] = React.useState(
     String(settings.missedGraceSeconds)
   )
+  const quickTimeConfig = React.useMemo(
+    () => normalizeQuickTimePresets(settings.quickTimePresets),
+    [settings.quickTimePresets]
+  )
+  const isQuickTimeDefault = React.useMemo(
+    () => isDefaultQuickTimePresets(quickTimeConfig),
+    [quickTimeConfig]
+  )
+  const [draftRule, setDraftRule] = React.useState<
+    | 'relative'
+    | 'daily'
+    | 'weekday'
+  >('relative')
+  const [draftWeekday, setDraftWeekday] = React.useState('6')
+  const [draftRelativeAmount, setDraftRelativeAmount] = React.useState('10')
+  const [draftRelativeUnit, setDraftRelativeUnit] =
+    React.useState<QuickTimeRelativeUnit>('minutes')
+  const [draftClockTime, setDraftClockTime] = React.useState('09:00')
+
+  const draftPresetCandidate = React.useMemo<QuickTimePresetItem | null>(() => {
+    if (draftRule === 'relative') {
+      const parsed = Number.parseInt(draftRelativeAmount.trim(), 10)
+      const max = RELATIVE_UNIT_MAX[draftRelativeUnit]
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > max) {
+        return null
+      }
+      return createRelativePresetItem(parsed, draftRelativeUnit)
+    }
+    if (!isValidClockHHmm(draftClockTime)) {
+      return null
+    }
+    if (draftRule === 'daily') {
+      return createClockPresetItem(draftRule, draftClockTime)
+    }
+    return createClockPresetItem('weekday', draftClockTime, Number(draftWeekday))
+  }, [draftRule, draftWeekday, draftRelativeAmount, draftRelativeUnit, draftClockTime])
+
+  const existingPresetKeys = React.useMemo(
+    () =>
+      new Set(quickTimeConfig.items.map((item) => getQuickTimePresetKey(item))),
+    [quickTimeConfig.items]
+  )
+  const isPresetLimitReached =
+    quickTimeConfig.items.length >= MAX_QUICK_TIME_PRESETS
+  const isDraftDuplicate =
+    draftPresetCandidate !== null &&
+    existingPresetKeys.has(getQuickTimePresetKey(draftPresetCandidate))
+  const addQuickTimeDisabledReason = isPresetLimitReached
+    ? `最多支持 ${MAX_QUICK_TIME_PRESETS} 项`
+    : draftPresetCandidate === null
+      ? draftRule === 'relative'
+        ? `请输入 1–${RELATIVE_UNIT_MAX[draftRelativeUnit]} 的整数`
+        : '请输入有效时刻'
+      : isDraftDuplicate
+        ? '该快捷时间已存在'
+        : undefined
+  const canAddQuickTimePreset = addQuickTimeDisabledReason === undefined
   const [searchQuery, setSearchQuery] = React.useState('')
   const [highlightedSettingId, setHighlightedSettingId] = React.useState<string | null>(
     null
@@ -416,6 +491,35 @@ export function SettingsDialog({
     }
     if (parsed === settings.missedGraceSeconds) return
     await onUpdateSettings({ missedGraceSeconds: parsed })
+  }
+
+  const handleAddQuickTimePreset = () => {
+    if (!draftPresetCandidate || !canAddQuickTimePreset) return
+    void onUpdateSettings({
+      quickTimePresets: {
+        ...quickTimeConfig,
+        items: [...quickTimeConfig.items, draftPresetCandidate],
+      },
+    })
+  }
+
+  const handleRemoveQuickTimePreset = (itemId: string) => {
+    void onUpdateSettings({
+      quickTimePresets: {
+        ...quickTimeConfig,
+        items: quickTimeConfig.items.filter((item) => item.id !== itemId),
+      },
+    })
+  }
+
+  const handleResetQuickTimePresets = () => {
+    if (isQuickTimeDefault) return
+    void onUpdateSettings({
+      quickTimePresets: {
+        ...DEFAULT_QUICK_TIME_PRESETS,
+        items: DEFAULT_QUICK_TIME_PRESETS.items.map((item) => ({ ...item })),
+      },
+    })
   }
 
   const handleOpenChange = (nextOpen: boolean) => {
@@ -1007,6 +1111,304 @@ export function SettingsDialog({
                               )}
                             </SelectContent>
                           </Select>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="mb-2 flex items-center justify-between px-1">
+                        <h3 className="text-xs font-medium text-muted-foreground">
+                          快捷时间预设
+                        </h3>
+                        <button
+                          type="button"
+                          disabled={isQuickTimeDefault}
+                          onClick={handleResetQuickTimePresets}
+                          className={cn(
+                            'rounded-sm text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+                            isQuickTimeDefault
+                              ? 'cursor-default text-muted-foreground/40'
+                              : 'text-muted-foreground hover:text-foreground'
+                          )}
+                        >
+                          恢复默认
+                        </button>
+                      </div>
+                      <div className="divide-y divide-border/60 rounded-xl bg-zinc-100/75 px-4 py-1 dark:bg-zinc-900/70">
+                        <div className="py-1">
+                          <div
+                            data-setting-id="scheduling-quick-presets"
+                            className={cn(
+                              'py-2',
+                              settingHighlightClass('scheduling-quick-presets')
+                            )}
+                          >
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="text-[13px] font-medium text-foreground">
+                                自定义快捷时间
+                              </span>
+                              <SettingHelpTip content="支持相对偏移、每日或每周指定时刻，已过的时刻自动顺延，最多 12 项" />
+                            </div>
+
+                            {quickTimeConfig.items.length > 0 ? (
+                              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                                {quickTimeConfig.items.map((item) => {
+                                  const label = formatQuickTimeConfigLabel(item)
+                                  return (
+                                    <span
+                                      key={item.id}
+                                      className="inline-flex h-7 items-center gap-1 rounded-md border border-border/80 bg-surface pl-2.5 pr-1 text-xs font-medium text-foreground tabular-nums"
+                                    >
+                                      <span>{label}</span>
+                                      <button
+                                        type="button"
+                                        aria-label={`删除 ${label}`}
+                                        title={`删除 ${label}`}
+                                        onClick={() =>
+                                          handleRemoveQuickTimePreset(item.id)
+                                        }
+                                        className="inline-flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                                      >
+                                        <X
+                                          className="h-3 w-3"
+                                          aria-hidden="true"
+                                        />
+                                      </button>
+                                    </span>
+                                  )
+                                })}
+                              </div>
+                            ) : (
+                              <p className="mt-2.5 text-xs text-muted-foreground">
+                                暂无自定义项，可从下方添加
+                              </p>
+                            )}
+
+                            <div className="mt-1 flex items-center justify-between gap-2 pt-2">
+                              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                              <Select
+                                value={draftRule}
+                                onValueChange={(v) =>
+                                  setDraftRule(v as typeof draftRule)
+                                }
+                              >
+                                <SelectTrigger
+                                  aria-label="快捷时间规则类型"
+                                  className="h-8 w-[96px] shrink-0 bg-surface text-xs"
+                                >
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent className="w-[96px] min-w-[96px]">
+                                  <SelectItem
+                                    value="relative"
+                                    className="justify-start pl-1.5 pr-2 [&>span:first-child]:hidden data-[state=checked]:bg-info-subtle data-[state=checked]:font-medium data-[state=checked]:text-info-foreground"
+                                  >
+                                    相对偏移
+                                  </SelectItem>
+                                  <SelectItem
+                                    value="daily"
+                                    className="justify-start pl-1.5 pr-2 [&>span:first-child]:hidden data-[state=checked]:bg-info-subtle data-[state=checked]:font-medium data-[state=checked]:text-info-foreground"
+                                  >
+                                    每日
+                                  </SelectItem>
+                                  <SelectItem
+                                    value="weekday"
+                                    className="justify-start pl-1.5 pr-2 [&>span:first-child]:hidden data-[state=checked]:bg-info-subtle data-[state=checked]:font-medium data-[state=checked]:text-info-foreground"
+                                  >
+                                    每周
+                                  </SelectItem>
+                                </SelectContent>
+                              </Select>
+
+                              {draftRule === 'weekday' && (
+                                <Select value={draftWeekday} onValueChange={setDraftWeekday}>
+                                  <SelectTrigger aria-label="星期几" className="h-8 w-[78px] bg-surface text-xs">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent className="w-[78px] min-w-[78px]">
+                                    {Object.entries(WEEKDAY_LABELS).map(([day, label]) => (
+                                      <SelectItem
+                                        key={day}
+                                        value={day}
+                                        className="justify-start pl-1.5 pr-2 [&>span:first-child]:hidden data-[state=checked]:bg-info-subtle data-[state=checked]:font-medium data-[state=checked]:text-info-foreground"
+                                      >
+                                        {label}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              )}
+
+                              {draftRule === 'relative' ? (
+                                <>
+                                  <span
+                                    aria-hidden="true"
+                                    className="select-none text-xs font-medium text-muted-foreground"
+                                  >
+                                    +
+                                  </span>
+                                  <Input
+                                    type="text"
+                                    inputMode="numeric"
+                                    aria-label="相对偏移数值"
+                                    value={draftRelativeAmount}
+                                    onChange={(e) =>
+                                      setDraftRelativeAmount(
+                                        e.target.value
+                                          .replace(/\D/g, '')
+                                          .slice(0, 4)
+                                      )
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (
+                                        e.key === 'Enter' &&
+                                        canAddQuickTimePreset
+                                      ) {
+                                        e.preventDefault()
+                                        handleAddQuickTimePreset()
+                                      }
+                                    }}
+                                    className="h-8 w-16 bg-surface text-right text-xs tabular-nums"
+                                  />
+                                  <Select
+                                    value={draftRelativeUnit}
+                                    onValueChange={(v) =>
+                                      setDraftRelativeUnit(
+                                        v as QuickTimeRelativeUnit
+                                      )
+                                    }
+                                  >
+                                    <SelectTrigger
+                                      aria-label="相对偏移单位"
+                                      className="h-8 w-[76px] bg-surface text-xs"
+                                    >
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent className="w-[76px] min-w-[76px]">
+                                      {(
+                                        [
+                                          'seconds',
+                                          'minutes',
+                                          'hours',
+                                          'days',
+                                        ] as const
+                                      ).map((unit) => (
+                                        <SelectItem
+                                          key={unit}
+                                          value={unit}
+                                          className="justify-start pl-1.5 pr-2 [&>span:first-child]:hidden data-[state=checked]:bg-info-subtle data-[state=checked]:font-medium data-[state=checked]:text-info-foreground"
+                                        >
+                                          {RELATIVE_UNIT_LABELS[unit]}
+                                        </SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                </>
+                              ) : (
+                                <ClockTimeInput
+                                  value={draftClockTime}
+                                  onChange={setDraftClockTime}
+                                  aria-label="指定时刻"
+                                />
+                              )}
+                              </div>
+
+                              <span
+                                className="inline-flex shrink-0"
+                                title={addQuickTimeDisabledReason}
+                              >
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={!canAddQuickTimePreset}
+                                  onClick={handleAddQuickTimePreset}
+                                  className="h-8 gap-1 border-cobalt/35 bg-info-subtle px-2.5 text-xs font-medium text-info-foreground hover:border-cobalt/50 hover:bg-cobalt/15 hover:text-info-foreground disabled:border-border/70 disabled:bg-transparent disabled:text-muted-foreground"
+                                >
+                                  <Plus
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden="true"
+                                  />
+                                  <span>添加</span>
+                                </Button>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="py-1">
+                          <div
+                            data-setting-id="scheduling-quick-tools"
+                            className={cn(
+                              'divide-y divide-border/50',
+                              settingHighlightClass('scheduling-quick-tools')
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-4 py-2">
+                              <span className="text-[13px] font-medium text-foreground">
+                                显示「下个整点」
+                              </span>
+                              <Switch
+                                aria-label="显示「下个整点」"
+                                checked={quickTimeConfig.showNextHour}
+                                onCheckedChange={(checked) =>
+                                  void onUpdateSettings({
+                                    quickTimePresets: {
+                                      ...quickTimeConfig,
+                                      showNextHour: checked,
+                                    },
+                                  })
+                                }
+                              />
+                            </div>
+
+                            <div className="flex items-center justify-between gap-4 py-2">
+                              <span className="text-[13px] font-medium text-foreground">
+                                显示「.000 毫秒归零」
+                              </span>
+                              <Switch
+                                aria-label="显示「.000 毫秒归零」"
+                                checked={quickTimeConfig.showZeroMs}
+                                onCheckedChange={(checked) =>
+                                  void onUpdateSettings({
+                                    quickTimePresets: {
+                                      ...quickTimeConfig,
+                                      showZeroMs: checked,
+                                    },
+                                  })
+                                }
+                              />
+                            </div>
+
+                            <div
+                              data-setting-id="scheduling-remember-last"
+                              className={cn(
+                                'flex items-center justify-between gap-4 py-2',
+                                settingHighlightClass(
+                                  'scheduling-remember-last'
+                                )
+                              )}
+                            >
+                              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                <span className="text-[13px] font-medium text-foreground">
+                                  记住上次定时时间
+                                </span>
+                                <SettingHelpTip content="在快捷菜单顶部提供上一次成功预约的未来时间，方便连续预约同一时刻" />
+                              </div>
+                              <Switch
+                                aria-label="记住上次定时时间"
+                                checked={quickTimeConfig.rememberLastScheduled}
+                                onCheckedChange={(checked) =>
+                                  void onUpdateSettings({
+                                    quickTimePresets: {
+                                      ...quickTimeConfig,
+                                      rememberLastScheduled: checked,
+                                    },
+                                  })
+                                }
+                              />
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </div>

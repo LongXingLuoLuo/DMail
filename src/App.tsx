@@ -1,3 +1,4 @@
+import { normalizeQuickTimePresets } from '@/lib/quick-time'
 import * as React from 'react'
 import type { Update } from '@tauri-apps/plugin-updater'
 import { AlertTriangle, Loader2, Mail, RefreshCw, Terminal, XCircle } from 'lucide-react'
@@ -158,6 +159,7 @@ function loadCachedTheme(): ThemeMode {
 
 function createDefaultSettings(): AppSettings {
   return {
+    quickTimePresets: normalizeQuickTimePresets(),
     theme: loadCachedTheme(),
     autoStartEnabled: false,
     closeToTray: true,
@@ -459,6 +461,7 @@ function AppContent() {
       setEngineStatus(state.engineStatus)
       const hydratedSettings: AppSettings = {
         ...state.settings,
+        quickTimePresets: normalizeQuickTimePresets(state.settings.quickTimePresets),
         autoStartEnabled: state.settings.autoStartEnabled ?? false,
         alwaysMinimizeToTray: state.settings.alwaysMinimizeToTray ?? false,
         smtpPreconnectEnabled: state.settings.smtpPreconnectEnabled ?? true,
@@ -474,6 +477,7 @@ function AppContent() {
       if (startupAutoCheckEnabledRef.current === null) {
         startupAutoCheckEnabledRef.current = hydratedSettings.autoCheckUpdates
       }
+      settingsRef.current = hydratedSettings
       setSettings(hydratedSettings)
       setSenders(state.senders)
       setRecipients(state.recipients)
@@ -1254,33 +1258,44 @@ function AppContent() {
   }
 
 
+  const settingsRef = React.useRef(settings)
+  const settingsQueueRef = React.useRef(Promise.resolve())
+  const pendingSettings = React.useRef<Partial<AppSettings>[]>([])
+
   const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
-    if (patch.theme && Object.keys(patch).length === 1 && patch.theme === settings.theme) {
+    if (patch.theme && Object.keys(patch).length === 1 && patch.theme === settings.theme && !pendingSettings.current.length) {
       return
     }
-    const nextSettings: AppSettings = { ...settings, ...patch }
-    const previous = settings
-    setSettings(nextSettings)
-    try {
-      const saved = await updateSettings(nextSettings)
-      setSettings(saved)
-      if (patch.theme) {
-        const label =
-          saved.theme === 'system'
-            ? '跟随系统'
-            : saved.theme === 'light'
-              ? '浅色主题'
-              : '深色主题'
-        toast.success(`外观已切换为${label}`)
-      } else if (typeof patch.missedGraceSeconds === 'number') {
-        toast.success(`触发迟到宽限阈值已更新为 ${saved.missedGraceSeconds} 秒`)
+    pendingSettings.current.push(patch)
+    setSettings(current => ({ ...current, ...patch }))
+    const save = async () => {
+      try {
+        const saved = await updateSettings({ ...settingsRef.current, ...patch })
+        settingsRef.current = saved
+        if (patch.theme) {
+          const label =
+            saved.theme === 'system'
+              ? '跟随系统'
+              : saved.theme === 'light'
+                ? '浅色主题'
+                : '深色主题'
+          toast.success(`外观已切换为${label}`)
+        } else if (patch.quickTimePresets) {
+          toast.success('快捷时间预设已更新', { id: 'quick-time-presets-updated' })
+        } else if (typeof patch.missedGraceSeconds === 'number') {
+          toast.success(`触发迟到宽限阈值已更新为 ${saved.missedGraceSeconds} 秒`)
+        }
+      } catch (err) {
+        toast.error('保存设置失败', {
+          description: maskTextEmails(extractErrorMessage(err), isPrivacyModeEnabled()),
+        })
+      } finally {
+        pendingSettings.current.shift()
+        setSettings(Object.assign({}, settingsRef.current, ...pendingSettings.current))
       }
-    } catch (err) {
-      setSettings(previous)
-      toast.error('保存设置失败', {
-        description: maskTextEmails(extractErrorMessage(err), isPrivacyModeEnabled()),
-      })
     }
+    settingsQueueRef.current = settingsQueueRef.current.then(save, save)
+    return settingsQueueRef.current
   }
 
   const handleConfirmForceExit = async () => {
