@@ -104,3 +104,20 @@ jobs:
             node scripts/upload-extra-assets.mjs --publish "src-tauri/target/release/dmail.exe:DMail_${{ steps.meta.outputs.version }}_x64_portable.exe" "src-tauri/target/release/dmail-imap-viewer.exe:dmail-imap-viewer_${{ steps.meta.outputs.version }}_x64.exe"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: sync-r2
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.release_draft) && steps.meta.outputs.prerelease != 'true' }}
+        shell: pwsh
+        env:
+          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PUBLIC_BASE_URL: https://dl.longxingluoluo.com
+          R2_PREFIX: dmail
+        run: |
+          node scripts/sync-release-to-r2.mjs --release-id "$env:RELEASE_ID" --skip-if-unconfigured
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

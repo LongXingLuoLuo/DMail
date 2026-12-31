@@ -1,0 +1,37 @@
+name: Sync release to R2
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (leave blank for latest stable)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Sync R2
+        env:
+          TAG: ${{ inputs.tag }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PUBLIC_BASE_URL: https://dl.longxingluoluo.com
+          R2_PREFIX: dmail
+        run: |
+          if [[ -n "$TAG" ]]; then
+            node scripts/sync-release-to-r2.mjs --tag "$TAG"
+          else
+            node scripts/sync-release-to-r2.mjs --latest
+          fi

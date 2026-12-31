@@ -31,7 +31,10 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEExMzU2MDQ3NjM3MkFDODYKUldTR3JISmpSMkExb2FzR2h2WTFmU2d3YU5RcW1IcHp0ZmZMdGc0eERrS0RZb2g3QUY4STRNLy8K",
-      "endpoints": ["https://github.com/LongXingLuoLuo/DMail/releases/latest/download/latest.json"],
+      "endpoints": [
+        "https://dl.longxingluoluo.com/dmail/latest.json",
+        "https://github.com/LongXingLuoLuo/DMail/releases/latest/download/latest.json"
+      ],
       "windows": { "installMode": "passive" }
     }
   }
