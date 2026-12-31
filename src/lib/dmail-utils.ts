@@ -505,6 +505,10 @@ export function getImapPresetForEmail(email: string): ImapPreset | null {
   return DOMAIN_IMAP_PRESETS[domain] ?? null
 }
 
+export function countBodyChars(body: string): number {
+  return Array.from(body.replace(/\r?\n/g, '')).length
+}
+
 export const STATUS_META: Record<
   TaskStatus,
   {

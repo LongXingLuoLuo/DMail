@@ -321,6 +321,24 @@ function AppContent() {
   const [composeRequest, setComposeRequest] = React.useState<ComposeRequest | null>(
     null
   )
+  const viewFollowStateRef = React.useRef({
+    activeView,
+    selectedTaskId,
+    searchQuery,
+    composeOpen: Boolean(composeRequest),
+    settingsOpen,
+    tasks,
+  })
+  React.useLayoutEffect(() => {
+    viewFollowStateRef.current = {
+      activeView,
+      selectedTaskId,
+      searchQuery,
+      composeOpen: Boolean(composeRequest),
+      settingsOpen,
+      tasks,
+    }
+  }, [activeView, selectedTaskId, searchQuery, composeRequest, settingsOpen, tasks])
   const [cancelTarget, setCancelTarget] = React.useState<MailTask | null>(null)
   const [cancellingTask, setCancellingTask] = React.useState(false)
   const [deleteTarget, setDeleteTarget] = React.useState<MailTask | null>(null)
@@ -535,7 +553,73 @@ function AppContent() {
 
     return subscribeDMailEvents({
       onTaskUpdated: (incoming) => {
+        const snapshot = viewFollowStateRef.current
+        const prevTask = snapshot.tasks.find((item) => item.id === incoming.id)
+
         setTasks((prev) => upsertTaskById(prev, incoming))
+
+        const wasInQueue =
+          prevTask?.status === 'scheduled' || prevTask?.status === 'sending'
+        const isDeliveryOutcome =
+          incoming.status === 'accepted' ||
+          incoming.status === 'failed' ||
+          incoming.status === 'missed' ||
+          incoming.status === 'uncertain'
+
+        if (!wasInQueue || !isDeliveryOutcome) return
+
+        const targetView: NavView =
+          incoming.status === 'accepted' ? 'sent' : 'issues'
+        const subjectLabel = maskSubject(incoming.subject, isPrivacyModeEnabled())
+        const outcomeTitle =
+          incoming.status === 'accepted'
+            ? '邮件已发送'
+            : incoming.status === 'failed'
+              ? '邮件发送失败'
+              : incoming.status === 'missed'
+                ? '邮件已错过触发窗口'
+                : '邮件投递结果待确认'
+
+        const shouldAutoFollow =
+          snapshot.activeView === 'queue' &&
+          snapshot.selectedTaskId === incoming.id &&
+          !snapshot.composeOpen &&
+          !snapshot.settingsOpen &&
+          !snapshot.searchQuery.trim()
+
+        if (shouldAutoFollow) {
+          setWorkbenchFilter(DEFAULT_FILTER)
+          setActiveView(targetView)
+          setSelectedTaskId(incoming.id)
+          if (incoming.status === 'accepted') {
+            toast.success(outcomeTitle, { description: subjectLabel })
+          } else {
+            toast.warning(outcomeTitle, { description: subjectLabel })
+          }
+          return
+        }
+
+        const viewAction = {
+          label: '查看',
+          onClick: () => {
+            setSettingsOpen(false)
+            setWorkbenchFilter(DEFAULT_FILTER)
+            setSearchQuery('')
+            setActiveView(targetView)
+            setSelectedTaskId(incoming.id)
+          },
+        }
+        if (incoming.status === 'accepted') {
+          toast.success(outcomeTitle, {
+            description: subjectLabel,
+            action: viewAction,
+          })
+        } else {
+          toast.warning(outcomeTitle, {
+            description: subjectLabel,
+            action: viewAction,
+          })
+        }
       },
       onEngineUpdated: (status) => {
         setEngineStatus(status)

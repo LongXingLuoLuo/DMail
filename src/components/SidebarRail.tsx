@@ -138,7 +138,7 @@ export function SidebarRail({
       shortcut: 'Ctrl+2',
       icon: FilePenLine,
       count: draftsCount,
-      badgeTone: 'cobalt',
+      badgeTone: draftsCount > 0 ? 'cobalt' : 'neutral',
     },
     {
       id: 'sent',
@@ -271,7 +271,6 @@ export function SidebarRail({
         {navItems.map((item) => {
           const Icon = item.icon
           const active = activeView === item.id
-          const showCount = item.id !== 'drafts' || item.count > 0
           const btn = (
             <button
               key={item.id}
@@ -298,7 +297,7 @@ export function SidebarRail({
               {!collapsed && (
                 <>
                   <span className="truncate">{item.label}</span>
-                  {showCount && <span
+                  <span
                     className={cn(
                       'ml-auto shrink-0 tabular-nums',
                       item.badgeTone === 'cobalt'
@@ -309,7 +308,7 @@ export function SidebarRail({
                     )}
                   >
                     {item.count}
-                  </span>}
+                  </span>
                 </>
               )}
               {collapsed && item.collapsedDot && (
@@ -326,7 +325,7 @@ export function SidebarRail({
               <TooltipContent side="right" className="flex items-center gap-1.5">
                 <span>
                   {item.label}
-                  {collapsed && showCount ? ` (${item.count})` : ''}
+                  {collapsed ? ` (${item.count})` : ''}
                 </span>
                 <span className="text-zinc-400">{item.shortcut}</span>
               </TooltipContent>

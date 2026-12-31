@@ -8,10 +8,8 @@ import {
   FilePenLine,
   Paperclip,
   Plus,
-  Search,
   Send,
   Trash2,
-  User,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -22,6 +20,13 @@ import {
   isPreviewableImageAttachment,
 } from '@/components/AttachmentIcon'
 import type { ImagePreviewItem } from '@/components/ImagePreviewDialog'
+import {
+  formatWorkbenchRowTime,
+  WorkbenchDetailPlaceholder,
+  WorkbenchEmptyState,
+  WorkbenchSearchInput,
+  WorkbenchSplitLayout,
+} from '@/components/WorkbenchLayout'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -32,7 +37,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   ContextMenu,
@@ -41,13 +45,12 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
-import { Input } from '@/components/ui/input'
-import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useNow } from '@/hooks/useNow'
 import { extractErrorMessage } from '@/lib/backend'
 import {
+  countBodyChars,
   formatDateTimeMs,
   formatDateTimeSec,
   formatFileSize,
@@ -66,19 +69,7 @@ import { cn } from '@/lib/utils'
 import type { MailDraft, SenderRecord } from '@/types/dmail'
 
 const INSPECTOR_DANGER_BTN_CLASS =
-  'rounded-[7px] bg-zinc-100/75 text-zinc-600 hover:bg-red-50 hover:text-red-600 dark:bg-white/[0.06] dark:text-zinc-300 dark:hover:bg-red-500/15 dark:hover:text-red-400'
-
-function getInitialMonogram(name?: string, email?: string): string {
-  const trimmedName = name?.trim()
-  if (trimmedName) {
-    return Array.from(trimmedName)[0]?.toUpperCase() ?? 'M'
-  }
-  const trimmedEmail = email?.trim()
-  if (trimmedEmail) {
-    return Array.from(trimmedEmail)[0]?.toUpperCase() ?? 'M'
-  }
-  return 'M'
-}
+  'h-7 w-7 rounded-[7px] text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:text-zinc-500 dark:hover:bg-red-500/15 dark:hover:text-red-400'
 
 interface DraftsWorkbenchProps {
   drafts: MailDraft[]
@@ -181,25 +172,55 @@ export function DraftsWorkbench({
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-surface">
-      <div className="min-h-0 flex-1">
-        <ResizablePanelGroup direction="horizontal" autoSaveId="dmail-split-drafts">
-          <ResizablePanel defaultSize={40} minSize={26} maxSize={58} className="min-w-0">
-            <div className="flex h-full flex-col bg-panel">
-              <div className="shrink-0 px-3.5 pb-2.5 pt-3">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    ref={searchRef}
-                    type="search"
-                    aria-label="搜索草稿"
-                    value={searchQuery}
-                    onChange={(event) => onSearchChange(event.target.value)}
-                    placeholder="搜索主题、邮箱、正文或附件名…"
-                    className="h-8 rounded-[8px] border-transparent bg-surface-elevated pl-8 text-xs"
-                  />
-                </div>
-              </div>
-              <ScrollArea className="min-h-0 flex-1">
+      <WorkbenchSplitLayout
+        storageKey="dmail:workbench-list-width:drafts"
+        renderLeft={({ showListYear }) => (
+          <>
+            <div className="shrink-0 px-3.5 pb-2.5 pt-3">
+              <WorkbenchSearchInput
+                inputRef={searchRef}
+                ariaLabel="搜索草稿"
+                value={searchQuery}
+                onChange={onSearchChange}
+                placeholder="搜索主题、邮箱、正文或附件名…"
+              />
+            </div>
+            <ScrollArea className="min-h-0 flex-1">
+              {drafts.length === 0 ? (
+                <WorkbenchEmptyState
+                  icon={
+                    <FilePenLine
+                      className="h-7 w-7 text-zinc-300 dark:text-zinc-600"
+                      aria-hidden="true"
+                    />
+                  }
+                  title={searchQuery.trim() ? '没有匹配的草稿' : '草稿箱为空'}
+                  description={
+                    searchQuery.trim()
+                      ? '试试更换关键词或清空搜索条件'
+                      : '撰写邮件时可以先存为草稿，稍后继续编辑'
+                  }
+                  action={
+                    searchQuery.trim() ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          onSearchChange('')
+                          searchRef.current?.focus()
+                        }}
+                      >
+                        清空搜索
+                      </Button>
+                    ) : (
+                      <Button variant="outline" size="sm" onClick={onOpenCompose}>
+                        <Plus className="h-3.5 w-3.5" />
+                        新建邮件
+                      </Button>
+                    )
+                  }
+                />
+              ) : (
                 <div
                   ref={listRef}
                   role="listbox"
@@ -213,6 +234,24 @@ export function DraftsWorkbench({
                     const contextMenuActive = draft.id === contextMenuDraftId
                     const plannedAt = scheduledTime(draft)
                     const expired = plannedAt != null && plannedAt <= now
+                    const rightBadge =
+                      draft.sourceKind === 'recovery'
+                        ? {
+                            label: '恢复',
+                            className: 'text-cobalt',
+                          }
+                        : plannedAt != null
+                          ? expired
+                            ? {
+                                label: '已过期',
+                                className: 'text-amber-600 dark:text-amber-400',
+                              }
+                            : {
+                                label: '定时',
+                                className: 'text-cobalt',
+                              }
+                          : null
+
                     return (
                       <ContextMenu
                         key={draft.id}
@@ -233,37 +272,75 @@ export function DraftsWorkbench({
                               listRef.current?.focus({ preventScroll: true })
                             }}
                             className={cn(
-                              'cursor-pointer space-y-1.5 rounded-[8px] border border-transparent px-3 py-2.5',
+                              'flex cursor-pointer items-center justify-between gap-3 rounded-[8px] px-[14px] py-[12px] text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring/50',
                               selected
-                                ? 'border-cobalt/20 bg-info-subtle'
+                                ? 'bg-[#EFF6FF]/85 ring-1 ring-inset ring-blue-500/[0.12] dark:bg-blue-500/[0.12] dark:ring-blue-400/[0.16]'
                                 : contextMenuActive
-                                  ? 'bg-info-subtle/60 ring-1 ring-inset ring-[hsl(var(--cobalt)/0.45)]'
-                                  : 'hover:bg-surface-elevated'
+                                  ? 'bg-[#F4F4F5]/75 ring-1 ring-inset ring-[hsl(var(--cobalt)/0.45)] dark:bg-white/[0.06]'
+                                  : 'hover:bg-[#F4F4F5]/60 dark:hover:bg-white/[0.04]'
                             )}
                           >
-                            <div className="flex min-w-0 items-center gap-2">
-                              <span className="flex-1 truncate text-[13px] font-semibold">{displaySubject(draft)}</span>
-                              {draft.sourceKind === 'recovery' && <Badge variant="info">意外恢复</Badge>}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={cn(
+                                    'h-1.5 w-1.5 shrink-0 rounded-full',
+                                    draft.sourceKind === 'recovery'
+                                      ? 'bg-cobalt'
+                                      : expired
+                                        ? 'bg-amber-500'
+                                        : 'bg-zinc-400 dark:bg-zinc-500'
+                                  )}
+                                />
+                                <span
+                                  title={displaySubject(draft)}
+                                  className={cn(
+                                    'min-w-0 flex-1 truncate text-[13.5px] text-foreground',
+                                    selected ? 'font-semibold' : 'font-medium'
+                                  )}
+                                >
+                                  {displaySubject(draft)}
+                                </span>
+                              </div>
+                              <div className="mt-1.5 flex items-center justify-between gap-2 pl-3.5 text-[12px]">
+                                <span
+                                  className="flex min-w-0 flex-1 items-center gap-1.5 text-zinc-500 dark:text-zinc-400"
+                                  title={displayRecipient(draft)}
+                                >
+                                  <Send className="h-3 w-3 shrink-0 text-zinc-400 dark:text-zinc-500" />
+                                  <span className="min-w-0 truncate">
+                                    {displayRecipient(draft)}
+                                  </span>
+                                </span>
+                                <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-[#A1A1AA] dark:text-zinc-500">
+                                  <Clock className="h-3 w-3 shrink-0 text-zinc-400 dark:text-zinc-500" />
+                                  <time
+                                    dateTime={new Date(draft.updatedAt).toISOString()}
+                                    className={cn(
+                                      'shrink-0 whitespace-nowrap text-left font-mono tabular-nums',
+                                      showListYear ? 'w-[136px]' : 'w-[100px]'
+                                    )}
+                                  >
+                                    {formatWorkbenchRowTime(draft.updatedAt, showListYear)}
+                                  </time>
+                                  <span className="flex w-3.5 shrink-0 items-center justify-center">
+                                    {draft.attachments.length > 0 && (
+                                      <Paperclip className="h-3 w-3 text-zinc-400 dark:text-zinc-500" />
+                                    )}
+                                  </span>
+                                </span>
+                              </div>
                             </div>
-                            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                              <span className="min-w-0 truncate">{displayRecipient(draft)}</span>
-                              <time className="shrink-0 tabular-nums" dateTime={new Date(draft.updatedAt).toISOString()}>
-                                {formatDateTimeSec(draft.updatedAt)}
-                              </time>
-                            </div>
-                            {(draft.attachments.length > 0 || plannedAt != null) && (
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {draft.attachments.length > 0 && (
-                                  <Badge variant="neutral" className="tabular-nums">
-                                    <Paperclip className="h-3 w-3" aria-hidden="true" />
-                                    {draft.attachments.length} 个附件
-                                  </Badge>
-                                )}
-                                {plannedAt != null && (
-                                  <Badge variant={expired ? 'warning' : 'outline'} className="tabular-nums">
-                                    {expired ? '已过期' : '定时'} {formatDateTimeMs(plannedAt)}
-                                  </Badge>
-                                )}
+                            {rightBadge && (
+                              <div className="w-[42px] shrink-0 text-right">
+                                <span
+                                  className={cn(
+                                    'whitespace-nowrap text-[11px] font-medium',
+                                    rightBadge.className
+                                  )}
+                                >
+                                  {rightBadge.label}
+                                </span>
                               </div>
                             )}
                           </div>
@@ -289,60 +366,15 @@ export function DraftsWorkbench({
                     )
                   })}
                 </div>
-              </ScrollArea>
-            </div>
-          </ResizablePanel>
-
-          <ResizableHandle />
-
-          <ResizablePanel defaultSize={60} minSize={42} className="min-w-0">
-            {selectedDraft ? (
-              <div className="flex h-full flex-col">
-                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] px-6 pb-2.5 pt-3 dark:border-white/[0.06]">
-                  <div className="flex min-w-0 items-center gap-2 overflow-hidden">
-                    <span
-                      className={cn(
-                        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium leading-none',
-                        selectedDraft.sourceKind === 'recovery'
-                          ? 'bg-blue-50/90 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300'
-                          : 'bg-[#F4F4F5] text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-300'
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          'h-1.5 w-1.5 rounded-full',
-                          selectedDraft.sourceKind === 'recovery'
-                            ? 'bg-cobalt'
-                            : 'bg-zinc-400 dark:bg-zinc-500'
-                        )}
-                      />
-                      {selectedDraft.sourceKind === 'recovery' ? '意外恢复' : '草稿'}
-                    </span>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <Button variant="cobalt" size="sm" onClick={() => onEditDraft(selectedDraft)}>
-                      <FilePenLine className="h-3.5 w-3.5" />
-                      继续编辑
-                    </Button>
-                    <span
-                      aria-hidden="true"
-                      className="mx-0.5 h-4 w-px bg-black/[0.08] dark:bg-white/[0.09]"
-                    />
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className={INSPECTOR_DANGER_BTN_CLASS}
-                      onClick={() => openDeleteDialog(selectedDraft)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      删除草稿
-                    </Button>
-                  </div>
-                </div>
-
+              )}
+            </ScrollArea>
+          </>
+        )}
+        right={
+          selectedDraft ? (
+            <div className="flex h-full flex-col bg-surface">
                 <ScrollArea ref={detailScrollRef} className="min-h-0 flex-1">
-                  <div className="w-full min-w-0 px-6 pb-10 pt-4 sm:px-7">
+                  <div className="w-full min-w-0 px-6 pb-10 pt-5 sm:px-7">
                     <div className="min-w-0">
                       <h2 className="select-text break-words text-[18px] font-semibold leading-snug tracking-tight text-foreground">
                         {displaySubject(selectedDraft)}
@@ -361,98 +393,111 @@ export function DraftsWorkbench({
                         </Alert>
                       )}
 
-                      {/* Compact Mail Person Envelope Header (aligned with MailWorkbench) */}
-                      <section className="mt-4 min-w-0">
-                        <div className="flex min-w-0 items-start gap-3">
-                          <div
-                            aria-hidden="true"
-                            className="mt-0.5 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-blue-50 text-[13px] font-semibold text-cobalt ring-1 ring-inset ring-blue-500/10 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-400/20"
-                          >
-                            {privacyMode || !selectedDraft.senderEmail.trim() ? (
-                              <User className="h-4 w-4" />
-                            ) : (
-                              getInitialMonogram(matchedSender?.displayName, selectedDraft.senderEmail)
-                            )}
-                          </div>
-
-                          <div className="min-w-0 flex-1 space-y-1">
-                            {/* Row 1: Sender */}
-                            <div className="group flex min-w-0 items-center gap-1.5">
-                              <span className="w-[2em] shrink-0 text-[12px] text-zinc-400 dark:text-zinc-500">
-                                发件
-                              </span>
-                              <div className="flex min-w-0 items-center gap-1.5 text-[13px]">
-                                {selectedDraft.senderEmail.trim() ? (
-                                  <>
-                                    <span className="min-w-0 select-text truncate">
-                                      {matchedSender?.displayName && (
-                                        <span className="mr-1.5 font-medium text-foreground">
-                                          {maskName(matchedSender.displayName, privacyMode)}
-                                        </span>
-                                      )}
-                                      <span
-                                        className={cn(
-                                          matchedSender?.displayName
-                                            ? 'text-zinc-500 dark:text-zinc-400'
-                                            : 'font-medium text-foreground'
-                                        )}
-                                      >
-                                        {maskEmail(selectedDraft.senderEmail, privacyMode)}
-                                      </span>
-                                    </span>
-                                    <Tooltip>
-                                      <TooltipTrigger asChild>
-                                        <Button
-                                          variant="ghost"
-                                          size="icon-sm"
-                                          className="h-5 w-5 shrink-0 opacity-35 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-                                          onClick={() => void copyText(selectedDraft.senderEmail, '发件邮箱', 'email')}
-                                          aria-label="复制发件邮箱"
-                                        >
-                                          <Copy className="h-3 w-3" />
-                                        </Button>
-                                      </TooltipTrigger>
-                                      <TooltipContent>复制发件邮箱</TooltipContent>
-                                    </Tooltip>
-                                  </>
-                                ) : (
-                                  <span className="text-zinc-400 dark:text-zinc-500">未选择发件人</span>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Row 2: Recipient */}
-                            <div className="group flex min-w-0 items-center gap-1.5 text-[13px]">
-                              <span className="w-[2em] shrink-0 text-[12px] text-zinc-400 dark:text-zinc-500">
-                                收件
-                              </span>
-                              {selectedDraft.recipientEmail.trim() ? (
+                      {/* Two-Row Clean Envelope + Subtle Inline Actions */}
+                      <div className="mt-2.5 flex min-w-0 items-start justify-between gap-4">
+                        <section className="min-w-0 flex-1 space-y-1">
+                          {/* Row 1: Sender */}
+                          <div className="group flex min-w-0 items-center gap-1.5">
+                            <span className="w-[2em] shrink-0 text-[12px] text-zinc-400 dark:text-zinc-500">
+                              发件
+                            </span>
+                            <div className="flex min-w-0 items-center gap-1.5 text-[13px]">
+                              {selectedDraft.senderEmail.trim() ? (
                                 <>
-                                  <span className="min-w-0 select-text break-all text-zinc-600 dark:text-zinc-300">
-                                    {maskEmail(selectedDraft.recipientEmail, privacyMode)}
+                                  <span className="min-w-0 select-text truncate">
+                                    {matchedSender?.displayName && (
+                                      <span className="mr-1.5 font-medium text-foreground">
+                                        {maskName(matchedSender.displayName, privacyMode)}
+                                      </span>
+                                    )}
+                                    <span
+                                      className={cn(
+                                        matchedSender?.displayName
+                                          ? 'text-zinc-500 dark:text-zinc-400'
+                                          : 'font-medium text-foreground'
+                                      )}
+                                    >
+                                      {maskEmail(selectedDraft.senderEmail, privacyMode)}
+                                    </span>
                                   </span>
                                   <Tooltip>
                                     <TooltipTrigger asChild>
                                       <Button
                                         variant="ghost"
                                         size="icon-sm"
-                                        className="h-5 w-5 shrink-0 opacity-35 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-                                        onClick={() => void copyText(selectedDraft.recipientEmail, '收件邮箱', 'email')}
-                                        aria-label="复制收件邮箱"
+                                        className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                                        onClick={() => void copyText(selectedDraft.senderEmail, '发件邮箱', 'email')}
+                                        aria-label="复制发件邮箱"
                                       >
                                         <Copy className="h-3 w-3" />
                                       </Button>
                                     </TooltipTrigger>
-                                    <TooltipContent>复制收件邮箱</TooltipContent>
+                                    <TooltipContent>复制发件邮箱</TooltipContent>
                                   </Tooltip>
                                 </>
                               ) : (
-                                <span className="text-zinc-400 dark:text-zinc-500">未填写收件人</span>
+                                <span className="text-zinc-400 dark:text-zinc-500">未选择发件人</span>
                               )}
                             </div>
                           </div>
+
+                          {/* Row 2: Recipient */}
+                          <div className="group flex min-w-0 items-center gap-1.5 text-[13px]">
+                            <span className="w-[2em] shrink-0 text-[12px] text-zinc-400 dark:text-zinc-500">
+                              收件
+                            </span>
+                            {selectedDraft.recipientEmail.trim() ? (
+                              <>
+                                <span className="min-w-0 select-text break-all text-zinc-600 dark:text-zinc-300">
+                                  {maskEmail(selectedDraft.recipientEmail, privacyMode)}
+                                </span>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon-sm"
+                                      className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                                      onClick={() => void copyText(selectedDraft.recipientEmail, '收件邮箱', 'email')}
+                                      aria-label="复制收件邮箱"
+                                    >
+                                      <Copy className="h-3 w-3" />
+                                    </Button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>复制收件邮箱</TooltipContent>
+                                </Tooltip>
+                              </>
+                            ) : (
+                              <span className="text-zinc-400 dark:text-zinc-500">未填写收件人</span>
+                            )}
+                          </div>
+                        </section>
+
+                        <div className="flex shrink-0 items-center gap-1 pt-0.5">
+                          <Button
+                            variant="cobalt"
+                            size="sm"
+                            className="h-7 rounded-[7px] px-2.5 text-xs"
+                            onClick={() => onEditDraft(selectedDraft)}
+                          >
+                            <FilePenLine className="h-3.5 w-3.5" />
+                            继续编辑
+                          </Button>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                className={INSPECTOR_DANGER_BTN_CLASS}
+                                onClick={() => openDeleteDialog(selectedDraft)}
+                                aria-label="删除草稿"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>删除草稿</TooltipContent>
+                          </Tooltip>
                         </div>
-                      </section>
+                      </div>
                     </div>
 
                     {/* Lightweight Schedule & Save Metadata Strip */}
@@ -501,15 +546,15 @@ export function DraftsWorkbench({
                     </div>
 
                     {/* Email Body — Direct Reading Flow without redundant heading */}
-                    <section className="group/body relative mt-7 border-t border-black/[0.06] pt-6 dark:border-white/[0.07]">
+                    <section className="group/body relative mt-6">
                       {selectedDraft.body && (
-                        <div className="absolute right-0 top-5 opacity-35 transition-opacity group-hover/body:opacity-100 focus-within:opacity-100">
+                        <div className="absolute right-0 top-0 opacity-0 transition-opacity hover:opacity-100 group-hover/body:opacity-100 focus-within:opacity-100">
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <Button
                                 variant="ghost"
                                 size="icon-sm"
-                                className="h-7 w-7"
+                                className="h-7 w-7 text-zinc-400 hover:text-foreground"
                                 aria-label="复制邮件正文"
                                 onClick={() => void copyText(selectedDraft.body, '邮件正文', 'body')}
                               >
@@ -532,6 +577,16 @@ export function DraftsWorkbench({
                           <span className="text-zinc-400 dark:text-zinc-500">（无正文内容）</span>
                         )}
                       </div>
+                      {selectedDraft.body && (
+                        <div className="mt-3 flex justify-end">
+                          <span
+                            className="select-none tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500"
+                            title="正文字符数（不含换行）"
+                          >
+                            {countBodyChars(selectedDraft.body)} 字
+                          </span>
+                        </div>
+                      )}
                     </section>
 
                     {/* Compact Attachments Cards (aligned with MailWorkbench) */}
@@ -582,9 +637,16 @@ export function DraftsWorkbench({
                                     attachment.sizeBytes
                                   )
                                 : 0
-                              const tooltipText = isCompressedSmaller
-                                ? `${actionVerb} ${displayFileName} · 已压缩：${formatFileSize(attachment.originalSizeBytes)} → ${formatFileSize(attachment.sizeBytes)}（节省 ${savedPercent}%）`
-                                : `${actionVerb} ${displayFileName}（${formatFileSize(attachment.sizeBytes)}）`
+                              const tooltipContent = isCompressedSmaller ? (
+                                <div className="space-y-0.5">
+                                  <div>{`${actionVerb} ${displayFileName}`}</div>
+                                  <div className="text-muted-foreground dark:text-zinc-300">
+                                    {`已压缩：${formatFileSize(attachment.originalSizeBytes)} → ${formatFileSize(attachment.sizeBytes)}（节省 ${savedPercent}%）`}
+                                  </div>
+                                </div>
+                              ) : (
+                                `${actionVerb} ${displayFileName}（${formatFileSize(attachment.sizeBytes)}）`
+                              )
 
                               return (
                                 <Tooltip key={attachment.id}>
@@ -634,7 +696,7 @@ export function DraftsWorkbench({
                                       )}
                                     </button>
                                   </TooltipTrigger>
-                                  <TooltipContent>{tooltipText}</TooltipContent>
+                                  <TooltipContent>{tooltipContent}</TooltipContent>
                                 </Tooltip>
                               )
                             })
@@ -646,30 +708,12 @@ export function DraftsWorkbench({
                 </ScrollArea>
               </div>
             ) : (
-              <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-                <FilePenLine className="h-8 w-8 text-muted-foreground" aria-hidden="true" />
-                <h2 className="text-sm font-semibold">{searchQuery.trim() ? '没有匹配的草稿' : '草稿箱为空'}</h2>
-                {searchQuery.trim() ? (
-                  <Button variant="outline" size="sm" onClick={() => {
-                    onSearchChange('')
-                    searchRef.current?.focus()
-                  }}>
-                    清空搜索
-                  </Button>
-                ) : (
-                  <>
-                    <p className="text-xs text-muted-foreground">撰写邮件时可以先存为草稿，稍后继续编辑。</p>
-                    <Button variant="outline" size="sm" onClick={onOpenCompose}>
-                      <Plus className="h-3.5 w-3.5" />
-                      新建邮件
-                    </Button>
-                  </>
-                )}
-              </div>
-            )}
-          </ResizablePanel>
-        </ResizablePanelGroup>
-      </div>
+              <WorkbenchDetailPlaceholder>
+                选择左侧一条草稿以查看内容或继续编辑
+              </WorkbenchDetailPlaceholder>
+            )
+          }
+        />
 
       <AlertDialog
         open={deleteTarget !== null}

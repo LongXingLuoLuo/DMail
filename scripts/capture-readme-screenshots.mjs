@@ -49,7 +49,7 @@ const scenes = {
   },
   'delivery-timeline': async (page) => {
     await showSent(page)
-    await page.getByRole('button', { name: /查看时序$/ }).click()
+    await page.getByRole('button', { name: /查看投递时序|查看时序/ }).click()
     const dialog = page.getByRole('dialog')
     await dialog.getByText('四节点时序标尺', { exact: true }).waitFor()
     await dialog.getByText('Message-ID', { exact: true }).waitFor()

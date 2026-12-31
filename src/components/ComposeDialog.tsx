@@ -94,6 +94,7 @@ import {
   saveRecoveryDraft,
 } from '@/lib/backend'
 import {
+  countBodyChars,
   formatCountdown,
   formatDatePart,
   formatFileSize,
@@ -598,10 +599,7 @@ export function ComposeDialog({
   }), [draft?.id, senderEmail, recipientEmail, subject, body, sendMode, parsedScheduledAt,
     timezone, attachments, compressImages])
 
-  const bodyCharCount = React.useMemo(
-    () => Array.from(body.replace(/\r?\n/g, '')).length,
-    [body]
-  )
+  const bodyCharCount = React.useMemo(() => countBodyChars(body), [body])
 
   const hasComposeContent = Boolean(
     subject.trim() || body.trim() || attachments.length > 0
@@ -1692,9 +1690,16 @@ export function ComposeDialog({
                               view.sizeBytes
                             )
                           : 0
-                        const tooltipText = isCompressedSmaller
-                          ? `${actionVerb} ${displayName} · 已压缩：${formatFileSize(view.originalSizeBytes)} → ${formatFileSize(view.sizeBytes)}（节省 ${savedPercent}%）`
-                          : `${actionVerb} ${displayName}（${formatFileSize(view.sizeBytes)}）`
+                        const tooltipContent = isCompressedSmaller ? (
+                          <div className="space-y-0.5">
+                            <div>{`${actionVerb} ${displayName}`}</div>
+                            <div className="text-muted-foreground dark:text-zinc-300">
+                              {`已压缩：${formatFileSize(view.originalSizeBytes)} → ${formatFileSize(view.sizeBytes)}（节省 ${savedPercent}%）`}
+                            </div>
+                          </div>
+                        ) : (
+                          `${actionVerb} ${displayName}（${formatFileSize(view.sizeBytes)}）`
+                        )
 
                         return (
                           <div
@@ -1745,7 +1750,7 @@ export function ComposeDialog({
                                   )}
                                 </button>
                               </TooltipTrigger>
-                              <TooltipContent>{tooltipText}</TooltipContent>
+                              <TooltipContent>{tooltipContent}</TooltipContent>
                             </Tooltip>
                             <button
                               type="button"

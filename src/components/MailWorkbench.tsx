@@ -1,7 +1,6 @@
 import * as React from 'react'
 import {
   AlertTriangle,
-  ChevronRight,
   Clock,
   Copy,
   Edit3,
@@ -11,12 +10,10 @@ import {
   Inbox,
   Paperclip,
   RefreshCw,
-  Search,
   Send,
   SlidersHorizontal,
   Terminal,
   Trash2,
-  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -28,6 +25,13 @@ import {
 } from '@/components/AttachmentIcon'
 import { DeliveryTimelineDialog } from '@/components/DeliveryTimelineDialog'
 import type { ImagePreviewItem } from '@/components/ImagePreviewDialog'
+import {
+  formatWorkbenchRowTime,
+  WorkbenchDetailPlaceholder,
+  WorkbenchEmptyState,
+  WorkbenchSearchInput,
+  WorkbenchSplitLayout,
+} from '@/components/WorkbenchLayout'
 import { Button } from '@/components/ui/button'
 import {
   ContextMenu,
@@ -36,7 +40,6 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
-import { Input } from '@/components/ui/input'
 import {
   Popover,
   PopoverContent,
@@ -50,6 +53,7 @@ import {
 } from '@/components/ui/tooltip'
 import { useNow } from '@/hooks/useNow'
 import {
+  countBodyChars,
   formatCountdown,
   formatDateTimeMs,
   formatDateTimeSec,
@@ -149,38 +153,6 @@ const IMAP_FILTER_OPTIONS: Array<{
   { value: 'unverified', label: '未核验' },
 ]
 
-const DEFAULT_LIST_WIDTH = 380
-const MIN_LIST_WIDTH = 300
-const MAX_LIST_WIDTH = 520
-const MIN_NARROW_LIST_WIDTH = 280
-const MIN_DETAIL_WIDTH = 380
-const SHOW_LIST_YEAR_THRESHOLD = 420
-
-function readStoredListWidth(mode: MailWorkbenchProps['mode']): number {
-  try {
-    const raw = window.localStorage.getItem(`dmail:workbench-list-width:${mode}`)
-    if (!raw) return DEFAULT_LIST_WIDTH
-    const parsed = Number(raw)
-    if (!Number.isFinite(parsed)) return DEFAULT_LIST_WIDTH
-    return Math.min(MAX_LIST_WIDTH, Math.max(MIN_LIST_WIDTH, Math.round(parsed)))
-  } catch {
-    return DEFAULT_LIST_WIDTH
-  }
-}
-
-function formatRowTime(ts: number, showYear: boolean): string {
-  const date = new Date(ts)
-  const yyyy = date.getFullYear()
-  const mo = String(date.getMonth() + 1).padStart(2, '0')
-  const dd = String(date.getDate()).padStart(2, '0')
-  const hh = String(date.getHours()).padStart(2, '0')
-  const mm = String(date.getMinutes()).padStart(2, '0')
-  const ss = String(date.getSeconds()).padStart(2, '0')
-  return showYear
-    ? `${yyyy}-${mo}-${dd} ${hh}:${mm}:${ss}`
-    : `${mo}-${dd} ${hh}:${mm}:${ss}`
-}
-
 const STATUS_SOFT_PILL_CLASS: Record<MailTask['status'], string> = {
   accepted:
     'bg-emerald-50/85 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
@@ -238,10 +210,10 @@ function resolveTaskDriftMetric(task: MailTask): {
 }
 
 const INSPECTOR_ACTION_BTN_CLASS =
-  'rounded-[7px] bg-zinc-100/75 text-zinc-700 hover:bg-zinc-200/80 hover:text-zinc-900 dark:bg-white/[0.06] dark:text-zinc-200 dark:hover:bg-white/[0.1] dark:hover:text-white'
+  'h-7 rounded-[7px] px-2 text-xs text-zinc-500 hover:bg-black/[0.05] hover:text-foreground dark:text-zinc-400 dark:hover:bg-white/[0.08] dark:hover:text-white'
 
 const INSPECTOR_DANGER_BTN_CLASS =
-  'rounded-[7px] bg-zinc-100/75 text-zinc-600 hover:bg-red-50 hover:text-red-600 dark:bg-white/[0.06] dark:text-zinc-300 dark:hover:bg-red-500/15 dark:hover:text-red-400'
+  'h-7 rounded-[7px] text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:text-zinc-500 dark:hover:bg-red-500/15 dark:hover:text-red-400'
 
 const CONTEXT_MENU_DANGER_ITEM_CLASS =
   'gap-2 text-red-600 focus:bg-red-50 focus:text-red-600 dark:text-red-400 dark:focus:bg-red-500/15 dark:focus:text-red-300'
@@ -274,147 +246,6 @@ export function MailWorkbench({
   const [timelineDefaultTab, setTimelineDefaultTab] = React.useState<'overview' | 'smtp'>('overview')
   const [contextMenuTaskId, setContextMenuTaskId] = React.useState<string | null>(null)
   const rowRefs = React.useRef<Map<string, HTMLDivElement>>(new Map())
-  const splitContainerRef = React.useRef<HTMLDivElement>(null)
-  const [containerWidth, setContainerWidth] = React.useState(0)
-  const [listWidth, setListWidth] = React.useState<number>(() =>
-    readStoredListWidth(mode)
-  )
-  const [isResizingList, setIsResizingList] = React.useState(false)
-  const dragStateRef = React.useRef<{
-    startX: number
-    startWidth: number
-    latestWidth: number
-  } | null>(null)
-
-  React.useEffect(() => {
-    setListWidth(readStoredListWidth(mode))
-  }, [mode])
-
-  React.useEffect(() => {
-    const el = splitContainerRef.current
-    if (!el) return
-    const updateWidth = () => {
-      setContainerWidth(el.clientWidth)
-    }
-    updateWidth()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver((entries) => {
-      const nextWidth = entries[0]?.contentRect.width ?? el.clientWidth
-      setContainerWidth(nextWidth)
-    })
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
-
-  const persistListWidth = React.useCallback(
-    (nextWidth: number) => {
-      try {
-        window.localStorage.setItem(
-          `dmail:workbench-list-width:${mode}`,
-          String(Math.round(nextWidth))
-        )
-      } catch {
-        // ignore storage errors
-      }
-    },
-    [mode]
-  )
-
-  const maxAllowedListWidth =
-    containerWidth > 0
-      ? Math.min(
-          MAX_LIST_WIDTH,
-          Math.max(MIN_NARROW_LIST_WIDTH, containerWidth - MIN_DETAIL_WIDTH)
-        )
-      : MAX_LIST_WIDTH
-  const effectiveListWidth =
-    containerWidth > 0
-      ? Math.min(
-          listWidth,
-          Math.max(MIN_NARROW_LIST_WIDTH, containerWidth - MIN_DETAIL_WIDTH)
-        )
-      : listWidth
-  const showListYear = effectiveListWidth >= SHOW_LIST_YEAR_THRESHOLD
-
-  const clampDraggedWidth = React.useCallback(
-    (rawWidth: number) => {
-      const minBound = Math.min(MIN_LIST_WIDTH, maxAllowedListWidth)
-      return Math.min(maxAllowedListWidth, Math.max(minBound, Math.round(rawWidth)))
-    },
-    [maxAllowedListWidth]
-  )
-
-  const handleResizePointerDown = React.useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (e.button !== 0) return
-      e.preventDefault()
-      e.currentTarget.setPointerCapture(e.pointerId)
-      dragStateRef.current = {
-        startX: e.clientX,
-        startWidth: effectiveListWidth,
-        latestWidth: effectiveListWidth,
-      }
-      setIsResizingList(true)
-    },
-    [effectiveListWidth]
-  )
-
-  const handleResizePointerMove = React.useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      const drag = dragStateRef.current
-      if (!drag) return
-      const nextWidth = clampDraggedWidth(drag.startWidth + (e.clientX - drag.startX))
-      drag.latestWidth = nextWidth
-      setListWidth(nextWidth)
-    },
-    [clampDraggedWidth]
-  )
-
-  const handleResizePointerUp = React.useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      const drag = dragStateRef.current
-      if (!drag) return
-      dragStateRef.current = null
-      setIsResizingList(false)
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId)
-      }
-      const clampedToSavedRange = Math.min(
-        MAX_LIST_WIDTH,
-        Math.max(MIN_LIST_WIDTH, Math.round(drag.latestWidth))
-      )
-      persistListWidth(clampedToSavedRange)
-    },
-    [persistListWidth]
-  )
-
-  const handleResetListWidth = React.useCallback(() => {
-    setListWidth(DEFAULT_LIST_WIDTH)
-    persistListWidth(DEFAULT_LIST_WIDTH)
-  }, [persistListWidth])
-
-  const handleResizeKeyDown = React.useCallback(
-    (e: React.KeyboardEvent<HTMLDivElement>) => {
-      const step = e.shiftKey ? 32 : 16
-      let nextWidth: number | null = null
-      if (e.key === 'ArrowLeft') {
-        nextWidth = clampDraggedWidth(effectiveListWidth - step)
-      } else if (e.key === 'ArrowRight') {
-        nextWidth = clampDraggedWidth(effectiveListWidth + step)
-      } else if (e.key === 'Home') {
-        nextWidth = clampDraggedWidth(MIN_LIST_WIDTH)
-      } else if (e.key === 'End') {
-        nextWidth = clampDraggedWidth(MAX_LIST_WIDTH)
-      }
-      if (nextWidth === null) return
-      e.preventDefault()
-      setListWidth(nextWidth)
-      persistListWidth(
-        Math.min(MAX_LIST_WIDTH, Math.max(MIN_LIST_WIDTH, Math.round(nextWidth)))
-      )
-    },
-    [clampDraggedWidth, effectiveListWidth, persistListWidth]
-  )
 
   const openTimeline = React.useCallback(
     (taskId: string, defaultTab: 'overview' | 'smtp' = 'overview') => {
@@ -681,61 +512,61 @@ export function MailWorkbench({
       0
     )
 
-    const renderHeaderMetricReadout = () => {
-      if (task.status === 'accepted') {
-        const hasArrivalDrift =
-          hasActualArrival && typeof arrivalDriftSec === 'number'
-
-        if (hasArrivalDrift) {
-          const driftText = formatSignedSec(arrivalDriftSec!).replace(/\s+/g, '')
-          return (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span
-                  className={cn(
-                    'shrink-0 cursor-default select-none whitespace-nowrap pr-1 font-mono text-[44px] font-bold leading-none tracking-[-0.04em] tabular-nums',
-                    DRIFT_TEXT_TONE_CLASS[getDriftTone('sec', arrivalDriftSec!)]
-                  )}
-                  aria-label={`收件箱实到偏差 ${driftText}`}
-                >
-                  {driftText}
-                </span>
-              </TooltipTrigger>
-              <TooltipContent side="left">
-                收件箱实到偏差 {driftText}
-              </TooltipContent>
-            </Tooltip>
-          )
-        }
-
-        return null
-      }
-
-      if (task.status === 'scheduled') {
-        const countdownText = formatCountdown(baseTs - effectiveNowMs)
-        return (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span
-                className="shrink-0 cursor-default select-none whitespace-nowrap pr-1 font-mono text-[34px] font-bold leading-none tracking-[-0.03em] tabular-nums text-cobalt"
-                aria-label={`距定时触发剩余时间 ${countdownText}`}
-              >
-                {countdownText}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="left">距定时触发剩余时间</TooltipContent>
-          </Tooltip>
-        )
-      }
-
-      return null
-    }
-
     const renderTimingComparisonBar = () => {
       const baseLabel = task.mode === 'scheduled' ? '预约' : '提交'
       const baseTimeText = formatDateTimeMs(baseTs)
       const isFailed = task.status === 'failed'
       const isWarning = task.status === 'missed' || task.status === 'uncertain'
+      const showStatusBadge =
+        task.status !== 'accepted' && task.status !== 'scheduled'
+
+      const renderCardRightMetric = () => {
+        if (task.status === 'accepted') {
+          if (hasActualArrival && typeof arrivalDriftSec === 'number') {
+            const driftText = formatSignedSec(arrivalDriftSec).replace(/\s+/g, '')
+            return (
+              <span
+                className={cn(
+                  'shrink-0 select-none whitespace-nowrap font-mono text-[20px] font-bold leading-none tracking-[-0.03em] tabular-nums transition-transform duration-200 ease-out group-hover/timing:scale-[1.04]',
+                  DRIFT_TEXT_TONE_CLASS[getDriftTone('sec', arrivalDriftSec)]
+                )}
+                aria-label={`收件箱实到偏差 ${driftText}`}
+              >
+                {driftText}
+              </span>
+            )
+          }
+          return null
+        }
+
+        if (task.status === 'scheduled') {
+          const countdownText = formatCountdown(baseTs - effectiveNowMs)
+          return (
+            <span
+              className="shrink-0 select-none whitespace-nowrap font-mono text-[16px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-cobalt transition-transform duration-200 ease-out group-hover/timing:scale-[1.04]"
+              aria-label={`距定时触发剩余时间 ${countdownText}`}
+            >
+              {countdownText}
+            </span>
+          )
+        }
+
+        if (showStatusBadge) {
+          return (
+            <span
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11.5px] font-medium leading-none',
+                STATUS_SOFT_PILL_CLASS[task.status]
+              )}
+            >
+              <span className={cn('h-1.5 w-1.5 rounded-full', meta.dotClass)} />
+              {meta.label}
+            </span>
+          )
+        }
+
+        return null
+      }
 
       const renderSecondRow = () => {
         if (task.status === 'accepted') {
@@ -770,15 +601,36 @@ export function MailWorkbench({
               : !currentlyEnabled || task.imapStatus === 'not_configured'
                 ? '未启用追踪'
                 : '暂未核验到'
+          const canClickToEnableImap =
+            canEnableImap && unverifiedArrivalText === '未启用追踪'
 
           return (
             <div className="flex min-w-0 items-center gap-2 leading-tight">
               <span className="w-8 shrink-0 text-[11px] text-muted-foreground">
                 实到
               </span>
-              <span className="text-[12px] text-zinc-400 dark:text-zinc-500">
-                {unverifiedArrivalText}
-              </span>
+              {canClickToEnableImap ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onGoEnableImap(task)
+                      }}
+                      aria-label="未启用追踪，点击启用 IMAP 追踪"
+                      className="-mx-1 inline-flex items-center rounded px-1 py-0.5 text-[12px] text-zinc-400 underline decoration-zinc-300 decoration-dashed underline-offset-[3px] transition-colors hover:bg-cobalt/10 hover:text-cobalt hover:decoration-cobalt/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:text-zinc-500 dark:decoration-zinc-600 dark:hover:text-cobalt dark:hover:decoration-cobalt/60"
+                    >
+                      {unverifiedArrivalText}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>点击启用 IMAP 追踪</TooltipContent>
+                </Tooltip>
+              ) : (
+                <span className="text-[12px] text-zinc-400 dark:text-zinc-500">
+                  {unverifiedArrivalText}
+                </span>
+              )}
             </div>
           )
         }
@@ -825,153 +677,62 @@ export function MailWorkbench({
         ) : null
       }
 
-      return (
-        <div className="mt-3.5 flex items-center justify-between gap-4 rounded-xl border border-black/[0.05] bg-zinc-50/80 px-4 py-2.5 dark:border-white/[0.06] dark:bg-white/[0.03]">
-          <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex min-w-0 items-center gap-2 leading-tight">
-              <span className="w-8 shrink-0 text-[11px] text-muted-foreground">
-                {baseLabel}
-              </span>
-              <span className="font-mono tabular-nums whitespace-nowrap text-[12px] text-foreground">
-                {baseTimeText}
-              </span>
-            </div>
-            {renderSecondRow()}
-          </div>
+      const rightMetric = renderCardRightMetric()
 
-          <div className="flex shrink-0 items-center gap-2">
-            {canEnableImap && (
-              <button
-                type="button"
-                onClick={() => onGoEnableImap(task)}
-                className="whitespace-nowrap rounded-md px-2 py-1 text-[11.5px] font-medium text-cobalt transition-colors hover:bg-cobalt/10"
-              >
-                启用 IMAP 追踪
-              </button>
-            )}
-            <button
-              type="button"
+      return (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div
+              role="button"
+              tabIndex={0}
+              aria-label={isFailed ? '点击查看失败日志与投递时序' : '点击查看投递时序'}
               onClick={() => openTimeline(task.id, isFailed ? 'smtp' : 'overview')}
-              className={cn(
-                '-mr-1 inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md px-2 py-1 text-[12px] font-medium transition-colors',
-                isFailed
-                  ? 'text-red-600 hover:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/15'
-                  : isWarning
-                    ? 'text-amber-600 hover:bg-amber-500/10 dark:text-amber-400 dark:hover:bg-amber-500/15'
-                    : 'text-zinc-500 hover:bg-black/[0.05] hover:text-foreground dark:text-zinc-400 dark:hover:bg-white/[0.08] dark:hover:text-white'
-              )}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  openTimeline(task.id, isFailed ? 'smtp' : 'overview')
+                }
+              }}
+              className="group/timing mt-4 flex w-full cursor-pointer items-center gap-5 rounded-xl border border-black/[0.06] bg-zinc-50/80 px-4 py-2.5 text-left transition-all duration-200 ease-out hover:-translate-y-[1px] hover:border-black/[0.11] hover:bg-zinc-100/80 hover:shadow-[0_2px_10px_rgba(0,0,0,0.045)] active:translate-y-0 active:scale-[0.996] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:border-white/[0.07] dark:bg-white/[0.03] dark:hover:border-white/[0.14] dark:hover:bg-white/[0.06] dark:hover:shadow-[0_2px_12px_rgba(0,0,0,0.28)]"
             >
-              <span>{isFailed ? '查看失败日志' : '查看时序'}</span>
-              <ChevronRight className="h-3.5 w-3.5 opacity-65" />
-            </button>
-          </div>
-        </div>
+              <div className="min-w-0 space-y-1">
+                <div className="flex min-w-0 items-center gap-2 leading-tight">
+                  <span className="w-8 shrink-0 text-[11px] text-muted-foreground">
+                    {baseLabel}
+                  </span>
+                  <span className="font-mono tabular-nums whitespace-nowrap text-[12px] text-foreground">
+                    {baseTimeText}
+                  </span>
+                </div>
+                {renderSecondRow()}
+              </div>
+
+              {rightMetric && (
+                <div className="flex shrink-0 items-center">{rightMetric}</div>
+              )}
+            </div>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" align="start">
+            {isFailed ? '点击查看失败日志与投递时序' : '点击查看投递时序'}
+          </TooltipContent>
+        </Tooltip>
       )
     }
 
     return (
       <div className="flex h-full min-w-0 flex-col bg-surface">
-        {/* Top Action Bar — soft tinted status pill + subtle tinted action buttons */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] px-6 py-2.5 dark:border-white/[0.06]">
-          <div className="flex min-w-0 items-center gap-2 overflow-hidden">
-            <span
-              className={cn(
-                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium leading-none',
-                STATUS_SOFT_PILL_CLASS[task.status]
-              )}
-            >
-              <span className={cn('h-1.5 w-1.5 rounded-full', meta.dotClass)} />
-              {meta.label}
-            </span>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            {task.status === 'scheduled' && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className={INSPECTOR_ACTION_BTN_CLASS}
-                onClick={() => onEditTask(task)}
-              >
-                <Edit3 className="h-3.5 w-3.5" />
-                编辑
-              </Button>
-            )}
-            {canRequeryImap && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className={INSPECTOR_ACTION_BTN_CLASS}
-                disabled={isRequerying}
-                onClick={() => onRequeryImap(task)}
-              >
-                <RefreshCw className={cn('h-3.5 w-3.5', isRequerying && 'animate-spin')} />
-                {isRequerying ? '查询中…' : '重查 IMAP'}
-              </Button>
-            )}
-            {task.status === 'failed' || task.status === 'missed' ? (
-              <Button
-                variant="cobalt"
-                size="sm"
-                onClick={() => onCopyTask(task)}
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                重新预约
-              </Button>
-            ) : (
-              <Button
-                variant="ghost"
-                size="sm"
-                className={INSPECTOR_ACTION_BTN_CLASS}
-                onClick={() => onCopyTask(task)}
-              >
-                <Copy className="h-3.5 w-3.5" />
-                复制预约
-              </Button>
-            )}
-            {(task.status === 'scheduled' || canDeleteTask) && (
-              <span
-                aria-hidden="true"
-                className="mx-0.5 h-4 w-px bg-black/[0.08] dark:bg-white/[0.09]"
-              />
-            )}
-            {task.status === 'scheduled' && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className={INSPECTOR_DANGER_BTN_CLASS}
-                onClick={() => onRequestCancelTask(task)}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                取消预约
-              </Button>
-            )}
-            {canDeleteTask && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className={INSPECTOR_DANGER_BTN_CLASS}
-                onClick={() => onRequestDeleteTask(task)}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                删除
-              </Button>
-            )}
-          </div>
-        </div>
-
-        {/* Detail Scroll Content — Airy, Modern Desktop Mail Client Hierarchy */}
+        {/* Detail Scroll Content — Clean, Borderless Modern Mail Reader */}
         <ScrollArea className="min-h-0 flex-1">
-          <div className="w-full min-w-0 px-6 pb-10 pt-4 sm:px-7">
-            {/* Block 1: Header — Left Subject & Envelope, Right Large Sculptural Metric Readout */}
-            <div className="flex min-w-0 items-center justify-between gap-6">
-              <div className="min-w-0 flex-1">
-                <h2 className="min-w-0 select-text break-words text-[18px] font-semibold leading-snug tracking-tight text-foreground">
-                  {maskSubject(task.subject, privacyMode)}
-                </h2>
+          <div className="w-full min-w-0 px-6 pb-10 pt-5 sm:px-7">
+            {/* Block 1: Full-width Subject + Clean Two-Row Envelope with Subtle Right Actions */}
+            <h2 className="min-w-0 select-text break-words text-[18px] font-semibold leading-snug tracking-tight text-foreground">
+              {maskSubject(task.subject, privacyMode)}
+            </h2>
 
-                {/* Two-Row Clean Envelope */}
-                <section className="mt-2.5 min-w-0 space-y-1">
+            <div className="mt-2.5 flex min-w-0 items-start justify-between gap-4">
+              {/* Two-Row Clean Envelope */}
+              <section className="min-w-0 flex-1 space-y-1">
                 {/* Row 1: Sender */}
                 <div className="group flex min-w-0 items-center gap-1.5">
                   <span className="w-[2em] shrink-0 text-[12px] text-zinc-400 dark:text-zinc-500">
@@ -999,7 +760,7 @@ export function MailWorkbench({
                         <Button
                           variant="ghost"
                           size="icon-sm"
-                          className="h-5 w-5 shrink-0 opacity-20 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                          className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
                           onClick={() => copyText(task.senderEmail, '发件邮箱', 'email')}
                           aria-label="复制发件邮箱"
                         >
@@ -1031,7 +792,7 @@ export function MailWorkbench({
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        className="h-5 w-5 shrink-0 opacity-20 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                        className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
                         onClick={() => copyText(task.recipientEmail, '收件邮箱', 'email')}
                         aria-label="复制收件邮箱"
                       >
@@ -1041,16 +802,94 @@ export function MailWorkbench({
                     <TooltipContent>复制收件邮箱</TooltipContent>
                   </Tooltip>
                 </div>
-                </section>
+              </section>
+
+              {/* Subtle Inline Action Controls */}
+              <div className="flex shrink-0 items-center gap-1 pt-0.5">
+                {task.status === 'scheduled' && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={INSPECTOR_ACTION_BTN_CLASS}
+                    onClick={() => onEditTask(task)}
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    编辑
+                  </Button>
+                )}
+                {canRequeryImap && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={INSPECTOR_ACTION_BTN_CLASS}
+                    disabled={isRequerying}
+                    onClick={() => onRequeryImap(task)}
+                  >
+                    <RefreshCw className={cn('h-3.5 w-3.5', isRequerying && 'animate-spin')} />
+                    {isRequerying ? '查询中…' : '重查 IMAP'}
+                  </Button>
+                )}
+                {task.status === 'failed' || task.status === 'missed' ? (
+                  <Button
+                    variant="cobalt"
+                    size="sm"
+                    className="h-7 rounded-[7px] px-2.5 text-xs"
+                    onClick={() => onCopyTask(task)}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    重新预约
+                  </Button>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={INSPECTOR_ACTION_BTN_CLASS}
+                    onClick={() => onCopyTask(task)}
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    复制预约
+                  </Button>
+                )}
+                {task.status === 'scheduled' && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className={cn(INSPECTOR_DANGER_BTN_CLASS, 'w-7')}
+                        onClick={() => onRequestCancelTask(task)}
+                        aria-label="取消预约"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>取消预约</TooltipContent>
+                  </Tooltip>
+                )}
+                {canDeleteTask && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className={cn(INSPECTOR_DANGER_BTN_CLASS, 'w-7')}
+                        onClick={() => onRequestDeleteTask(task)}
+                        aria-label="删除"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>删除</TooltipContent>
+                  </Tooltip>
+                )}
               </div>
-              {renderHeaderMetricReadout()}
             </div>
 
-            {/* Block 1.5: Vertically Aligned Timing Comparison Strip */}
+            {/* Block 1.5: Interactive Timing Comparison Card */}
             {renderTimingComparisonBar()}
 
             {task.clockJumpDetected && (
-              <div className="mt-3 flex items-center gap-1.5 rounded-[6px] bg-amber-50/70 px-3 py-1.5 text-[11.5px] text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
+              <div className="mt-3 flex items-center gap-1.5 rounded-[8px] bg-amber-50/70 px-3 py-1.5 text-[11.5px] text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                 <span
                   className="min-w-0 truncate"
@@ -1066,15 +905,15 @@ export function MailWorkbench({
             )}
 
             {/* Block 2: Email Body — Direct on White Canvas, Generous Breathing Room */}
-            <section className="group/body relative mt-5 border-t border-black/[0.06] pt-6 dark:border-white/[0.07]">
+            <section className="group/body relative mt-6">
               {task.body && (
-                <div className="absolute right-0 top-5 opacity-25 transition-opacity hover:opacity-100 group-hover/body:opacity-100 focus-within:opacity-100">
+                <div className="absolute right-0 top-0 opacity-0 transition-opacity hover:opacity-100 group-hover/body:opacity-100 focus-within:opacity-100">
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        className="h-7 w-7"
+                        className="h-7 w-7 text-zinc-400 hover:text-foreground"
                         onClick={() => copyText(task.body, '邮件正文', 'body')}
                         aria-label="复制邮件正文"
                       >
@@ -1087,7 +926,7 @@ export function MailWorkbench({
               )}
               <div
                 className={cn(
-                  'select-text whitespace-pre-wrap break-words text-[14px] leading-[1.75] text-foreground/95',
+                  'select-text whitespace-pre-wrap break-words text-[14px] leading-[1.75] text-zinc-800 dark:text-zinc-200',
                   taskAttachments.length > 0 ? 'min-h-[88px]' : 'min-h-[160px]'
                 )}
               >
@@ -1097,6 +936,16 @@ export function MailWorkbench({
                   <span className="text-zinc-400 dark:text-zinc-500">（无正文内容）</span>
                 )}
               </div>
+              {task.body && (
+                <div className="mt-3 flex justify-end">
+                  <span
+                    className="select-none tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500"
+                    title="正文字符数（不含换行）"
+                  >
+                    {countBodyChars(task.body)} 字
+                  </span>
+                </div>
+              )}
             </section>
 
             {/* Block 4: Attachments — Borderless Light Gray Items */}
@@ -1148,11 +997,18 @@ export function MailWorkbench({
                         : 0
                       const purgedHint =
                         '本地附件副本已清理，仅保留文件名与大小记录'
-                      const tooltipText = isPurged
-                        ? `${displayFileName}（${formatFileSize(att.sizeBytes)}）· ${purgedHint}`
-                        : isCompressedSmaller
-                          ? `${actionVerb} ${displayFileName} · 已压缩：${formatFileSize(att.originalSizeBytes)} → ${formatFileSize(att.sizeBytes)}（节省 ${savedPercent}%）`
-                          : `${actionVerb} ${displayFileName}（${formatFileSize(att.sizeBytes)}）`
+                      const tooltipContent = isPurged ? (
+                        `${displayFileName}（${formatFileSize(att.sizeBytes)}）· ${purgedHint}`
+                      ) : isCompressedSmaller ? (
+                        <div className="space-y-0.5">
+                          <div>{`${actionVerb} ${displayFileName}`}</div>
+                          <div className="text-muted-foreground dark:text-zinc-300">
+                            {`已压缩：${formatFileSize(att.originalSizeBytes)} → ${formatFileSize(att.sizeBytes)}（节省 ${savedPercent}%）`}
+                          </div>
+                        </div>
+                      ) : (
+                        `${actionVerb} ${displayFileName}（${formatFileSize(att.sizeBytes)}）`
+                      )
 
                       if (isPurged) {
                         return (
@@ -1185,7 +1041,7 @@ export function MailWorkbench({
                                 </span>
                               </div>
                             </TooltipTrigger>
-                            <TooltipContent>{tooltipText}</TooltipContent>
+                            <TooltipContent>{tooltipContent}</TooltipContent>
                           </Tooltip>
                         )
                       }
@@ -1238,7 +1094,7 @@ export function MailWorkbench({
                               )}
                             </button>
                           </TooltipTrigger>
-                          <TooltipContent>{tooltipText}</TooltipContent>
+                          <TooltipContent>{tooltipContent}</TooltipContent>
                         </Tooltip>
                       )
                     })
@@ -1254,38 +1110,19 @@ export function MailWorkbench({
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-surface">
-      {/* Pixel-based Resizable Master-Detail Split */}
-      <div
-        ref={splitContainerRef}
-        className="flex min-h-0 flex-1 overflow-hidden"
-      >
-        {/* Left Master List — fixed pixel width, extra window width goes to detail */}
-        <div
-          style={{ width: effectiveListWidth }}
-          className="flex h-full shrink-0 min-w-0 flex-col bg-surface"
-        >
-              {/* Minimal Search + Filter Popover (borderless) */}
-              <div className="shrink-0 px-3.5 pb-2.5 pt-3">
-                <div className="flex items-center gap-1.5">
-                  <div className="relative min-w-0 flex-1">
-                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
-                    <Input
-                      value={searchQuery}
-                      onChange={(e) => onSearchChange(e.target.value)}
-                      placeholder="搜索主题、收发邮箱或附件名…"
-                      className="h-8 rounded-[8px] border-transparent bg-[#F4F4F5]/80 pl-8 pr-7 text-xs placeholder:text-zinc-400 focus-visible:border-black/[0.1] focus-visible:bg-surface dark:bg-white/[0.05] dark:placeholder:text-zinc-500 dark:focus-visible:border-white/[0.12] dark:focus-visible:bg-surface"
-                    />
-                    {searchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => onSearchChange('')}
-                        aria-label="清空搜索"
-                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-400 hover:text-foreground"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
+      {/* Shared Pixel-based Resizable Master-Detail Split */}
+      <WorkbenchSplitLayout
+        storageKey={`dmail:workbench-list-width:${mode}`}
+        renderLeft={({ showListYear }) => (
+          <>
+            {/* Minimal Search + Filter Popover (borderless) */}
+            <div className="shrink-0 px-3.5 pb-2.5 pt-3">
+              <div className="flex items-center gap-1.5">
+                <WorkbenchSearchInput
+                  value={searchQuery}
+                  onChange={onSearchChange}
+                  placeholder="搜索主题、收发邮箱或附件名…"
+                />
 
                   {mode !== 'queue' && <Popover>
                     <PopoverTrigger asChild>
@@ -1411,26 +1248,23 @@ export function MailWorkbench({
               {/* Task Rows — Minimal 3-layer independent rounded items */}
               <ScrollArea className="min-h-0 flex-1">
                 {tasks.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-                    <Inbox className="h-7 w-7 text-zinc-300 dark:text-zinc-600" />
-                    <p className="mt-3 text-xs font-medium text-foreground">
-                      {modeMeta.emptyTitle}
-                    </p>
-                    <p className="mt-1 text-[11px] text-zinc-400 dark:text-zinc-500">
-                      {modeMeta.emptyDesc}
-                    </p>
-                    {mode === 'queue' && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="mt-4"
-                        onClick={onOpenCompose}
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                        新建预约邮件
-                      </Button>
-                    )}
-                  </div>
+                  <WorkbenchEmptyState
+                    icon={<Inbox className="h-7 w-7 text-zinc-300 dark:text-zinc-600" />}
+                    title={modeMeta.emptyTitle}
+                    description={modeMeta.emptyDesc}
+                    action={
+                      mode === 'queue' ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={onOpenCompose}
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          新建预约邮件
+                        </Button>
+                      ) : undefined
+                    }
+                  />
                 ) : (
                   <div
                     role="listbox"
@@ -1460,7 +1294,7 @@ export function MailWorkbench({
                           ? task.imapStatus === 'found' &&
                             typeof task.imapReceivedAt === 'number'
                             ? {
-                                text: formatRowTime(task.imapReceivedAt, showListYear),
+                                text: formatWorkbenchRowTime(task.imapReceivedAt, showListYear),
                                 isPlaceholder: false,
                               }
                             : {
@@ -1474,7 +1308,7 @@ export function MailWorkbench({
                                 isPlaceholder: true,
                               }
                           : {
-                              text: formatRowTime(getTaskBaseTimestamp(task), showListYear),
+                              text: formatWorkbenchRowTime(getTaskBaseTimestamp(task), showListYear),
                               isPlaceholder: false,
                             }
 
@@ -1757,45 +1591,18 @@ export function MailWorkbench({
                   </div>
                 )}
               </ScrollArea>
-        </div>
-
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="调整列表宽度"
-          aria-valuemin={MIN_LIST_WIDTH}
-          aria-valuemax={MAX_LIST_WIDTH}
-          aria-valuenow={Math.round(effectiveListWidth)}
-          tabIndex={0}
-          onPointerDown={handleResizePointerDown}
-          onPointerMove={handleResizePointerMove}
-          onPointerUp={handleResizePointerUp}
-          onPointerCancel={handleResizePointerUp}
-          onDoubleClick={handleResetListWidth}
-          onKeyDown={handleResizeKeyDown}
-          className="group relative z-10 -mx-1 flex w-2 shrink-0 cursor-col-resize select-none items-stretch justify-center focus-visible:outline-none"
-        >
-          <span
-            className={cn(
-              'h-full w-px transition-colors',
-              isResizingList
-                ? 'bg-cobalt'
-                : 'bg-black/[0.06] group-hover:bg-cobalt/50 group-focus-visible:bg-cobalt/70 dark:bg-white/[0.07]'
-            )}
-          />
-        </div>
-
-        {/* Right Detail Inspector */}
-        <div className="min-w-0 flex-1">
-          {selectedTask ? (
+          </>
+        )}
+        right={
+          selectedTask ? (
             renderInspector(selectedTask)
           ) : (
-            <div className="flex h-full flex-col items-center justify-center bg-surface text-xs text-zinc-400 dark:text-zinc-500">
+            <WorkbenchDetailPlaceholder>
               选择左侧一条记录以查看邮件详情与投递时序
-            </div>
-          )}
-        </div>
-      </div>
+            </WorkbenchDetailPlaceholder>
+          )
+        }
+      />
 
       <DeliveryTimelineDialog
         task={timelineTask}

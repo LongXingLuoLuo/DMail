@@ -463,6 +463,8 @@ export function DeliveryTimelineDialog({
           : task.imapStatus === 'polling'
             ? '轮询中…'
             : '未知',
+      alignMsPlaceholder:
+        hasActualArrival && typeof task.imapReceivedAt === 'number',
       state: hasActualArrival ? ('done' as const) : ('pending' as const),
       sub: imapNodeSubText,
       ack: null as string | null,
@@ -509,17 +511,14 @@ export function DeliveryTimelineDialog({
   const showTabs =
     task.status !== 'scheduled' || task.smtpTranscript.length > 0
 
-  const smtpToolbarSummary = [
-    smtpRouteDisplay,
-    task.smtpTranscript.length > 0 ? `${task.smtpTranscript.length} 步` : null,
-    typeof smtpDurationMs === 'number' ? `${smtpDurationMs} ms` : null,
-  ]
-    .filter(Boolean)
-    .join(' · ')
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] max-w-[660px] flex-col gap-0 overflow-hidden p-0">
+      <DialogContent
+        className={cn(
+          'flex max-h-[85vh] max-w-[660px] flex-col gap-0 overflow-hidden p-0',
+          showTabs && 'h-[508px]'
+        )}
+      >
         <Tabs
           value={showTabs ? activeTab : 'overview'}
           onValueChange={(value) => setActiveTab(value as TimelineTab)}
@@ -696,28 +695,66 @@ export function DeliveryTimelineDialog({
             </span>
           </div>
 
-          {/* Row 3: Dual Segment Tabs */}
+          {/* Row 3: Dual Segment Tabs + Contextual Right Action */}
           {showTabs && (
-            <div className="pt-0.5">
+            <div className="flex min-h-8 items-center justify-between gap-3 pt-0.5">
               <TabsList className="h-8">
-                <TabsTrigger value="overview" className="px-3 text-[11.5px]">
+                <TabsTrigger value="overview" className="h-full px-3 text-[11.5px]">
                   时序概览
                 </TabsTrigger>
-                <TabsTrigger value="smtp" className="px-3 text-[11.5px]">
+                <TabsTrigger value="smtp" className="h-full px-3 text-[11.5px]">
                   <span>SMTP 简录</span>
-                  {task.smtpTranscript.length > 0 && (
-                    <span className="inline-flex items-center gap-1 tabular-nums text-[10.5px] text-muted-foreground">
-                      {task.smtpTranscript.length}
-                      {task.status === 'failed' && (
-                        <span
-                          aria-hidden="true"
-                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500"
-                        />
-                      )}
-                    </span>
+                  {task.status === 'failed' && task.smtpTranscript.length > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500"
+                    />
                   )}
                 </TabsTrigger>
               </TabsList>
+
+              <div className="flex shrink-0 items-center gap-2">
+                {activeTab === 'smtp' ? (
+                  <>
+                    {task.smtpTranscript.length > 0 && (
+                      <span className="tabular-nums text-[11px] text-muted-foreground">
+                        {task.smtpTranscript.length} 步
+                      </span>
+                    )}
+                    {task.smtpTranscript.length > 0 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          void handleCopy(
+                            'transcript',
+                            buildCopyableTranscript(),
+                            'SMTP 投递简录'
+                          )
+                        }
+                        className="h-7 shrink-0 gap-1.5 rounded-md px-2 text-[11.5px] font-medium text-muted-foreground hover:text-foreground"
+                      >
+                        {copiedKey === 'transcript' ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                            已复制
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            复制日志
+                          </>
+                        )}
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <span className="rounded-md bg-black/[0.04] px-2 py-1 text-[11px] text-muted-foreground dark:bg-white/[0.06]">
+                    {task.mode === 'scheduled' ? '定时预约' : '立即发送'}
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </DialogHeader>
@@ -728,10 +765,10 @@ export function DeliveryTimelineDialog({
           className="mt-0 flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden"
         >
           <ScrollArea className="min-h-0 flex-1">
-            <div>
+            <div className="space-y-4 px-6 py-4">
               {/* Optional Clock Jump Notice */}
               {task.clockJumpDetected && (
-                <div className="flex items-start gap-2 border-b border-border/70 bg-amber-50/70 px-6 py-2.5 text-[11.5px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+                <div className="flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-50/70 px-3.5 py-2.5 text-[11.5px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span className="min-w-0 break-words">
                     检测到系统时钟跳变
@@ -742,9 +779,132 @@ export function DeliveryTimelineDialog({
                 </div>
               )}
 
+              {/* Technical Metadata Card (Message-ID on top, Task ID + Delivery Route below) */}
+              <div className="rounded-xl border border-black/[0.05] bg-zinc-50/80 px-3.5 py-2.5 dark:border-white/[0.06] dark:bg-white/[0.03]">
+                <div className="space-y-1.5">
+                  {/* Row 1: Message-ID (full width) */}
+                  <div className="group flex min-w-0 items-center gap-1.5">
+                    <div className="flex min-w-0 items-baseline gap-2.5">
+                      <span className="w-[68px] shrink-0 text-[11px] text-muted-foreground">
+                        Message-ID
+                      </span>
+                      <span
+                        title={maskedMessageId}
+                        className="select-text truncate font-mono text-[11.5px] text-foreground"
+                      >
+                        {maskedMessageId}
+                      </span>
+                    </div>
+                    {task.messageId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopy(
+                            'messageId',
+                            maskedMessageId,
+                            'Message-ID'
+                          )
+                        }
+                        title="复制 Message-ID"
+                        className={cn(
+                          'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-all hover:bg-black/[0.06] hover:text-foreground focus-visible:opacity-100 dark:hover:bg-white/[0.08]',
+                          copiedKey === 'messageId'
+                            ? 'opacity-100'
+                            : 'opacity-0 group-hover:opacity-100'
+                        )}
+                      >
+                        {copiedKey === 'messageId' ? (
+                          <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        <span className="sr-only">复制 Message-ID</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Row 2: Task ID + Delivery Route */}
+                  <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
+                    <div className="group flex min-w-0 items-center gap-1.5">
+                      <div className="flex min-w-0 items-baseline gap-2.5">
+                        <span className="w-[68px] shrink-0 text-[11px] text-muted-foreground">
+                          任务 ID
+                        </span>
+                        <span
+                          title={task.id}
+                          className="select-text truncate font-mono tabular-nums text-[11.5px] font-medium text-foreground"
+                        >
+                          #{shortTaskId}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopy('taskId', task.id, '任务 ID')
+                        }
+                        title="复制完整任务 ID"
+                        className={cn(
+                          'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-all hover:bg-black/[0.06] hover:text-foreground focus-visible:opacity-100 dark:hover:bg-white/[0.08]',
+                          copiedKey === 'taskId'
+                            ? 'opacity-100'
+                            : 'opacity-0 group-hover:opacity-100'
+                        )}
+                      >
+                        {copiedKey === 'taskId' ? (
+                          <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        <span className="sr-only">复制任务 ID</span>
+                      </button>
+                    </div>
+
+                    <div className="group flex min-w-0 items-center gap-1.5">
+                      <div className="flex min-w-0 items-baseline gap-2">
+                        <span className="shrink-0 text-[11px] text-muted-foreground">
+                          投递路由
+                        </span>
+                        <span
+                          title={smtpRouteDisplay}
+                          className="select-text truncate font-mono text-[11.5px] text-foreground"
+                        >
+                          {smtpRouteDisplay}
+                        </span>
+                      </div>
+                      {smtpHost && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopy(
+                              'route',
+                              smtpRouteDisplay,
+                              '投递路由'
+                            )
+                          }
+                          title="复制投递路由"
+                          className={cn(
+                            'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-all hover:bg-black/[0.06] hover:text-foreground focus-visible:opacity-100 dark:hover:bg-white/[0.08]',
+                            copiedKey === 'route'
+                              ? 'opacity-100'
+                              : 'opacity-0 group-hover:opacity-100'
+                          )}
+                        >
+                          {copiedKey === 'route' ? (
+                            <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          <span className="sr-only">复制投递路由</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               {/* Section A: Precision Timeline OR Scheduled Readiness Config */}
               {task.status === 'scheduled' ? (
-                <section className="px-6 py-4">
+                <section>
                 <div className="mb-3 flex items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold text-foreground">
                     投递就绪配置
@@ -816,14 +976,16 @@ export function DeliveryTimelineDialog({
                 </div>
               </section>
             ) : (
-              <section className="px-6 py-4">
-                <div className="mb-3.5 flex items-center justify-between gap-2">
+              <section>
+                <div className="mb-3 flex items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold text-foreground">
                     四节点时序标尺
                   </h3>
-                  <span className="tabular-nums text-[11px] text-muted-foreground">
-                    {task.mode === 'scheduled' ? '定时预约' : '立即发送'}
-                  </span>
+                  {!showTabs && (
+                    <span className="tabular-nums text-[11px] text-muted-foreground">
+                      {task.mode === 'scheduled' ? '定时预约' : '立即发送'}
+                    </span>
+                  )}
                 </div>
 
                 <div>
@@ -886,6 +1048,15 @@ export function DeliveryTimelineDialog({
                               )}
                             >
                               {node.time}
+                              {'alignMsPlaceholder' in node &&
+                                node.alignMsPlaceholder && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="invisible select-none"
+                                  >
+                                    .000
+                                  </span>
+                                )}
                             </span>
                           </div>
 
@@ -923,241 +1094,107 @@ export function DeliveryTimelineDialog({
             )}
             </div>
           </ScrollArea>
-
-          {/* Bottom Technical Metadata Footer */}
-          <footer className="shrink-0 border-t border-border/80 bg-zinc-50/75 px-6 py-3 dark:bg-white/[0.025]">
-            <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
-              {/* Row 1 Left: Task ID */}
-              <div className="flex min-w-0 items-center justify-between gap-2">
-                <div className="flex min-w-0 items-baseline gap-2">
-                  <span className="shrink-0 text-[11px] text-muted-foreground">
-                    任务 ID
-                  </span>
-                  <span
-                    title={task.id}
-                    className="select-text truncate font-mono tabular-nums text-[11.5px] font-medium text-foreground"
-                  >
-                    #{shortTaskId}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleCopy('taskId', task.id, '任务 ID')}
-                  title="复制完整任务 ID"
-                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/65 transition-colors hover:bg-accent hover:text-foreground"
-                >
-                  {copiedKey === 'taskId' ? (
-                    <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                  ) : (
-                    <Copy className="h-3 w-3" />
-                  )}
-                  <span className="sr-only">复制任务 ID</span>
-                </button>
-              </div>
-
-              {/* Row 1 Right: Delivery Route */}
-              <div className="flex min-w-0 items-center justify-between gap-2">
-                <div className="flex min-w-0 items-baseline gap-2">
-                  <span className="shrink-0 text-[11px] text-muted-foreground">
-                    投递路由
-                  </span>
-                  <span
-                    title={smtpRouteDisplay}
-                    className="select-text truncate font-mono text-[11.5px] text-foreground"
-                  >
-                    {smtpRouteDisplay}
-                  </span>
-                </div>
-                {smtpHost && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void handleCopy('route', smtpRouteDisplay, '投递路由')
-                    }
-                    title="复制投递路由"
-                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/65 transition-colors hover:bg-accent hover:text-foreground"
-                  >
-                    {copiedKey === 'route' ? (
-                      <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                    <span className="sr-only">复制投递路由</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Row 2: Message-ID (full width) */}
-              <div className="flex min-w-0 items-center justify-between gap-2 border-t border-border/50 pt-1.5 sm:col-span-2">
-                <div className="flex min-w-0 items-baseline gap-2">
-                  <span className="shrink-0 text-[11px] text-muted-foreground">
-                    Message-ID
-                  </span>
-                  <span
-                    title={maskedMessageId}
-                    className="select-text truncate font-mono text-[11.5px] text-foreground"
-                  >
-                    {maskedMessageId}
-                  </span>
-                </div>
-                {task.messageId && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void handleCopy(
-                        'messageId',
-                        maskedMessageId,
-                        'Message-ID'
-                      )
-                    }
-                    title="复制 Message-ID"
-                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/65 transition-colors hover:bg-accent hover:text-foreground"
-                  >
-                    {copiedKey === 'messageId' ? (
-                      <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                    <span className="sr-only">复制 Message-ID</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </footer>
         </TabsContent>
 
-        {/* Tab 2: Authenticated SMTP Transcript (Dedicated Full-height Terminal Stream) */}
+        {/* Tab 2: Authenticated SMTP Transcript (Unified Framed Card Stream) */}
         {showTabs && (
           <TabsContent
             value="smtp"
-            className="mt-0 flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden"
+            className="mt-0 flex min-h-0 flex-1 flex-col overflow-hidden px-6 py-4 data-[state=inactive]:hidden"
           >
-            {/* Lightweight Toolbar */}
-            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-zinc-50/60 px-6 py-2.5 dark:bg-white/[0.02]">
-              <div className="flex min-w-0 items-center gap-2 text-[11.5px] text-muted-foreground">
-                <Terminal className="h-3.5 w-3.5 shrink-0 text-muted-foreground/80" />
-                <span
-                  title={smtpToolbarSummary}
-                  className="min-w-0 truncate font-mono tabular-nums text-foreground/85"
-                >
-                  {smtpToolbarSummary}
-                </span>
-              </div>
-
-              {task.smtpTranscript.length > 0 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    void handleCopy(
-                      'transcript',
-                      buildCopyableTranscript(),
-                      'SMTP 投递简录'
-                    )
-                  }
-                  className="h-6 shrink-0 gap-1 rounded-[5px] px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                >
-                  {copiedKey === 'transcript' ? (
-                    <>
-                      <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                      已复制
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3 w-3" />
-                      复制日志
-                    </>
-                  )}
-                </Button>
-              )}
-            </div>
-
-            {/* Dedicated Scrollable Terminal Log Stream */}
             {task.smtpTranscript.length > 0 ? (
-              <div className="h-[380px] max-h-[calc(85vh-175px)] overflow-y-auto divide-y divide-border/50 bg-zinc-950/[0.02] select-text font-mono text-[11px] leading-[1.45] dark:bg-white/[0.015]">
-                {task.smtpTranscript.map((entry, idx) => {
-                  const stageLabel = formatSmtpStageLabel(entry.stage)
-                  const maskedCmd = entry.command
-                    ? maskTextEmails(entry.command, privacyMode)
-                    : null
-                  const maskedResp = maskTextEmails(
-                    entry.response,
-                    privacyMode
-                  )
-                  return (
-                    <div
-                      key={`${entry.stage}-${idx}`}
-                      className={cn(
-                        'px-6 py-2',
-                        !entry.ok && 'bg-red-500/[0.04] dark:bg-red-500/[0.08]'
-                      )}
-                    >
-                      <div className="flex items-baseline justify-between gap-3">
-                        <span className="inline-flex min-w-0 items-baseline gap-1.5 truncate">
-                          <span className="shrink-0 tabular-nums text-[10px] text-muted-foreground/60">
-                            {String(idx + 1).padStart(2, '0')}
-                          </span>
-                          <span className="truncate font-sans text-[11px] font-medium text-foreground">
-                            {stageLabel}
-                          </span>
-                          {stageLabel !== entry.stage && (
-                            <span className="shrink-0 text-[10px] text-muted-foreground/70">
-                              {entry.stage}
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-black/[0.06] bg-zinc-50/75 dark:border-white/[0.07] dark:bg-white/[0.025]">
+                <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-black/[0.045] select-text dark:divide-white/[0.05]">
+                  {task.smtpTranscript.map((entry, idx) => {
+                    const stageLabel = formatSmtpStageLabel(entry.stage)
+                    const maskedCmd = entry.command
+                      ? maskTextEmails(entry.command, privacyMode)
+                      : null
+                    const maskedResp = maskTextEmails(
+                      entry.response,
+                      privacyMode
+                    )
+                    return (
+                      <div
+                        key={`${entry.stage}-${idx}`}
+                        className={cn(
+                          'px-3.5 py-2.5',
+                          !entry.ok &&
+                            'bg-red-500/[0.04] dark:bg-red-500/[0.08]'
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="inline-flex min-w-0 items-center gap-2 truncate">
+                            <span
+                              className={cn(
+                                'inline-flex h-[18px] min-w-[22px] shrink-0 items-center justify-center rounded-full px-1 font-mono text-[10px] font-semibold tabular-nums',
+                                entry.ok
+                                  ? 'bg-blue-50 text-blue-600 ring-1 ring-blue-500/15 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-400/20'
+                                  : 'bg-red-50 text-red-600 ring-1 ring-red-500/20 dark:bg-red-500/15 dark:text-red-300 dark:ring-red-400/20'
+                              )}
+                            >
+                              {String(idx + 1).padStart(2, '0')}
                             </span>
-                          )}
-                        </span>
-                        <span className="inline-flex shrink-0 items-baseline gap-1.5 tabular-nums text-[10.5px]">
+                            <span className="truncate text-[11.5px] font-medium text-foreground">
+                              {stageLabel}
+                            </span>
+                          </span>
                           <span
                             className={cn(
-                              'font-semibold',
+                              'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 font-mono text-[10.5px] tabular-nums',
                               entry.ok
-                                ? 'text-emerald-600 dark:text-emerald-400'
+                                ? 'bg-emerald-500/[0.08] text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                : 'bg-red-500/10 text-red-600 dark:bg-red-500/15 dark:text-red-400'
+                            )}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                'h-1.5 w-1.5 shrink-0 rounded-full',
+                                entry.ok ? 'bg-emerald-500' : 'bg-red-500'
+                              )}
+                            />
+                            <span>{entry.durationMs} ms</span>
+                          </span>
+                        </div>
+
+                        <div className="mt-1.5 space-y-0.5 pl-[30px] font-mono text-[11px] leading-[1.45]">
+                          {maskedCmd && (
+                            <div className="break-all text-muted-foreground">
+                              <span
+                                aria-hidden="true"
+                                className="select-none text-muted-foreground/55"
+                              >
+                                &gt;{' '}
+                              </span>
+                              {maskedCmd}
+                            </div>
+                          )}
+
+                          <div
+                            className={cn(
+                              'break-words',
+                              entry.ok
+                                ? 'text-foreground/85'
                                 : 'text-danger-foreground'
                             )}
                           >
-                            {entry.ok ? 'OK' : 'ERR'}
-                          </span>
-                          <span className="text-muted-foreground">
-                            {entry.durationMs} ms
-                          </span>
-                        </span>
-                      </div>
-
-                      {maskedCmd && (
-                        <div className="mt-0.5 break-all text-muted-foreground">
-                          <span
-                            aria-hidden="true"
-                            className="select-none text-muted-foreground/60"
-                          >
-                            &gt;{' '}
-                          </span>
-                          {maskedCmd}
+                            <span
+                              aria-hidden="true"
+                              className="select-none text-muted-foreground/55"
+                            >
+                              &lt;{' '}
+                            </span>
+                            {maskedResp}
+                          </div>
                         </div>
-                      )}
-
-                      <div
-                        className={cn(
-                          'mt-0.5 break-words',
-                          entry.ok
-                            ? 'text-foreground/90'
-                            : 'text-danger-foreground'
-                        )}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="select-none text-muted-foreground/60"
-                        >
-                          &lt;{' '}
-                        </span>
-                        {maskedResp}
                       </div>
-                    </div>
-                  )
-                })}
+                    )
+                  })}
+                </div>
               </div>
             ) : (
-              <div className="flex h-[220px] flex-col items-center justify-center gap-2 px-6 text-center">
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-black/[0.06] bg-zinc-50/75 px-6 text-center dark:border-white/[0.07] dark:bg-white/[0.025]">
                 <Terminal className="h-5 w-5 text-muted-foreground/50" />
                 <p className="max-w-[400px] text-xs leading-relaxed text-muted-foreground">
                   {emptyTranscriptNote}
