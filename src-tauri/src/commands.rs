@@ -550,3 +550,19 @@ pub fn purge_history_attachments(state: State<'_, AppState>, older_than_days: Op
 pub fn delete_history_tasks(state: State<'_, AppState>, older_than_days: Option<u32>) -> Result<StorageCleanupResult> {
     clean_history(&state, older_than_days, true)
 }
+
+#[tauri::command]
+pub async fn get_diagnostic_log_text(app: tauri::AppHandle) -> Result<String> {
+    let version = app.package_info().version.to_string();
+    tokio::task::spawn_blocking(move || crate::logging::export_sanitized_diagnostic_log(&version, 300))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn open_log_directory(app: tauri::AppHandle) -> Result<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = crate::logging::log_directory()?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    app.opener().open_path(dir.to_string_lossy().as_ref(), None::<&str>).map_err(|e| e.to_string())
+}

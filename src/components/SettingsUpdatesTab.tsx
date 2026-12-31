@@ -3,38 +3,115 @@ import {
   AlertTriangle,
   ArrowRight,
   Calendar,
-  ChevronRight,
+  Copy,
   Download,
+  ExternalLink,
+  FolderOpen,
+  HelpCircle,
   Info,
   Loader2,
   RefreshCw,
   Sparkles,
   XCircle,
 } from 'lucide-react'
-import changelogRaw from '../../CHANGELOG.md?raw'
+import { toast } from 'sonner'
 import type { UpdateDialogPhase } from '@/components/UpdateDialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
 import { Switch } from '@/components/ui/switch'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
+import {
+  extractErrorMessage,
+  getDiagnosticLogText,
+  isTauriRuntime,
+  openExternalUrl,
+  openLogDirectory,
+} from '@/lib/backend'
 import {
   formatChangelogDate,
   formatVersionTag,
-  normalizeVersionCore,
   parseInlineMarkdown,
-  parseKeepAChangelog,
   parseReleaseNotesBody,
 } from '@/lib/changelog'
 import { formatBytes, type UpdateDownloadProgress } from '@/lib/updater'
 import { cn } from '@/lib/utils'
 import type { AvailableUpdateSummary } from '@/types/dmail'
 
-const CHANGELOG_RELEASES = parseKeepAChangelog(changelogRaw)
+const GITHUB_REPO_URL = 'https://github.com/LongXingLuoLuo/DMail'
+const GITHUB_NEW_ISSUE_URL = 'https://github.com/LongXingLuoLuo/DMail/issues/new'
+const GITHUB_FEATURE_REQUEST_URL =
+  'https://github.com/LongXingLuoLuo/DMail/issues/new?template=feature_request.yml'
+const GITHUB_RELEASES_URL = 'https://github.com/LongXingLuoLuo/DMail/releases'
+
+function getClientOsLabel(): string {
+  if (typeof navigator === 'undefined') return 'Desktop'
+
+  const ua = navigator.userAgent || ''
+  const navWithUaData = navigator as Navigator & {
+    userAgentData?: { platform?: string }
+  }
+  const platform = navWithUaData.userAgentData?.platform || navigator.platform || ''
+
+  let arch = ''
+  if (/arm64|aarch64/i.test(ua) || /arm64|aarch64/i.test(platform)) {
+    arch = 'ARM64'
+  } else if (
+    /win64|x64|wow64|x86_64|amd64/i.test(ua) ||
+    /win64|x64|x86_64/i.test(platform)
+  ) {
+    arch = 'x64'
+  } else if (/x86|i686|i386/i.test(ua)) {
+    arch = 'x86'
+  }
+
+  let os = 'Unknown'
+  if (/windows/i.test(ua) || /win/i.test(platform)) {
+    os = /Windows NT 10\.0/i.test(ua) ? 'Windows 10/11' : 'Windows'
+  } else if (/mac os x|macintosh/i.test(ua) || /mac/i.test(platform)) {
+    os = 'macOS'
+  } else if (/linux/i.test(ua) || /linux/i.test(platform)) {
+    os = 'Linux'
+  }
+
+  return arch ? `${os} (${arch})` : os
+}
+
+function buildBugReportUrl(appVersion: string): string {
+  const params = new URLSearchParams({
+    template: 'bug_report.yml',
+    app_version: formatVersionTag(appVersion),
+    os_version: getClientOsLabel(),
+  })
+  return `${GITHUB_NEW_ISSUE_URL}?${params.toString()}`
+}
+
+function SettingHelpTip({ content }: { content: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          className="inline-flex items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          aria-label="说明"
+        >
+          <HelpCircle className="h-3.5 w-3.5 text-muted-foreground/60 transition-colors hover:text-foreground" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent
+        side="right"
+        sideOffset={8}
+        className="max-w-[260px] text-xs font-normal leading-relaxed"
+      >
+        {content}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
 
 export interface SettingsUpdatesTabProps {
   appVersion: string
@@ -168,11 +245,6 @@ export function SettingsUpdatesTab({
   updateErrorMessage,
   onInstallUpdate,
 }: SettingsUpdatesTabProps) {
-  const normalizedAppVersion = React.useMemo(
-    () => normalizeVersionCore(appVersion),
-    [appVersion]
-  )
-
   const pendingReleaseDate = React.useMemo(
     () => formatChangelogDate(availableUpdateSummary?.date),
     [availableUpdateSummary?.date]
@@ -193,13 +265,43 @@ export function SettingsUpdatesTab({
     return '正在连接下载服务器…'
   }, [updateProgress.downloaded, updateProgress.total])
 
-  const [openReleases, setOpenReleases] = React.useState<
-    Record<number, boolean>
-  >((): Record<number, boolean> => (CHANGELOG_RELEASES.length > 0 ? { 0: true } : {}))
+  const [copyingLog, setCopyingLog] = React.useState(false)
+  const [openingLogDir, setOpeningLogDir] = React.useState(false)
+  const isDesktopRuntime = React.useMemo(() => isTauriRuntime(), [])
 
-  const toggleRelease = React.useCallback((index: number, open: boolean) => {
-    setOpenReleases((prev) => ({ ...prev, [index]: open }))
+  const handleOpenExternalUrl = React.useCallback(async (url: string) => {
+    try {
+      await openExternalUrl(url)
+    } catch (err) {
+      toast.error(extractErrorMessage(err, '无法打开外部链接'))
+    }
   }, [])
+
+  const handleCopyDiagnosticLog = React.useCallback(async () => {
+    if (!isDesktopRuntime || copyingLog) return
+    setCopyingLog(true)
+    try {
+      const logText = await getDiagnosticLogText()
+      await navigator.clipboard.writeText(logText)
+      toast.success('已复制脱敏诊断日志')
+    } catch (err) {
+      toast.error(extractErrorMessage(err, '复制诊断日志失败'))
+    } finally {
+      setCopyingLog(false)
+    }
+  }, [copyingLog, isDesktopRuntime])
+
+  const handleOpenLogDirectory = React.useCallback(async () => {
+    if (!isDesktopRuntime || openingLogDir) return
+    setOpeningLogDir(true)
+    try {
+      await openLogDirectory()
+    } catch (err) {
+      toast.error(extractErrorMessage(err, '无法打开日志目录'))
+    } finally {
+      setOpeningLogDir(false)
+    }
+  }, [isDesktopRuntime, openingLogDir])
 
   return (
     <div className="space-y-5">
@@ -208,10 +310,10 @@ export function SettingsUpdatesTab({
         <h2 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
           版本与更新
         </h2>
-        <div className="rounded-xl bg-zinc-100/75 px-4 py-1 dark:bg-zinc-900/70">
+        <div className="divide-y divide-border/40 overflow-hidden rounded-xl bg-zinc-100/75 dark:bg-zinc-900/70">
           <div
             data-setting-id="updates-check"
-            className="flex items-center justify-between gap-3 py-2.5"
+            className="flex items-center justify-between gap-3 px-4 py-3"
           >
             <div className="flex min-w-0 items-center gap-2">
               <span className="text-[13px] font-medium text-foreground">
@@ -262,7 +364,7 @@ export function SettingsUpdatesTab({
 
           <div
             data-setting-id="updates-auto"
-            className="flex items-center justify-between gap-4 py-2.5"
+            className="flex items-center justify-between gap-4 px-4 py-3"
           >
             <div className="min-w-0 flex-1 text-[13px] font-medium text-foreground">
               启动时自动检查更新
@@ -273,6 +375,21 @@ export function SettingsUpdatesTab({
               onCheckedChange={onToggleAutoCheckUpdates}
             />
           </div>
+
+          <button
+            type="button"
+            data-setting-id="updates-changelog"
+            onClick={() => void handleOpenExternalUrl(GITHUB_RELEASES_URL)}
+            className="group flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-zinc-200/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-zinc-800/55"
+          >
+            <span className="min-w-0 flex-1 text-[13px] font-medium text-foreground">
+              更新日志
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <span>GitHub Releases</span>
+              <ExternalLink className="h-3.5 w-3.5 text-muted-foreground/70 transition-colors group-hover:text-foreground" />
+            </span>
+          </button>
         </div>
       </section>
 
@@ -474,141 +591,121 @@ export function SettingsUpdatesTab({
         </section>
       )}
 
-      {/* Local Changelog Accordion */}
-      <section data-setting-id="updates-changelog">
+      {/* About & Support */}
+      <section>
         <h2 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
-          更新日志
+          关于与支持
         </h2>
+        <div className="divide-y divide-border/40 overflow-hidden rounded-xl bg-zinc-100/75 dark:bg-zinc-900/70">
+          <button
+            type="button"
+            data-setting-id="updates-github"
+            onClick={() => void handleOpenExternalUrl(GITHUB_REPO_URL)}
+            className="group flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-zinc-200/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-zinc-800/55"
+          >
+            <span className="min-w-0 flex-1 text-[13px] font-medium text-foreground">
+              GitHub 仓库
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="font-mono">LongXingLuoLuo/DMail</span>
+              <ExternalLink className="h-3.5 w-3.5 text-muted-foreground/70 transition-colors group-hover:text-foreground" />
+            </span>
+          </button>
 
-        {CHANGELOG_RELEASES.length === 0 ? (
-          <div className="rounded-xl bg-zinc-100/75 px-4 py-6 text-center text-xs text-muted-foreground dark:bg-zinc-900/70">
-            暂无更新日志记录
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {CHANGELOG_RELEASES.map((release, releaseIdx) => {
-              const isOpen = Boolean(openReleases[releaseIdx])
-              const isCurrentVersion =
-                !release.isUnreleased &&
-                normalizeVersionCore(release.version) === normalizedAppVersion
+          <button
+            type="button"
+            data-setting-id="updates-feedback"
+            onClick={() =>
+              void handleOpenExternalUrl(buildBugReportUrl(appVersion))
+            }
+            className="group flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-zinc-200/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-zinc-800/55"
+          >
+            <span className="min-w-0 flex-1 text-[13px] font-medium text-foreground">
+              报告问题
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <span>Bug 报告</span>
+              <ExternalLink className="h-3.5 w-3.5 text-muted-foreground/70 transition-colors group-hover:text-foreground" />
+            </span>
+          </button>
 
-              return (
-                <Collapsible
-                  key={`${release.version}-${releaseIdx}`}
-                  open={isOpen}
-                  onOpenChange={(nextOpen) =>
-                    toggleRelease(releaseIdx, nextOpen)
-                  }
-                  className="rounded-xl bg-zinc-100/75 dark:bg-zinc-900/70"
-                >
-                  <CollapsibleTrigger asChild>
-                    <button
+          <button
+            type="button"
+            data-setting-id="updates-feature-request"
+            onClick={() =>
+              void handleOpenExternalUrl(GITHUB_FEATURE_REQUEST_URL)
+            }
+            className="group flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-zinc-200/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-zinc-800/55"
+          >
+            <span className="min-w-0 flex-1 text-[13px] font-medium text-foreground">
+              功能建议
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <span>新功能与改进</span>
+              <ExternalLink className="h-3.5 w-3.5 text-muted-foreground/70 transition-colors group-hover:text-foreground" />
+            </span>
+          </button>
+
+          <div
+            data-setting-id="updates-diagnostic-log"
+            className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span className="text-[13px] font-medium text-foreground">
+                运行日志
+              </span>
+              <SettingHelpTip content="按天本地落盘（最多保留 7 天），复制导出时会自动脱敏本机路径、邮箱地址与常见凭证，可用于问题排查" />
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!isDesktopRuntime || copyingLog}
+                title={
+                  !isDesktopRuntime ? '仅桌面端运行环境可用' : undefined
+                }
+                onClick={() => void handleCopyDiagnosticLog()}
+                className="h-8 shrink-0 bg-surface dark:bg-zinc-800/80"
+              >
+                {copyingLog ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                {copyingLog ? '复制中…' : '复制脱敏日志'}
+              </Button>
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex">
+                    <Button
                       type="button"
-                      className="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-left transition-colors hover:bg-zinc-200/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring dark:hover:bg-zinc-800/55"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="打开日志目录"
+                      disabled={!isDesktopRuntime || openingLogDir}
+                      onClick={() => void handleOpenLogDirectory()}
+                      className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
                     >
-                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <ChevronRight
-                          className={cn(
-                            'h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-200',
-                            isOpen && 'rotate-90'
-                          )}
-                          aria-hidden="true"
-                        />
-                        {release.isUnreleased ? (
-                          <>
-                            <Badge
-                              variant="secondary"
-                              className="font-semibold"
-                            >
-                              Unreleased
-                            </Badge>
-                            <Badge variant="outline">开发预览</Badge>
-                          </>
-                        ) : (
-                          <>
-                            <Badge
-                              variant="secondary"
-                              className="tabular-nums font-semibold text-foreground dark:text-zinc-200"
-                            >
-                              {formatVersionTag(release.version)}
-                            </Badge>
-                            {isCurrentVersion && (
-                              <Badge variant="cobalt">当前版本</Badge>
-                            )}
-                          </>
-                        )}
-                      </div>
-
-                      {release.date && (
-                        <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
-                          {release.date}
-                        </span>
+                      {openingLogDir ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <FolderOpen className="h-3.5 w-3.5" />
                       )}
-                    </button>
-                  </CollapsibleTrigger>
-
-                  <CollapsibleContent>
-                    <div className="px-4 pb-3.5 pt-0.5">
-                      <div className="space-y-3 rounded-lg bg-surface/85 px-3.5 py-3 dark:bg-zinc-800/55">
-                        {release.looseItems.length > 0 && (
-                          <ul className="space-y-1 select-text">
-                            {release.looseItems.map((item, itemIdx) => (
-                              <li
-                                key={itemIdx}
-                                className="flex items-start gap-2 text-xs leading-[1.6] text-foreground/85"
-                              >
-                                <span
-                                  className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-muted-foreground/65"
-                                  aria-hidden="true"
-                                />
-                                <span className="min-w-0 flex-1 break-words">
-                                  <InlineFormattedText text={item} />
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-
-                        {release.sections.map((section, sectionIdx) => (
-                          <div key={`${section.title}-${sectionIdx}`}>
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={cn(
-                                  'h-1.5 w-1.5 shrink-0 rounded-full',
-                                  getSectionAccentDotClass(section.title)
-                                )}
-                                aria-hidden="true"
-                              />
-                              <h3 className="text-xs font-semibold text-foreground">
-                                {section.title}
-                              </h3>
-                            </div>
-                            <ul className="mt-1.5 space-y-1 select-text">
-                              {section.items.map((item, itemIdx) => (
-                                <li
-                                  key={itemIdx}
-                                  className="flex items-start gap-2 text-xs leading-[1.6] text-foreground/85"
-                                >
-                                  <span
-                                    className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-muted-foreground/65"
-                                    aria-hidden="true"
-                                  />
-                                  <span className="min-w-0 flex-1 break-words">
-                                    <InlineFormattedText text={item} />
-                                  </span>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </CollapsibleContent>
-                </Collapsible>
-              )
-            })}
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="top" sideOffset={6} className="text-xs">
+                  {!isDesktopRuntime
+                    ? '打开日志目录（仅桌面端可用）'
+                    : '打开日志目录'}
+                </TooltipContent>
+              </Tooltip>
+            </div>
           </div>
-        )}
+        </div>
       </section>
     </div>
   )

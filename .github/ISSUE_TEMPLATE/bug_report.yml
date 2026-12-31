@@ -1,0 +1,96 @@
+name: Bug 报告
+description: 报告 DMail 的异常、崩溃、定时发信或界面问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈 DMail 的问题！提交前请先在 [Issues](https://github.com/LongXingLuoLuo/DMail/issues) 中搜索是否已有相同或相似反馈。
+
+        > **隐私与安全提示**：切勿在 Issue 中粘贴**邮箱密码、SMTP 授权码、真实邮箱地址、隐私邮件正文或完整本地数据库**。
+
+  - type: input
+    id: app_version
+    attributes:
+      label: DMail 版本
+      description: 可在 DMail「设置 → 更新与关于」中查看当前版本号
+      placeholder: v0.5.0
+    validations:
+      required: true
+
+  - type: input
+    id: os_version
+    attributes:
+      label: 操作系统版本
+      description: 请填写您的 Windows 系统版本与架构
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: 问题涉及模块
+      description: 请选择最贴近问题场景的功能模块
+      options:
+        - 定时调度与发信
+        - SMTP 与发件人配置
+        - IMAP 同步
+        - 附件与图片压缩
+        - 界面与设置
+        - 更新与安装
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与实际行为
+      description: 请简明描述发生了什么异常、报错提示或不符合预期的表现
+      placeholder: 例如：定时任务到达预约时间后未触发发信，状态一直停留在等待中...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请按顺序列出稳定复现该问题的操作步骤
+      placeholder: |
+        1. 打开 DMail 并配置好发件人
+        2. 新建定时发信任务，设置时间为 ...
+        3. 观察到 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+      description: 您原本期望软件如何响应或表现
+      placeholder: 到达预约时间后应正常完成发信并更新投递状态
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏诊断日志
+      description: 可在 DMail「设置 → 更新与关于 → 诊断与日志」点击「复制脱敏日志」，检查确认无敏感信息后粘贴，或打开日志目录检查后提供；提交前请再次确认不包含个人邮箱与敏感信息。
+      render: text
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: 截图或补充信息
+      description: 可直接拖拽粘贴界面截图（注意遮挡个人邮箱等隐私信息），或补充其他有助于定位的上下文
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索现有 Issues，确认该问题尚未被报告
+          required: true
+        - label: 我已确认提交内容及日志中不包含密码、SMTP 授权码、真实邮箱或隐私邮件内容
+          required: true

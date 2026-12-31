@@ -114,7 +114,7 @@ fn spawn_delivery_with_preconnect(state: AppState, task: MailTask, preconnect: O
         let update_state = state.clone();
         let update_id = task.id.clone();
         let update = tokio::task::spawn_blocking(move || {
-            if let Err(e) = update_state.db.record_started_at(&update_id, started_at) { eprintln!("记录发送时间失败: {e}"); }
+            if let Err(e) = update_state.db.record_started_at(&update_id, started_at) { tracing::error!("记录发送时间失败: {e}"); }
             update_state.emit_task(&update_id);
             let _ = update_state.refresh_engine();
         });
@@ -122,7 +122,7 @@ fn spawn_delivery_with_preconnect(state: AppState, task: MailTask, preconnect: O
             Ok(req) => smtp::send_relay_mail_with_preconnected(&req, preconnected).await,
             Err((stage, err)) => DeliveryOutcome::Failed { failure_stage: stage, failure_reason: err, transcript: vec![] },
         };
-        if let Err(e) = update.await { eprintln!("发送状态更新失败: {e}"); }
+        if let Err(e) = update.await { tracing::error!("发送状态更新失败: {e}"); }
         let (status, accepted, stage, reason, transcript) = match outcome {
             DeliveryOutcome::Accepted { smtp_accepted_at, transcript } => (TaskStatus::Accepted, Some(smtp_accepted_at), None, None, transcript),
             DeliveryOutcome::Failed { failure_stage, failure_reason, transcript } => (TaskStatus::Failed, None, Some(failure_stage), Some(failure_reason), transcript),
@@ -139,14 +139,14 @@ fn spawn_delivery_with_preconnect(state: AppState, task: MailTask, preconnect: O
                 Err(e) => (ImapTrackStatus::Error, Some(e)),
             }
         } else { (ImapTrackStatus::NotConfigured, None) };
-        if let Err(e) = state.db.finish_task_delivery(&task.id, status, accepted, stage, reason, transcript, imap_status, imap_reason) { eprintln!("保存投递结果失败: {e}"); return; }
+        if let Err(e) = state.db.finish_task_delivery(&task.id, status, accepted, stage, reason, transcript, imap_status, imap_reason) { tracing::error!("保存投递结果失败: {e}"); return; }
         state.emit_task(&task.id);
         let _ = state.refresh_engine();
         state.wake_notify.notify_one();
         state.notify("DMail", match status { TaskStatus::Accepted => "邮件已投递", TaskStatus::Uncertain => "邮件投递结果待确认", _ => "邮件投递失败" });
         if let Some(creds) = poll {
             let outcome = imap::poll_message_with_schedule(creds, task.message_id, |_| {}).await;
-            if let Err(e) = save_imap_outcome(&state, &task.id, outcome) { eprintln!("保存 IMAP 结果失败: {e}"); }
+            if let Err(e) = save_imap_outcome(&state, &task.id, outcome) { tracing::error!("保存 IMAP 结果失败: {e}"); }
         }
     });
 }
@@ -170,7 +170,7 @@ pub async fn run_scheduler(state: AppState) {
         if (wall_now.saturating_sub(clock_ref.0) - clock_ref.1.elapsed().as_millis().min(i64::MAX as u128) as i64).unsigned_abs() > 500 {
             match state.db.mark_scheduled_clock_jump("检测到系统时钟跳变") {
                 Ok(tasks) => for task in tasks { state.events.task_updated(&task); },
-                Err(e) => { eprintln!("持久化时钟跳变失败: {e}"); tokio::time::sleep(Duration::from_secs(1)).await; continue; }
+                Err(e) => { tracing::error!("持久化时钟跳变失败: {e}"); tokio::time::sleep(Duration::from_secs(1)).await; continue; }
             }
         }
         clock_ref = (wall_now, Instant::now());
@@ -179,9 +179,9 @@ pub async fn run_scheduler(state: AppState) {
         notified.as_mut().enable();
         let tasks = match state.db.list_tasks() {
             Ok(tasks) => tasks,
-            Err(e) => { eprintln!("调度器查询失败: {e}"); tokio::time::sleep(Duration::from_secs(1)).await; continue; }
+            Err(e) => { tracing::error!("调度器查询失败: {e}"); tokio::time::sleep(Duration::from_secs(1)).await; continue; }
         };
-        if let Err(e) = state.refresh_engine() { eprintln!("更新引擎状态失败: {e}"); }
+        if let Err(e) = state.refresh_engine() { tracing::error!("更新引擎状态失败: {e}"); }
         let Some(task) = tasks.into_iter().filter(|t| t.status == TaskStatus::Scheduled && t.scheduled_at.is_some()).min_by_key(|t| t.scheduled_at) else {
             preconnect_slot = None;
             high_res = None;
@@ -195,7 +195,7 @@ pub async fn run_scheduler(state: AppState) {
         let remaining = at.saturating_sub(now_ms());
         if remaining <= 0 {
             high_res = None;
-            let settings = match state.db.get_settings() { Ok(s) => s, Err(e) => { eprintln!("读取设置失败: {e}"); tokio::time::sleep(Duration::from_secs(1)).await; continue; } };
+            let settings = match state.db.get_settings() { Ok(s) => s, Err(e) => { tracing::error!("读取设置失败: {e}"); tokio::time::sleep(Duration::from_secs(1)).await; continue; } };
             if !settings.smtp_preconnect_enabled { preconnect_slot = None; }
             let now = now_ms();
             if now < at { continue; }
@@ -203,7 +203,7 @@ pub async fn run_scheduler(state: AppState) {
                 preconnect_slot = None;
                 match state.db.mark_task_missed(&task.id, at, "超过触发宽限窗口", false, None) {
                     Ok(true) => { state.emit_task(&task.id); state.notify("DMail", "预约邮件已错过"); },
-                    Err(e) => eprintln!("标记错过失败: {e}"), _ => (),
+                    Err(e) => tracing::error!("标记错过失败: {e}"), _ => (),
                 }
             } else {
                 match state.db.claim_task_snapshot(&task.id, at, now) {
@@ -216,13 +216,13 @@ pub async fn run_scheduler(state: AppState) {
                         let handle = if original == task { preconnect_slot.take().and_then(|mut slot| slot.handle.take()) } else { preconnect_slot = None; None };
                         spawn_delivery_with_preconnect(state.clone(), claimed, handle);
                     },
-                    Err(e) => { preconnect_slot = None; eprintln!("抢占任务失败: {e}"); },
+                    Err(e) => { preconnect_slot = None; tracing::error!("抢占任务失败: {e}"); },
                     _ => { preconnect_slot = None; },
                 }
             }
             continue;
         }
-        let settings = match state.db.get_settings() { Ok(s) => s, Err(e) => { eprintln!("读取设置失败: {e}"); preconnect_slot = None; tokio::time::sleep(Duration::from_secs(1)).await; continue; } };
+        let settings = match state.db.get_settings() { Ok(s) => s, Err(e) => { tracing::error!("读取设置失败: {e}"); preconnect_slot = None; tokio::time::sleep(Duration::from_secs(1)).await; continue; } };
         let lead_ms = i64::from(settings.smtp_preconnect_lead_seconds.clamp(1, 10)) * 1000;
         if settings.smtp_preconnect_enabled {
             if remaining <= lead_ms && remaining > 150 && preconnect_slot.is_none() {

@@ -233,7 +233,7 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
 
   // 更新与关于
   {
-    id: 'updates-version',
+    id: 'updates-check',
     tab: 'updates',
     tabLabel: '更新与关于',
     title: '软件版本与检查更新',
@@ -241,7 +241,7 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
     keywords: ['更新', '版本', '检查更新', '升级', '新版本', '关于', 'MIT', 'GitHub', 'update', 'version'],
   },
   {
-    id: 'updates-auto-check',
+    id: 'updates-auto',
     tab: 'updates',
     tabLabel: '更新与关于',
     title: '启动时自动检查更新',
@@ -249,11 +249,43 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
     keywords: ['自动检查更新', '静默检查', '启动', '更新提醒', 'GitHub Releases'],
   },
   {
+    id: 'updates-github',
+    tab: 'updates',
+    tabLabel: '更新与关于',
+    title: 'GitHub 仓库',
+    description: '访问 DMail 开源项目仓库与 MIT 开源许可',
+    keywords: ['github', '仓库', '开源', '源码', '许可', 'MIT', 'repo'],
+  },
+  {
+    id: 'updates-feedback',
+    tab: 'updates',
+    tabLabel: '更新与关于',
+    title: '报告问题',
+    description: '在 GitHub 提交 Bug 报告（自动预填版本号与系统信息）',
+    keywords: ['反馈', 'bug', 'issue', '建议', '报错', '提单', 'feedback'],
+  },
+  {
+    id: 'updates-feature-request',
+    tab: 'updates',
+    tabLabel: '更新与关于',
+    title: '功能建议',
+    description: '在 GitHub 提交新功能想法或体验改进建议',
+    keywords: ['功能', '建议', '需求', '提案', '改进', '反馈', 'feature', 'request', 'enhancement', 'github'],
+  },
+  {
+    id: 'updates-diagnostic-log',
+    tab: 'updates',
+    tabLabel: '更新与关于',
+    title: '诊断与运行日志',
+    description: '复制已自动脱敏的诊断日志或打开本地日志目录排查异常',
+    keywords: ['日志', '诊断', '脱敏', '排查', '报错', 'log', 'diagnostic'],
+  },
+  {
     id: 'updates-changelog',
     tab: 'updates',
     tabLabel: '更新与关于',
     title: '更新日志',
-    description: '查看 DMail 历史版本发布记录与变更说明',
+    description: '在 GitHub Releases 查看 DMail 历史版本发布记录与变更说明',
     keywords: ['日志', '更新日志', '版本历史', '发布记录', 'changelog'],
   },
 ]

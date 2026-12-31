@@ -18,6 +18,13 @@
     "notification:default",
     "updater:default",
     "process:default",
-    "dialog:allow-open"
+    "dialog:allow-open",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://github.com/LongXingLuoLuo/DMail" },
+        { "url": "https://github.com/LongXingLuoLuo/DMail/*" }
+      ]
+    }
   ]
 }

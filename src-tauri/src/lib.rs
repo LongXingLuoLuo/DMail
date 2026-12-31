@@ -1,5 +1,6 @@
 pub use dmail_core::{credentials, db, imap, models};
 pub mod commands;
+mod logging;
 pub mod smtp;
 pub mod scheduler;
 pub mod win32;
@@ -29,14 +30,17 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            app.manage(logging::init(&app.path().app_data_dir()?.join("logs")));
+            tracing::info!("DMail 正在启动");
             let is_autostart = std::env::args().any(|arg| arg == win32::AUTOSTART_ARG);
             let path = app.path().app_data_dir()?;
             std::fs::create_dir_all(&path)?;
             let db = Arc::new(db::Database::open(path.join("dmail.sqlite3")).map_err(std::io::Error::other)?);
             let settings = db.get_settings().map_err(std::io::Error::other)?;
             if settings.auto_start_enabled && matches!(win32::is_auto_start_enabled(), Ok(true)) {
-                if let Err(e) = win32::set_auto_start(true) { eprintln!("刷新开机自启失败: {e}"); }
+                if let Err(e) = win32::set_auto_start(true) { tracing::error!("刷新开机自启失败: {e}"); }
             }
             let now = scheduler::now_ms();
             db.recover_on_startup(now, settings.missed_grace_seconds).map_err(std::io::Error::other)?;
@@ -88,12 +92,13 @@ pub fn run() {
                     match state.db.get_settings().and_then(|settings| state.engine_status().map(|status| settings.always_minimize_to_tray || (settings.close_to_tray && status.scheduled_count + status.sending_count > 0))) {
                         Ok(true) => { api.prevent_close(); let _ = window.hide(); },
                         Ok(false) => (),
-                        Err(e) => { eprintln!("无法检查关闭条件，已阻止关闭: {e}"); api.prevent_close(); },
+                        Err(e) => { tracing::error!("无法检查关闭条件，已阻止关闭: {e}"); api.prevent_close(); },
                     }
                 }
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::get_diagnostic_log_text, commands::open_log_directory,
             commands::get_bootstrap_state, commands::check_engine_status,
             commands::update_settings, commands::upsert_sender, commands::delete_sender, commands::set_default_sender,
             commands::upsert_recipient, commands::delete_recipient, commands::test_imap_connection,

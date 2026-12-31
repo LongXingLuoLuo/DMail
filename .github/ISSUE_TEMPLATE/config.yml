@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 项目主页与使用文档
+    url: https://github.com/LongXingLuoLuo/DMail
+    about: 查看 DMail 功能介绍、安装说明与使用指南
+  - name: 版本发布记录 (Releases)
+    url: https://github.com/LongXingLuoLuo/DMail/releases
+    about: 下载最新版本安装包或查看各版本更新日志

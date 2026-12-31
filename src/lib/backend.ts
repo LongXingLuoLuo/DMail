@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog'
+import { openUrl } from '@tauri-apps/plugin-opener'
 import type {
   AppSettings,
   AttachmentInspectItem,
@@ -235,6 +236,24 @@ export function deleteHistoryTasks(
   olderThanDays: number | null
 ): Promise<StorageCleanupResult> {
   return invoke<StorageCleanupResult>('delete_history_tasks', { olderThanDays })
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await openUrl(url)
+    return
+  }
+  if (typeof window !== 'undefined') {
+    window.open(url, '_blank', 'noopener,noreferrer')
+  }
+}
+
+export function getDiagnosticLogText(): Promise<string> {
+  return invoke<string>('get_diagnostic_log_text')
+}
+
+export function openLogDirectory(): Promise<void> {
+  return invoke<void>('open_log_directory')
 }
 
 // ---------------------------------------------------------------------------
