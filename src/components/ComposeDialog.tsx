@@ -44,6 +44,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Calendar } from '@/components/ui/calendar'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import {
@@ -1396,11 +1397,11 @@ export function ComposeDialog({
           </div>
 
           {/* Body */}
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          <ScrollArea className="min-h-0 flex-1 [&>[data-radix-scroll-area-viewport]>div]:!flex [&>[data-radix-scroll-area-viewport]>div]:min-h-full [&>[data-radix-scroll-area-viewport]>div]:flex-col">
             <div
               className={cn(
-                'flex min-h-full flex-col gap-4',
-                fullscreen && 'mx-auto w-full max-w-3xl py-2'
+                'flex flex-1 flex-col gap-4 px-5 py-4',
+                fullscreen && 'mx-auto w-full max-w-[calc(48rem+2.5rem)] py-6'
               )}
             >
               {draft && senderFallbackNotice && (
@@ -1643,7 +1644,7 @@ export function ComposeDialog({
                 />
               </div>
             </div>
-          </div>
+          </ScrollArea>
 
           {/* Compact Attachments List & Toolbar */}
           <div className="shrink-0 bg-surface px-5 py-2">

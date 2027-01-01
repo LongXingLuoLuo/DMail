@@ -47,7 +47,7 @@ interface RecipientsPanelProps {
   recipients: RecipientRecord[]
   onSaveRecipient: (input: RecipientInput) => Promise<boolean>
   onDeleteRecipient: (id: string) => Promise<{ ok: boolean; error?: string }>
-  onTestImap: (input: ImapTestInput) => Promise<ImapTestResult | null>
+  onTestImap: (input: ImapTestInput, options?: { silentErrorToast?: boolean }) => Promise<ImapTestResult | null>
 }
 
 export function RecipientsPanel({

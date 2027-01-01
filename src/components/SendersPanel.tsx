@@ -1,3 +1,5 @@
+import { MailCredentialGuidePopover } from '@/components/MailCredentialGuide'
+import { getMailProviderGuideForEmail, isLikelyAuthFailureMessage } from '@/lib/mail-provider-guides'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -62,7 +64,6 @@ import type {
 } from '@/types/dmail'
 import {
   AlertTriangle,
-  CheckCircle2,
   ChevronRight,
   Edit3,
   Eye,
@@ -79,7 +80,8 @@ import {
   User,
   Wifi,
   X,
-  XCircle
+  XCircle,
+  HelpCircle,
 } from 'lucide-react'
 import * as React from 'react'
 import { toast } from 'sonner'
@@ -141,6 +143,8 @@ export function SendersPanel({
     )
   }, [senders, normalizedQuery])
   // Sender Sheet & Delete state
+  const [smtpGuideFocusSignal, setSmtpGuideFocusSignal] = React.useState(0)
+  const [smtpGuideOpen, setSmtpGuideOpen] = React.useState(false)
   const [senderSheetOpen, setSenderSheetOpen] = React.useState(false)
   const [savingSender, setSavingSender] = React.useState(false)
   const [senderAdvancedOpen, setSenderAdvancedOpen] = React.useState(false)
@@ -251,6 +255,8 @@ export function SendersPanel({
     setFieldErrors({})
     setShowSmtpPassword(false)
     invalidateSmtpTest()
+    setSmtpGuideOpen(false)
+    setSmtpGuideFocusSignal(0)
     setSenderSheetOpen(true)
   }, [senders.length, invalidateSmtpTest])
 
@@ -380,8 +386,6 @@ export function SendersPanel({
             ? `${res.authMechanism} · ${maskedMsg}`
             : maskedMsg,
         })
-      } else {
-        toast.error('SMTP 连接测试失败', { description: maskedMsg })
       }
     } finally {
       if (smtpTestReqIdRef.current === reqId) {
@@ -486,6 +490,8 @@ export function SendersPanel({
       if (ok) {
         setFieldErrors({})
         invalidateSmtpTest()
+        setSmtpGuideOpen(false)
+        setSmtpGuideFocusSignal(0)
         setSenderSheetOpen(false)
       }
     } finally {
@@ -508,6 +514,12 @@ export function SendersPanel({
     return { port: num }
   }
 
+  function openSmtpCredentialGuide() {
+    setSmtpGuideOpen(true)
+    setSmtpGuideFocusSignal((prev) => prev + 1)
+  }
+
+  const senderGuideMatch = getMailProviderGuideForEmail(senderForm.email)
   const matchedSmtpPreset = getSmtpPresetForEmail(senderForm.email)
   const isMatchedPresetApplied = Boolean(
     matchedSmtpPreset &&
@@ -729,6 +741,8 @@ export function SendersPanel({
       <Sheet
         open={senderSheetOpen}
         onOpenChange={(open) => {
+          setSmtpGuideOpen(false)
+          setSmtpGuideFocusSignal(0)
           setSenderSheetOpen(open)
           if (!open) {
             setFieldErrors({})
@@ -749,200 +763,127 @@ export function SendersPanel({
             onSubmit={(e) => void handleSenderSubmit(e)}
             className="flex min-h-0 flex-1 flex-col"
           >
-            <div className="space-y-3.5 overflow-y-auto px-5 py-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="sender-email">发件邮箱 *</Label>
-                <Input
-                  ref={emailInputRef}
-                  id="sender-email"
-                  type="email"
-                  aria-required="true"
-                  aria-invalid={Boolean(fieldErrors.email)}
-                  aria-describedby={fieldErrors.email ? 'sender-email-error' : undefined}
-                  value={senderForm.email}
-                  onChange={(e) => handleSenderEmailChange(e.target.value)}
-                  placeholder="name@qq.com"
-                  className={cn('text-xs', fieldErrors.email && INPUT_ERROR_CLASS)}
-                />
-                {fieldErrors.email && (
-                  <p
-                    id="sender-email-error"
-                    role="alert"
-                    className="flex items-center gap-1.5 text-[11px] font-medium text-danger-foreground"
-                  >
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger" aria-hidden="true" />
-                    <span>{fieldErrors.email}</span>
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="sender-name">显示名称（可选）</Label>
-                <Input
-                  id="sender-name"
-                  value={senderForm.displayName}
-                  onChange={(e) =>
-                    setSenderForm((prev) => ({
-                      ...prev,
-                      displayName: e.target.value,
-                    }))
-                  }
-                  placeholder="例如 林深"
-                  className="text-xs"
-                />
-              </div>
-
-              <Separator className="bg-black/[0.06] dark:bg-white/[0.07]" />
-
-              <div className="space-y-3">
-                {showSmtpPresetBanner && matchedSmtpPreset && (
-                  <Alert variant="default" className="py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs text-muted-foreground">
-                        已识别 {matchedSmtpPreset.label} 域名模板
-                      </span>
-                      <button
-                        type="button"
-                        onClick={applySenderDomainTemplate}
-                        className="shrink-0 text-xs font-medium text-cobalt underline-offset-4 hover:underline"
-                      >
-                        一键填入
-                      </button>
-                    </div>
-                  </Alert>
-                )}
-
-                {/* SMTP Host + Port */}
+            <ScrollArea className="min-h-0 flex-1">
+              <div className="space-y-3.5 px-5 py-4">
                 <div className="space-y-1.5">
-                  <div className="grid grid-cols-[1fr_84px] gap-2.5">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="smtp-host">SMTP 主机 *</Label>
-                      <Input
-                        ref={smtpHostInputRef}
-                        id="smtp-host"
-                        aria-required="true"
-                        aria-invalid={Boolean(fieldErrors.smtpHost)}
-                        aria-describedby={
-                          fieldErrors.smtpHost ? 'sender-smtp-host-error' : undefined
-                        }
-                        value={senderForm.smtpHost}
-                        onChange={(e) => {
-                          setSenderForm((prev) => ({
-                            ...prev,
-                            smtpHost: e.target.value,
-                          }))
-                          clearFieldErrors('smtpHost')
-                          invalidateSmtpTest()
-                        }}
-                        placeholder="smtp.qq.com"
-                        className={cn('text-xs', fieldErrors.smtpHost && INPUT_ERROR_CLASS)}
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="smtp-port">端口 *</Label>
-                      <Input
-                        ref={smtpPortInputRef}
-                        id="smtp-port"
-                        inputMode="numeric"
-                        aria-required="true"
-                        aria-invalid={Boolean(fieldErrors.smtpPort)}
-                        aria-describedby={
-                          fieldErrors.smtpPort ? 'sender-smtp-port-error' : undefined
-                        }
-                        value={senderForm.smtpPort}
-                        onChange={(e) => {
-                          setSenderForm((prev) => ({
-                            ...prev,
-                            smtpPort: e.target.value,
-                          }))
-                          clearFieldErrors('smtpPort')
-                          invalidateSmtpTest()
-                        }}
-                        placeholder="465"
-                        className={cn(
-                          'tabular-nums text-xs',
-                          fieldErrors.smtpPort && INPUT_ERROR_CLASS
-                        )}
-                      />
-                    </div>
-                  </div>
-                  {fieldErrors.smtpHost && (
+                  <Label htmlFor="sender-email">发件邮箱 *</Label>
+                  <Input
+                    ref={emailInputRef}
+                    id="sender-email"
+                    type="email"
+                    aria-required="true"
+                    aria-invalid={Boolean(fieldErrors.email)}
+                    aria-describedby={fieldErrors.email ? 'sender-email-error' : undefined}
+                    value={senderForm.email}
+                    onChange={(e) => handleSenderEmailChange(e.target.value)}
+                    placeholder="name@qq.com"
+                    className={cn('text-xs', fieldErrors.email && INPUT_ERROR_CLASS)}
+                  />
+                  {fieldErrors.email && (
                     <p
-                      id="sender-smtp-host-error"
+                      id="sender-email-error"
                       role="alert"
                       className="flex items-center gap-1.5 text-[11px] font-medium text-danger-foreground"
                     >
-                      <AlertTriangle
-                        className="h-3.5 w-3.5 shrink-0 text-danger"
-                        aria-hidden="true"
-                      />
-                      <span>{fieldErrors.smtpHost}</span>
-                    </p>
-                  )}
-                  {fieldErrors.smtpPort && (
-                    <p
-                      id="sender-smtp-port-error"
-                      role="alert"
-                      className="flex items-center gap-1.5 text-[11px] font-medium text-danger-foreground"
-                    >
-                      <AlertTriangle
-                        className="h-3.5 w-3.5 shrink-0 text-danger"
-                        aria-hidden="true"
-                      />
-                      <span>{fieldErrors.smtpPort}</span>
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger" aria-hidden="true" />
+                      <span>{fieldErrors.email}</span>
                     </p>
                   )}
                 </div>
 
-                {/* Security + Username */}
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label>加密方式</Label>
-                    <Select
-                      value={senderForm.smtpSecurity}
-                      onValueChange={(v) =>
-                        handleSenderSecurityChange(v as SmtpSecurity)
-                      }
-                    >
-                      <SelectTrigger className="text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="ssl">SSL/TLS (465)</SelectItem>
-                        <SelectItem value="starttls">STARTTLS (587)</SelectItem>
-                        <SelectItem value="none">无加密（仅测试）</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="sender-name">显示名称（可选）</Label>
+                  <Input
+                    id="sender-name"
+                    value={senderForm.displayName}
+                    onChange={(e) =>
+                      setSenderForm((prev) => ({
+                        ...prev,
+                        displayName: e.target.value,
+                      }))
+                    }
+                    placeholder="例如 林深"
+                    className="text-xs"
+                  />
+                </div>
 
+                <Separator className="bg-black/[0.06] dark:bg-white/[0.07]" />
+
+                <div className="space-y-3">
+                  {showSmtpPresetBanner && matchedSmtpPreset && (
+                    <Alert variant="default" className="py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-muted-foreground">
+                          已识别 {matchedSmtpPreset.label} 域名模板
+                        </span>
+                        <button
+                          type="button"
+                          onClick={applySenderDomainTemplate}
+                          className="shrink-0 text-xs font-medium text-cobalt underline-offset-4 hover:underline"
+                        >
+                          一键填入
+                        </button>
+                      </div>
+                    </Alert>
+                  )}
+
+                  {/* SMTP Host + Port */}
                   <div className="space-y-1.5">
-                    <Label htmlFor="smtp-username">SMTP 登录账号 *</Label>
-                    <Input
-                      ref={smtpUsernameInputRef}
-                      id="smtp-username"
-                      aria-required="true"
-                      aria-invalid={Boolean(fieldErrors.smtpUsername)}
-                      aria-describedby={
-                        fieldErrors.smtpUsername ? 'sender-smtp-username-error' : undefined
-                      }
-                      value={senderForm.smtpUsername}
-                      onChange={(e) => {
-                        setSenderForm((prev) => ({
-                          ...prev,
-                          smtpUsername: e.target.value,
-                        }))
-                        clearFieldErrors('smtpUsername')
-                        invalidateSmtpTest()
-                      }}
-                      placeholder="通常为发件邮箱"
-                      className={cn(
-                        'text-xs',
-                        fieldErrors.smtpUsername && INPUT_ERROR_CLASS
-                      )}
-                    />
-                    {fieldErrors.smtpUsername && (
+                    <div className="grid grid-cols-[1fr_84px] gap-2.5">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="smtp-host">SMTP 主机 *</Label>
+                        <Input
+                          ref={smtpHostInputRef}
+                          id="smtp-host"
+                          aria-required="true"
+                          aria-invalid={Boolean(fieldErrors.smtpHost)}
+                          aria-describedby={
+                            fieldErrors.smtpHost ? 'sender-smtp-host-error' : undefined
+                          }
+                          value={senderForm.smtpHost}
+                          onChange={(e) => {
+                            setSenderForm((prev) => ({
+                              ...prev,
+                              smtpHost: e.target.value,
+                            }))
+                            clearFieldErrors('smtpHost')
+                            invalidateSmtpTest()
+                          }}
+                          placeholder="smtp.qq.com"
+                          className={cn('text-xs', fieldErrors.smtpHost && INPUT_ERROR_CLASS)}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="smtp-port">端口 *</Label>
+                        <Input
+                          ref={smtpPortInputRef}
+                          id="smtp-port"
+                          inputMode="numeric"
+                          aria-required="true"
+                          aria-invalid={Boolean(fieldErrors.smtpPort)}
+                          aria-describedby={
+                            fieldErrors.smtpPort ? 'sender-smtp-port-error' : undefined
+                          }
+                          value={senderForm.smtpPort}
+                          onChange={(e) => {
+                            setSenderForm((prev) => ({
+                              ...prev,
+                              smtpPort: e.target.value,
+                            }))
+                            clearFieldErrors('smtpPort')
+                            invalidateSmtpTest()
+                          }}
+                          placeholder="465"
+                          className={cn(
+                            'tabular-nums text-xs',
+                            fieldErrors.smtpPort && INPUT_ERROR_CLASS
+                          )}
+                        />
+                      </div>
+                    </div>
+                    {fieldErrors.smtpHost && (
                       <p
-                        id="sender-smtp-username-error"
+                        id="sender-smtp-host-error"
                         role="alert"
                         className="flex items-center gap-1.5 text-[11px] font-medium text-danger-foreground"
                       >
@@ -950,215 +891,307 @@ export function SendersPanel({
                           className="h-3.5 w-3.5 shrink-0 text-danger"
                           aria-hidden="true"
                         />
-                        <span>{fieldErrors.smtpUsername}</span>
+                        <span>{fieldErrors.smtpHost}</span>
+                      </p>
+                    )}
+                    {fieldErrors.smtpPort && (
+                      <p
+                        id="sender-smtp-port-error"
+                        role="alert"
+                        className="flex items-center gap-1.5 text-[11px] font-medium text-danger-foreground"
+                      >
+                        <AlertTriangle
+                          className="h-3.5 w-3.5 shrink-0 text-danger"
+                          aria-hidden="true"
+                        />
+                        <span>{fieldErrors.smtpPort}</span>
                       </p>
                     )}
                   </div>
-                </div>
 
-                {/* SMTP Password / Auth Code */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label htmlFor="smtp-password">
-                      SMTP 密码 / 授权码 {senderForm.hasSmtpPassword ? '' : '*'}
-                    </Label>
-                    {senderForm.hasSmtpPassword && (
-                      <span className="inline-flex items-center gap-1 text-[11px] text-success-foreground">
-                        <KeyRound className="h-3 w-3" />
-                        已存入 Windows 凭据
-                      </span>
+                  {/* Security + Username */}
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label>加密方式</Label>
+                      <Select
+                        value={senderForm.smtpSecurity}
+                        onValueChange={(v) =>
+                          handleSenderSecurityChange(v as SmtpSecurity)
+                        }
+                      >
+                        <SelectTrigger className="text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="ssl">SSL/TLS (465)</SelectItem>
+                          <SelectItem value="starttls">STARTTLS (587)</SelectItem>
+                          <SelectItem value="none">无加密（仅测试）</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="smtp-username">SMTP 登录账号 *</Label>
+                      <Input
+                        ref={smtpUsernameInputRef}
+                        id="smtp-username"
+                        aria-required="true"
+                        aria-invalid={Boolean(fieldErrors.smtpUsername)}
+                        aria-describedby={
+                          fieldErrors.smtpUsername ? 'sender-smtp-username-error' : undefined
+                        }
+                        value={senderForm.smtpUsername}
+                        onChange={(e) => {
+                          setSenderForm((prev) => ({
+                            ...prev,
+                            smtpUsername: e.target.value,
+                          }))
+                          clearFieldErrors('smtpUsername')
+                          invalidateSmtpTest()
+                        }}
+                        placeholder="通常为发件邮箱"
+                        className={cn(
+                          'text-xs',
+                          fieldErrors.smtpUsername && INPUT_ERROR_CLASS
+                        )}
+                      />
+                      {fieldErrors.smtpUsername && (
+                        <p
+                          id="sender-smtp-username-error"
+                          role="alert"
+                          className="flex items-center gap-1.5 text-[11px] font-medium text-danger-foreground"
+                        >
+                          <AlertTriangle
+                            className="h-3.5 w-3.5 shrink-0 text-danger"
+                            aria-hidden="true"
+                          />
+                          <span>{fieldErrors.smtpUsername}</span>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* SMTP Password / Auth Code */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <Label htmlFor="smtp-password">
+                          SMTP 密码 / 授权码 {senderForm.hasSmtpPassword ? '' : '*'}
+                        </Label>
+                        {senderForm.hasSmtpPassword && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-success-foreground">
+                            <KeyRound className="h-3 w-3" />
+                            已存入 Windows 凭据
+                          </span>
+                        )}
+                      </div>
+                      <MailCredentialGuidePopover
+                        protocol="smtp"
+                        email={senderForm.email}
+                        open={smtpGuideOpen}
+                        onOpenChange={setSmtpGuideOpen}
+                        focusSignal={smtpGuideFocusSignal}
+                      />
+                    </div>
+                    <div className="relative">
+                      <Input
+                        ref={smtpPasswordInputRef}
+                        id="smtp-password"
+                        type={showSmtpPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        aria-required={
+                          !senderForm.hasSmtpPassword || needsPasswordAfterEndpointChange
+                            ? 'true'
+                            : undefined
+                        }
+                        aria-invalid={Boolean(fieldErrors.smtpPassword)}
+                        aria-describedby={
+                          fieldErrors.smtpPassword ? 'sender-smtp-password-error' : undefined
+                        }
+                        value={senderForm.newPassword}
+                        onChange={(e) => {
+                          setSenderForm((prev) => ({
+                            ...prev,
+                            newPassword: e.target.value,
+                          }))
+                          clearFieldErrors('smtpPassword')
+                          invalidateSmtpTest()
+                        }}
+                        placeholder={
+                          senderForm.hasSmtpPassword
+                            ? '已保存系统凭据，留空则保持不变'
+                            : '输入邮箱授权码或应用专用密码'
+                        }
+                        className={cn(
+                          'pr-8 text-xs',
+                          fieldErrors.smtpPassword && INPUT_ERROR_CLASS
+                        )}
+                      />
+                      <button
+                        type="button"
+                        aria-label={showSmtpPassword ? '隐藏密码' : '显示密码'}
+                        onClick={() => setShowSmtpPassword((v) => !v)}
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                      >
+                        {showSmtpPassword ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                    {fieldErrors.smtpPassword && (
+                      <p
+                        id="sender-smtp-password-error"
+                        role="alert"
+                        className="flex items-center gap-1.5 text-[11px] font-medium text-danger-foreground"
+                      >
+                        <AlertTriangle
+                          className="h-3.5 w-3.5 shrink-0 text-danger"
+                          aria-hidden="true"
+                        />
+                        <span>{fieldErrors.smtpPassword}</span>
+                      </p>
+                    )}
+                    <p className="text-[11px] text-muted-foreground">
+                      多数主流邮箱需填写授权码或应用专用密码，而非网页登录密码。
+                    </p>
+                    {needsPasswordAfterEndpointChange && (
+                      <Alert variant="warning">
+                        <AlertTriangle />
+                        <AlertDescription>
+                          已修改服务器、端口、加密方式或登录账号，请重新输入密码或授权码后再测试连接或保存。
+                        </AlertDescription>
+                      </Alert>
                     )}
                   </div>
-                  <div className="relative">
-                    <Input
-                      ref={smtpPasswordInputRef}
-                      id="smtp-password"
-                      type={showSmtpPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      aria-required={
-                        !senderForm.hasSmtpPassword || needsPasswordAfterEndpointChange
-                          ? 'true'
-                          : undefined
-                      }
-                      aria-invalid={Boolean(fieldErrors.smtpPassword)}
-                      aria-describedby={
-                        fieldErrors.smtpPassword ? 'sender-smtp-password-error' : undefined
-                      }
-                      value={senderForm.newPassword}
-                      onChange={(e) => {
-                        setSenderForm((prev) => ({
-                          ...prev,
-                          newPassword: e.target.value,
-                        }))
-                        clearFieldErrors('smtpPassword')
-                        invalidateSmtpTest()
-                      }}
-                      placeholder={
-                        senderForm.hasSmtpPassword
-                          ? '已保存系统凭据，留空则保持不变'
-                          : '输入邮箱授权码或应用专用密码'
-                      }
-                      className={cn(
-                        'pr-8 text-xs',
-                        fieldErrors.smtpPassword && INPUT_ERROR_CLASS
-                      )}
-                    />
-                    <button
+
+                  {/* Advanced Collapsible: Allow Invalid TLS */}
+                  <Collapsible
+                    open={senderAdvancedOpen}
+                    onOpenChange={setSenderAdvancedOpen}
+                  >
+                    <CollapsibleTrigger asChild>
+                      <button
+                        type="button"
+                        className="flex w-full items-center justify-between gap-2 rounded-md py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <ServerCog className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">高级选项</span>
+                          {senderForm.smtpAllowInvalidTls && (
+                            <Badge variant="warning" className="shrink-0">
+                              已忽略证书校验
+                            </Badge>
+                          )}
+                        </span>
+                        <ChevronRight
+                          className={cn(
+                            'h-3.5 w-3.5 shrink-0 transition-transform duration-150',
+                            senderAdvancedOpen && 'rotate-90'
+                          )}
+                        />
+                      </button>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <div className="mt-2 flex items-center justify-between gap-3 rounded-[8px] bg-zinc-50/90 px-3 py-2.5 dark:bg-white/[0.03]">
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-foreground">
+                            忽略自签名 TLS 证书
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-muted-foreground">
+                            仅自建测试 SMTP 时开启，连接公共邮局请保持关闭
+                          </div>
+                        </div>
+                        <Switch
+                          checked={senderForm.smtpAllowInvalidTls}
+                          onCheckedChange={(checked) => {
+                            setSenderForm((prev) => ({
+                              ...prev,
+                              smtpAllowInvalidTls: checked,
+                            }))
+                            invalidateSmtpTest()
+                          }}
+                        />
+                      </div>
+                    </CollapsibleContent>
+                  </Collapsible>
+
+                  {/* Test SMTP Connection Button & Inline Result */}
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <Button
                       type="button"
-                      aria-label={showSmtpPassword ? '隐藏密码' : '显示密码'}
-                      onClick={() => setShowSmtpPassword((v) => !v)}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                      variant="outline"
+                      size="sm"
+                      disabled={senderSmtpTesting || needsPasswordAfterEndpointChange}
+                      onClick={() => void runSheetSenderSmtpTest()}
                     >
-                      {showSmtpPassword ? (
-                        <EyeOff className="h-3.5 w-3.5" />
+                      {senderSmtpTesting ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
-                        <Eye className="h-3.5 w-3.5" />
+                        <ShieldCheck className="h-3.5 w-3.5 text-cobalt" />
                       )}
-                    </button>
+                      {senderSmtpTesting ? '正在连接…' : '测试 SMTP 连接'}
+                    </Button>
                   </div>
-                  {fieldErrors.smtpPassword && (
-                    <p
-                      id="sender-smtp-password-error"
-                      role="alert"
-                      className="flex items-center gap-1.5 text-[11px] font-medium text-danger-foreground"
-                    >
-                      <AlertTriangle
-                        className="h-3.5 w-3.5 shrink-0 text-danger"
-                        aria-hidden="true"
-                      />
-                      <span>{fieldErrors.smtpPassword}</span>
-                    </p>
-                  )}
-                  <p className="text-[11px] text-muted-foreground">
-                    QQ / 163 / Gmail 请填写邮箱授权码或应用专用密码。
-                  </p>
-                  {needsPasswordAfterEndpointChange && (
-                    <Alert variant="warning">
-                      <AlertTriangle />
-                      <AlertDescription>
-                        已修改服务器、端口、加密方式或登录账号，请重新输入密码或授权码后再测试连接或保存。
+
+                  {senderSmtpTestResult && !senderSmtpTestResult.ok && (
+                    <Alert variant="destructive">
+                      <XCircle />
+                      <AlertTitle className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span>
+                          认证连接失败
+                        </span>
+                        <span className="tabular-mono text-[11px] font-normal opacity-85">
+                          {senderSmtpTestResult.durationMs} ms
+                        </span>
+                        {senderSmtpTestResult.authMechanism && (
+                          <Badge
+                            variant="outline"
+                            className="tabular-mono"
+                          >
+                            {senderSmtpTestResult.authMechanism}
+                          </Badge>
+                        )}
+                      </AlertTitle>
+                      <AlertDescription className="break-words">
+                        {maskTextEmails(senderSmtpTestResult.message, privacyMode)}
+                        {isLikelyAuthFailureMessage(senderSmtpTestResult.message) && (
+                          <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-current/15 pt-2 text-xs">
+                            <span>
+                              疑似账号或授权码认证失败，请确认填写的是{senderGuideMatch.matched
+                                ? senderGuideMatch.guide.label + senderGuideMatch.guide.credentialTerm
+                                : '邮箱授权码/应用专用密码'}而非登录密码。
+                            </span>
+                            <Button type="button" variant="outline" size="sm" onClick={openSmtpCredentialGuide}>
+                              <HelpCircle className="size-3.5" />
+                              查看{senderGuideMatch.matched ? senderGuideMatch.guide.label : '授权码'}获取步骤
+                            </Button>
+                          </div>
+                        )}
                       </AlertDescription>
                     </Alert>
                   )}
                 </div>
 
-                {/* Advanced Collapsible: Allow Invalid TLS */}
-                <Collapsible
-                  open={senderAdvancedOpen}
-                  onOpenChange={setSenderAdvancedOpen}
-                >
-                  <CollapsibleTrigger asChild>
-                    <button
-                      type="button"
-                      className="flex w-full items-center justify-between gap-2 rounded-md py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                    >
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <ServerCog className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate">高级选项</span>
-                        {senderForm.smtpAllowInvalidTls && (
-                          <Badge variant="warning" className="shrink-0">
-                            已忽略证书校验
-                          </Badge>
-                        )}
-                      </span>
-                      <ChevronRight
-                        className={cn(
-                          'h-3.5 w-3.5 shrink-0 transition-transform duration-150',
-                          senderAdvancedOpen && 'rotate-90'
-                        )}
-                      />
-                    </button>
-                  </CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <div className="mt-2 flex items-center justify-between gap-3 rounded-[8px] bg-zinc-50/90 px-3 py-2.5 dark:bg-white/[0.03]">
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-foreground">
-                          忽略自签名 TLS 证书
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-muted-foreground">
-                          仅自建测试 SMTP 时开启，连接公共邮局请保持关闭
-                        </div>
-                      </div>
-                      <Switch
-                        checked={senderForm.smtpAllowInvalidTls}
-                        onCheckedChange={(checked) => {
-                          setSenderForm((prev) => ({
-                            ...prev,
-                            smtpAllowInvalidTls: checked,
-                          }))
-                          invalidateSmtpTest()
-                        }}
-                      />
+                <Separator />
+
+                <div className="flex items-center justify-between gap-3 py-0.5">
+                  <div>
+                    <div className="text-xs font-medium text-foreground">设为默认发件人</div>
+                    <div className="mt-0.5 text-[11px] text-muted-foreground">
+                      新建邮件时将自动预选此发件人
                     </div>
-                  </CollapsibleContent>
-                </Collapsible>
-
-                {/* Test SMTP Connection Button & Inline Result */}
-                <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={senderSmtpTesting || needsPasswordAfterEndpointChange}
-                    onClick={() => void runSheetSenderSmtpTest()}
-                  >
-                    {senderSmtpTesting ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <ShieldCheck className="h-3.5 w-3.5 text-cobalt" />
-                    )}
-                    {senderSmtpTesting ? '正在连接…' : '测试 SMTP 连接'}
-                  </Button>
-                  <span className="text-[11px] text-muted-foreground">
-                    保存前可直接验证连接
-                  </span>
-                </div>
-
-                {senderSmtpTestResult && (
-                  <Alert
-                    variant={senderSmtpTestResult.ok ? 'success' : 'destructive'}
-                  >
-                    {senderSmtpTestResult.ok ? <CheckCircle2 /> : <XCircle />}
-                    <AlertTitle className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span>
-                        {senderSmtpTestResult.ok ? '认证连接成功' : '认证连接失败'}
-                      </span>
-                      <span className="tabular-mono text-[11px] font-normal opacity-85">
-                        {senderSmtpTestResult.durationMs} ms
-                      </span>
-                      {senderSmtpTestResult.authMechanism && (
-                        <Badge
-                          variant={senderSmtpTestResult.ok ? 'success' : 'outline'}
-                          className="tabular-mono"
-                        >
-                          {senderSmtpTestResult.authMechanism}
-                        </Badge>
-                      )}
-                    </AlertTitle>
-                    <AlertDescription className="break-words">
-                      {maskTextEmails(senderSmtpTestResult.message, privacyMode)}
-                    </AlertDescription>
-                  </Alert>
-                )}
-              </div>
-
-              <Separator />
-
-              <div className="flex items-center justify-between gap-3 py-0.5">
-                <div>
-                  <div className="text-xs font-medium text-foreground">设为默认发件人</div>
-                  <div className="mt-0.5 text-[11px] text-muted-foreground">
-                    新建邮件时将自动预选此发件人
                   </div>
+                  <Switch
+                    checked={senderForm.isDefault}
+                    onCheckedChange={(checked) =>
+                      setSenderForm((prev) => ({ ...prev, isDefault: checked }))
+                    }
+                  />
                 </div>
-                <Switch
-                  checked={senderForm.isDefault}
-                  onCheckedChange={(checked) =>
-                    setSenderForm((prev) => ({ ...prev, isDefault: checked }))
-                  }
-                />
               </div>
-            </div>
+            </ScrollArea>
 
             <SheetFooter>
               <Button
@@ -1169,6 +1202,8 @@ export function SendersPanel({
                 onClick={() => {
                   setFieldErrors({})
                   invalidateSmtpTest()
+                  setSmtpGuideOpen(false)
+                  setSmtpGuideFocusSignal(0)
                   setSenderSheetOpen(false)
                 }}
               >

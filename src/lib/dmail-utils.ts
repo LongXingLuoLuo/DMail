@@ -496,6 +496,42 @@ const DOMAIN_IMAP_PRESETS: Record<string, ImapPreset> = {
     port: 993,
     security: 'ssl',
   },
+  'yeah.net': {
+    provider: '网易 Yeah 邮箱',
+    host: 'imap.yeah.net',
+    port: 993,
+    security: 'ssl',
+  },
+  'live.com': {
+    provider: 'Outlook / Microsoft 365',
+    host: 'outlook.office365.com',
+    port: 993,
+    security: 'ssl',
+  },
+  'sina.com': {
+    provider: '新浪邮箱',
+    host: 'imap.sina.com',
+    port: 993,
+    security: 'ssl',
+  },
+  'sina.cn': {
+    provider: '新浪邮箱',
+    host: 'imap.sina.com',
+    port: 993,
+    security: 'ssl',
+  },
+  'icloud.com': {
+    provider: 'iCloud 邮箱',
+    host: 'imap.mail.me.com',
+    port: 993,
+    security: 'ssl',
+  },
+  'me.com': {
+    provider: 'iCloud 邮箱',
+    host: 'imap.mail.me.com',
+    port: 993,
+    security: 'ssl',
+  },
 }
 
 export function getImapPresetForEmail(email: string): ImapPreset | null {

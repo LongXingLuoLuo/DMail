@@ -1,3 +1,5 @@
+import { MailCredentialGuidePopover } from '@/components/MailCredentialGuide'
+import { getMailProviderGuideForEmail, isLikelyAuthFailureMessage } from '@/lib/mail-provider-guides'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -13,6 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import {
   Sheet,
@@ -42,11 +45,11 @@ import type {
 } from '@/types/dmail'
 import {
   AlertTriangle,
-  CheckCircle2,
   Eye,
   EyeOff,
   KeyRound,
   Loader2,
+  HelpCircle,
   ShieldCheck,
   Sparkles,
   XCircle
@@ -120,7 +123,7 @@ interface RecipientEditorSheetProps {
   prefillLabel?: string
   forceEnableImap?: boolean
   onSaveRecipient: (input: RecipientInput) => Promise<boolean>
-  onTestImap: (input: ImapTestInput) => Promise<ImapTestResult | null>
+  onTestImap: (input: ImapTestInput, options?: { silentErrorToast?: boolean }) => Promise<ImapTestResult | null>
 }
 
 export function RecipientEditorSheet({
@@ -152,6 +155,15 @@ export function RecipientEditorSheet({
     hasImapPassword: false,
     newPassword: '',
   })
+  const [imapGuideFocusSignal, setImapGuideFocusSignal] = React.useState(0)
+  const [imapGuideOpen, setImapGuideOpen] = React.useState(false)
+  const recipientGuideMatch = getMailProviderGuideForEmail(recipientForm.email)
+
+  function openImapCredentialGuide() {
+    setImapGuideOpen(true)
+    setImapGuideFocusSignal((prev) => prev + 1)
+  }
+
   const [imapTesting, setImapTesting] = React.useState(false)
   const [imapTestResult, setImapTestResult] = React.useState<ImapTestResult | null>(
     null
@@ -165,6 +177,8 @@ export function RecipientEditorSheet({
   }, [])
 
   React.useEffect(() => {
+    setImapGuideOpen(false)
+    setImapGuideFocusSignal(0)
     setFieldErrors({})
     invalidFieldToFocus.current = undefined
     if (!open) return
@@ -247,6 +261,7 @@ export function RecipientEditorSheet({
   }
 
   const handleToggleImapInSheet = (enabled: boolean) => {
+    if (!enabled) setImapGuideOpen(false)
     if (!enabled) clearFieldErrors('imapHost', 'imapPort', 'imapUsername', 'imapPassword')
     setRecipientForm((prev) => {
       if (!enabled) return { ...prev, imapEnabled: false }
@@ -294,7 +309,7 @@ export function RecipientEditorSheet({
         security: recipientForm.imapSecurity,
         username: recipientForm.imapUsername.trim(),
         password: recipientForm.newPassword.trim() || undefined,
-      })
+      }, { silentErrorToast: true })
       if (imapTestReqIdRef.current !== reqId) return
       if (res) {
         setImapTestResult(res)
@@ -388,256 +403,287 @@ export function RecipientEditorSheet({
           onSubmit={(e) => void handleRecipientSubmit(e)}
           className="flex min-h-0 flex-1 flex-col"
         >
-          <div className="space-y-3.5 overflow-y-auto px-5 py-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="rec-email">收件邮箱 *</Label>
-              <Input
-                id={fieldIds.email}
-                type="email"
-                aria-required="true"
-                {...fieldErrorProps('email')}
-                value={recipientForm.email}
-                onChange={(e) => handleRecipientEmailChange(e.target.value)}
-                placeholder="例如 chen.ming@qq.com"
-                className={cn('text-xs', fieldErrors.email && fieldErrorClass)}
-              />
-              <FieldError id={getErrorId('email')} message={fieldErrors.email} />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="rec-label">备注名称（可选）</Label>
-              <Input
-                id="rec-label"
-                value={recipientForm.label}
-                onChange={(e) =>
-                  setRecipientForm((prev) => ({ ...prev, label: e.target.value }))
-                }
-                placeholder="例如 陈明 · 外部合作方"
-                className="text-xs"
-              />
-            </div>
-
-            <Separator />
-
-            {/* IMAP Tracking Toggle */}
-            <div className="flex items-center justify-between gap-3 py-0.5">
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-semibold text-foreground">
-                  启用 IMAP 实到时间追踪
-                </div>
-                <div className="mt-0.5 text-[11px] text-muted-foreground">
-                  发信完成后自动读取目标邮箱服务器收件时间（秒级）
-                </div>
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="space-y-3.5 px-5 py-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="rec-email">收件邮箱 *</Label>
+                <Input
+                  id={fieldIds.email}
+                  type="email"
+                  aria-required="true"
+                  {...fieldErrorProps('email')}
+                  value={recipientForm.email}
+                  onChange={(e) => handleRecipientEmailChange(e.target.value)}
+                  placeholder="例如 chen.ming@qq.com"
+                  className={cn('text-xs', fieldErrors.email && fieldErrorClass)}
+                />
+                <FieldError id={getErrorId('email')} message={fieldErrors.email} />
               </div>
-              <Switch
-                checked={recipientForm.imapEnabled}
-                onCheckedChange={handleToggleImapInSheet}
-              />
-            </div>
 
-            <Collapsible open={recipientForm.imapEnabled}>
-              <CollapsibleContent>
-                <div className="space-y-3 pt-1">
-                  {matchedPreset && (
-                    <Alert variant="info" className="py-2">
-                      <Sparkles />
+              <div className="space-y-1.5">
+                <Label htmlFor="rec-label">备注名称（可选）</Label>
+                <Input
+                  id="rec-label"
+                  value={recipientForm.label}
+                  onChange={(e) =>
+                    setRecipientForm((prev) => ({ ...prev, label: e.target.value }))
+                  }
+                  placeholder="例如 陈明 · 外部合作方"
+                  className="text-xs"
+                />
+              </div>
+
+              <Separator />
+
+              {/* IMAP Tracking Toggle */}
+              <div className="flex items-center justify-between gap-3 py-0.5">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-foreground">
+                    启用 IMAP 实到时间追踪
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    发信完成后自动读取目标邮箱服务器收件时间（秒级）
+                  </div>
+                </div>
+                <Switch
+                  checked={recipientForm.imapEnabled}
+                  onCheckedChange={handleToggleImapInSheet}
+                />
+              </div>
+
+              <Collapsible open={recipientForm.imapEnabled}>
+                <CollapsibleContent>
+                  <div className="space-y-3 pt-1">
+                    {matchedPreset && (
+                      <Alert variant="info" className="py-2">
+                        <Sparkles />
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs">
+                            已识别 {matchedPreset.provider} 域名模板
+                          </span>
+                          <button
+                            type="button"
+                            onClick={applyDomainTemplate}
+                            className="shrink-0 text-xs font-medium text-info-foreground underline-offset-4 hover:underline"
+                          >
+                            一键填入
+                          </button>
+                        </div>
+                      </Alert>
+                    )}
+
+                    <div className="grid grid-cols-[1fr_84px] gap-2.5">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="imap-host">IMAP 服务器 *</Label>
+                        <Input
+                          id={fieldIds.imapHost}
+                          aria-required="true"
+                          {...fieldErrorProps('imapHost')}
+                          value={recipientForm.imapHost}
+                          onChange={(e) => {
+                            clearFieldErrors('imapHost')
+                            setRecipientForm((prev) => ({
+                              ...prev,
+                              imapHost: e.target.value,
+                            }))
+                            invalidateImapTest()
+                          }}
+                          placeholder="imap.qq.com"
+                          className={cn('text-xs', fieldErrors.imapHost && fieldErrorClass)}
+                        />
+                        <FieldError id={getErrorId('imapHost')} message={fieldErrors.imapHost} />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="imap-port">端口 *</Label>
+                        <Input
+                          id={fieldIds.imapPort}
+                          aria-required="true"
+                          {...fieldErrorProps('imapPort')}
+                          inputMode="numeric"
+                          value={recipientForm.imapPort}
+                          onChange={(e) => {
+                            clearFieldErrors('imapPort')
+                            setRecipientForm((prev) => ({
+                              ...prev,
+                              imapPort: e.target.value,
+                            }))
+                            invalidateImapTest()
+                          }}
+                          placeholder="993"
+                          className={cn('tabular-nums text-xs', fieldErrors.imapPort && fieldErrorClass)}
+                        />
+                        <FieldError id={getErrorId('imapPort')} message={fieldErrors.imapPort} />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label>加密方式</Label>
+                        <Select
+                          value={recipientForm.imapSecurity}
+                          onValueChange={(v) => {
+                            const sec = v as ImapSecurity
+                            clearFieldErrors('imapPort')
+                            setRecipientForm((prev) => ({
+                              ...prev,
+                              imapSecurity: sec,
+                              imapPort: sec === 'ssl' ? '993' : '143',
+                            }))
+                            invalidateImapTest()
+                          }}
+                        >
+                          <SelectTrigger className="text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="ssl">SSL/TLS (推荐)</SelectItem>
+                            <SelectItem value="starttls">STARTTLS</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label htmlFor="imap-user">IMAP 登录账号 *</Label>
+                        <Input
+                          id={fieldIds.imapUsername}
+                          aria-required="true"
+                          {...fieldErrorProps('imapUsername')}
+                          value={recipientForm.imapUsername}
+                          onChange={(e) => {
+                            clearFieldErrors('imapUsername')
+                            setRecipientForm((prev) => ({
+                              ...prev,
+                              imapUsername: e.target.value,
+                            }))
+                            invalidateImapTest()
+                          }}
+                          placeholder="通常为收件邮箱"
+                          className={cn('text-xs', fieldErrors.imapUsername && fieldErrorClass)}
+                        />
+                        <FieldError id={getErrorId('imapUsername')} message={fieldErrors.imapUsername} />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs">
-                          已识别 {matchedPreset.provider} 域名模板
-                        </span>
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <Label htmlFor="imap-password">
+                            独立密码 / 授权码 {recipientForm.hasImapPassword ? '' : '*'}
+                          </Label>
+                          {recipientForm.hasImapPassword && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-success-foreground">
+                              <KeyRound className="h-3 w-3" />
+                              已存入 Windows 凭据
+                            </span>
+                          )}
+                        </div>
+                        <MailCredentialGuidePopover
+                          protocol="imap"
+                          email={recipientForm.email}
+                          open={imapGuideOpen}
+                          onOpenChange={setImapGuideOpen}
+                          focusSignal={imapGuideFocusSignal}
+                        />
+                      </div>
+                      <div className="relative">
+                        <Input
+                          id={fieldIds.imapPassword}
+                          aria-required={!recipientForm.hasImapPassword}
+                          {...fieldErrorProps('imapPassword')}
+                          type={showImapPassword ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          value={recipientForm.newPassword}
+                          onChange={(e) => {
+                            clearFieldErrors('imapPassword')
+                            setRecipientForm((prev) => ({
+                              ...prev,
+                              newPassword: e.target.value,
+                            }))
+                            invalidateImapTest()
+                          }}
+                          placeholder={
+                            recipientForm.hasImapPassword
+                              ? '已安全保存，留空则保持原密码不变'
+                              : '输入 IMAP 授权码或应用专用密码'
+                          }
+                          className={cn('pr-8 text-xs', fieldErrors.imapPassword && fieldErrorClass)}
+                        />
                         <button
                           type="button"
-                          onClick={applyDomainTemplate}
-                          className="shrink-0 text-xs font-medium text-info-foreground underline-offset-4 hover:underline"
+                          aria-label={showImapPassword ? '隐藏密码' : '显示密码'}
+                          onClick={() => setShowImapPassword((v) => !v)}
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
                         >
-                          一键填入
+                          {showImapPassword ? (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
                         </button>
                       </div>
-                    </Alert>
-                  )}
-
-                  <div className="grid grid-cols-[1fr_84px] gap-2.5">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="imap-host">IMAP 服务器 *</Label>
-                      <Input
-                        id={fieldIds.imapHost}
-                        aria-required="true"
-                        {...fieldErrorProps('imapHost')}
-                        value={recipientForm.imapHost}
-                        onChange={(e) => {
-                          clearFieldErrors('imapHost')
-                          setRecipientForm((prev) => ({
-                            ...prev,
-                            imapHost: e.target.value,
-                          }))
-                          invalidateImapTest()
-                        }}
-                        placeholder="imap.qq.com"
-                        className={cn('text-xs', fieldErrors.imapHost && fieldErrorClass)}
-                      />
-                      <FieldError id={getErrorId('imapHost')} message={fieldErrors.imapHost} />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="imap-port">端口 *</Label>
-                      <Input
-                        id={fieldIds.imapPort}
-                        aria-required="true"
-                        {...fieldErrorProps('imapPort')}
-                        inputMode="numeric"
-                        value={recipientForm.imapPort}
-                        onChange={(e) => {
-                          clearFieldErrors('imapPort')
-                          setRecipientForm((prev) => ({
-                            ...prev,
-                            imapPort: e.target.value,
-                          }))
-                          invalidateImapTest()
-                        }}
-                        placeholder="993"
-                        className={cn('tabular-nums text-xs', fieldErrors.imapPort && fieldErrorClass)}
-                      />
-                      <FieldError id={getErrorId('imapPort')} message={fieldErrors.imapPort} />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <Label>加密方式</Label>
-                      <Select
-                        value={recipientForm.imapSecurity}
-                        onValueChange={(v) => {
-                          const sec = v as ImapSecurity
-                          clearFieldErrors('imapPort')
-                          setRecipientForm((prev) => ({
-                            ...prev,
-                            imapSecurity: sec,
-                            imapPort: sec === 'ssl' ? '993' : '143',
-                          }))
-                          invalidateImapTest()
-                        }}
-                      >
-                        <SelectTrigger className="text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="ssl">SSL/TLS (推荐)</SelectItem>
-                          <SelectItem value="starttls">STARTTLS</SelectItem>
-                        </SelectContent>
-                      </Select>
+                      <FieldError id={getErrorId('imapPassword')} message={fieldErrors.imapPassword} />
+                      <p className="text-[11px] text-muted-foreground">
+                        编辑时不回显明文密码，仅在输入新密码时覆盖更新系统凭据。
+                      </p>
                     </div>
 
-                    <div className="space-y-1.5">
-                      <Label htmlFor="imap-user">IMAP 登录账号 *</Label>
-                      <Input
-                        id={fieldIds.imapUsername}
-                        aria-required="true"
-                        {...fieldErrorProps('imapUsername')}
-                        value={recipientForm.imapUsername}
-                        onChange={(e) => {
-                          clearFieldErrors('imapUsername')
-                          setRecipientForm((prev) => ({
-                            ...prev,
-                            imapUsername: e.target.value,
-                          }))
-                          invalidateImapTest()
-                        }}
-                        placeholder="通常为收件邮箱"
-                        className={cn('text-xs', fieldErrors.imapUsername && fieldErrorClass)}
-                      />
-                      <FieldError id={getErrorId('imapUsername')} message={fieldErrors.imapUsername} />
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <Label htmlFor="imap-password">
-                        独立密码 / 授权码 {recipientForm.hasImapPassword ? '' : '*'}
-                      </Label>
-                      {recipientForm.hasImapPassword && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-success-foreground">
-                          <KeyRound className="h-3 w-3" />
-                          已存入 Windows 凭据
-                        </span>
-                      )}
-                    </div>
-                    <div className="relative">
-                      <Input
-                        id={fieldIds.imapPassword}
-                        aria-required={!recipientForm.hasImapPassword}
-                        {...fieldErrorProps('imapPassword')}
-                        type={showImapPassword ? 'text' : 'password'}
-                        autoComplete="new-password"
-                        value={recipientForm.newPassword}
-                        onChange={(e) => {
-                          clearFieldErrors('imapPassword')
-                          setRecipientForm((prev) => ({
-                            ...prev,
-                            newPassword: e.target.value,
-                          }))
-                          invalidateImapTest()
-                        }}
-                        placeholder={
-                          recipientForm.hasImapPassword
-                            ? '已安全保存，留空则保持原密码不变'
-                            : '输入 IMAP 授权码或应用专用密码'
-                        }
-                        className={cn('pr-8 text-xs', fieldErrors.imapPassword && fieldErrorClass)}
-                      />
-                      <button
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <Button
                         type="button"
-                        aria-label={showImapPassword ? '隐藏密码' : '显示密码'}
-                        onClick={() => setShowImapPassword((v) => !v)}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                        variant="outline"
+                        size="sm"
+                        disabled={imapTesting}
+                        onClick={() => void runSheetImapTest()}
                       >
-                        {showImapPassword ? (
-                          <EyeOff className="h-3.5 w-3.5" />
+                        {imapTesting ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
-                          <Eye className="h-3.5 w-3.5" />
+                          <ShieldCheck className="h-3.5 w-3.5 text-cobalt" />
                         )}
-                      </button>
+                        {imapTesting ? '正在连接…' : '测试 IMAP 连接'}
+                      </Button>
                     </div>
-                    <FieldError id={getErrorId('imapPassword')} message={fieldErrors.imapPassword} />
-                    <p className="text-[11px] text-muted-foreground">
-                      编辑时不回显明文密码，仅在输入新密码时覆盖更新系统凭据。
-                    </p>
-                  </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={imapTesting}
-                      onClick={() => void runSheetImapTest()}
-                    >
-                      {imapTesting ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <ShieldCheck className="h-3.5 w-3.5 text-cobalt" />
-                      )}
-                      {imapTesting ? '正在连接…' : '测试 IMAP 连接'}
-                    </Button>
-                  </div>
-
-                  {imapTestResult && (
-                    <Alert variant={imapTestResult.ok ? 'success' : 'destructive'}>
-                      {imapTestResult.ok ? <CheckCircle2 /> : <XCircle />}
-                      <AlertDescription className="space-y-0.5">
-                        <div className="break-words">
-                          {maskTextEmails(imapTestResult.message, privacyMode)}（{imapTestResult.durationMs} ms）
-                        </div>
-                        {imapTestResult.mailboxes.length > 0 && (
-                          <div className="truncate tabular-mono text-[11px] opacity-85">
-                            可见目录：{imapTestResult.mailboxes.slice(0, 6).join(', ')}
+                    {imapTestResult && !imapTestResult.ok && (
+                      <Alert variant="destructive">
+                        <XCircle />
+                        <AlertDescription className="space-y-0.5">
+                          <div className="break-words">
+                            {maskTextEmails(imapTestResult.message, privacyMode)}（{imapTestResult.durationMs} ms）
                           </div>
-                        )}
-                      </AlertDescription>
-                    </Alert>
-                  )}
-                </div>
-              </CollapsibleContent>
-            </Collapsible>
-          </div>
+                          {imapTestResult.mailboxes.length > 0 && (
+                            <div className="truncate tabular-mono text-[11px] opacity-85">
+                              可见目录：{imapTestResult.mailboxes.slice(0, 6).join(', ')}
+                            </div>
+                          )}
+                          {isLikelyAuthFailureMessage(imapTestResult.message) && (
+                            <div className="mt-2 border-t border-current/15 pt-2 text-xs">
+                              <p>
+                                疑似 IMAP 账号或授权码认证失败，请确认已开启 IMAP 服务并填写
+                                {recipientGuideMatch.matched
+                                  ? recipientGuideMatch.guide.label + recipientGuideMatch.guide.credentialTerm
+                                  : '授权码/应用专用密码'}。
+                              </p>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="mt-1 h-6 gap-1 px-1 text-xs"
+                                onClick={openImapCredentialGuide}
+                              >
+                                <HelpCircle className="size-3" />
+                                查看{recipientGuideMatch.matched ? recipientGuideMatch.guide.label : '授权码'}获取步骤
+                              </Button>
+                            </div>
+                          )}
+                        </AlertDescription>
+                      </Alert>
+                    )}
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
+            </div>
+          </ScrollArea>
 
           <SheetFooter>
             <Button

@@ -1320,7 +1320,8 @@ function AppContent() {
   }
 
   const handleTestImap = async (
-    input: ImapTestInput
+    input: ImapTestInput,
+    options?: { silentErrorToast?: boolean }
   ): Promise<ImapTestResult | null> => {
     try {
       const result = await testImapConnection(input)
@@ -1329,11 +1330,19 @@ function AppContent() {
         toast.success(`IMAP 连接测试通过 (${result.durationMs} ms)`, {
           description: maskedMessage,
         })
-      } else {
+      } else if (!options?.silentErrorToast) {
         toast.error('IMAP 连接测试失败', { description: maskedMessage })
       }
       return result
     } catch (err) {
+      if (options?.silentErrorToast) {
+        return {
+          ok: false,
+          message: extractErrorMessage(err, 'IMAP 连接测试失败'),
+          durationMs: 0,
+          mailboxes: [],
+        }
+      }
       toast.error('IMAP 连接测试失败', {
         description: maskTextEmails(extractErrorMessage(err), isPrivacyModeEnabled()),
       })
