@@ -546,25 +546,7 @@ export function DraftsWorkbench({
                     </div>
 
                     {/* Email Body — Direct Reading Flow without redundant heading */}
-                    <section className="group/body relative mt-6">
-                      {selectedDraft.body && (
-                        <div className="absolute right-0 top-0 opacity-0 transition-opacity hover:opacity-100 group-hover/body:opacity-100 focus-within:opacity-100">
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                className="h-7 w-7 text-zinc-400 hover:text-foreground"
-                                aria-label="复制邮件正文"
-                                onClick={() => void copyText(selectedDraft.body, '邮件正文', 'body')}
-                              >
-                                <Copy className="h-3.5 w-3.5" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>复制邮件正文</TooltipContent>
-                          </Tooltip>
-                        </div>
-                      )}
+                    <section className="mt-6">
                       <div
                         className={cn(
                           'select-text whitespace-pre-wrap break-words text-[14px] leading-[1.75] text-foreground/95',
@@ -578,13 +560,27 @@ export function DraftsWorkbench({
                         )}
                       </div>
                       {selectedDraft.body && (
-                        <div className="mt-3 flex justify-end">
+                        <div className="mt-3 flex items-center justify-end gap-3">
                           <span
                             className="select-none tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500"
                             title="正文字符数（不含换行）"
                           >
                             {countBodyChars(selectedDraft.body)} 字
                           </span>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                className="h-6 w-6 text-zinc-400 hover:text-foreground dark:text-zinc-500"
+                                aria-label="复制邮件正文"
+                                onClick={() => void copyText(selectedDraft.body, '邮件正文', 'body')}
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>复制邮件正文</TooltipContent>
+                          </Tooltip>
                         </div>
                       )}
                     </section>
