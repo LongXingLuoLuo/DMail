@@ -899,7 +899,7 @@ dependencies = [
 
 [[package]]
 name = "dmail"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -931,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "dmail-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -948,7 +948,7 @@ dependencies = [
 
 [[package]]
 name = "dmail-imap-viewer"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "dmail-core",
