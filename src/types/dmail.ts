@@ -39,6 +39,7 @@ export type ImapTrackStatus =
   | 'error'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
+export type ThemePalette = 'default' | 'warm' | 'sage' | 'slate'
 
 export interface SenderRecord {
   id: string
@@ -258,6 +259,7 @@ export interface QuickTimePresetsConfig {
 
 export interface AppSettings {
   theme: ThemeMode
+  themePalette: ThemePalette
   autoStartEnabled: boolean
   closeToTray: boolean
   alwaysMinimizeToTray: boolean

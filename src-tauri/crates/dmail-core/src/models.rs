@@ -14,6 +14,16 @@ model_enum!(ThemeMode { System, Light, Dark });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum ThemePalette {
+    #[default]
+    Default,
+    Warm,
+    Sage,
+    Slate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum SmtpSecurity { #[default] Ssl, Starttls, None }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,6 +269,7 @@ fn valid_preset_time(value: &str) -> bool {
 pub struct AppSettings {
     pub quick_time_presets: QuickTimePresetsConfig,
     pub theme: ThemeMode,
+    pub theme_palette: ThemePalette,
     pub auto_purge_attachments_enabled: bool,
     pub auto_purge_attachments_days: u16,
     pub close_to_tray: bool,
@@ -276,12 +287,32 @@ pub struct AppSettings {
 }
 impl Default for AppSettings {
     fn default() -> Self {
-        Self { quick_time_presets: QuickTimePresetsConfig::default(), theme: ThemeMode::System, auto_purge_attachments_enabled: false, auto_purge_attachments_days: 90, close_to_tray: true, auto_start_enabled: false, always_minimize_to_tray: false, smtp_preconnect_enabled: true, smtp_preconnect_lead_seconds: 3, wake_lock_enabled: true, desktop_notifications: true, missed_grace_seconds: 5, auto_check_updates: true, image_compress_enabled: true, image_max_dimension: 1920, image_quality: 78 }
+        Self { quick_time_presets: QuickTimePresetsConfig::default(), theme: ThemeMode::System, theme_palette: ThemePalette::Default, auto_purge_attachments_enabled: false, auto_purge_attachments_days: 90, close_to_tray: true, auto_start_enabled: false, always_minimize_to_tray: false, smtp_preconnect_enabled: true, smtp_preconnect_lead_seconds: 3, wake_lock_enabled: true, desktop_notifications: true, missed_grace_seconds: 5, auto_check_updates: true, image_compress_enabled: true, image_max_dimension: 1920, image_quality: 78 }
     }
 }
 #[cfg(test)]
 mod settings_tests {
-    use super::{AppSettings, QuickTimePresetsConfig};
+    use super::{AppSettings, QuickTimePresetsConfig, ThemePalette};
+
+    #[test]
+    fn legacy_settings_default_to_original_palette() {
+        let settings: AppSettings = serde_json::from_str(r#"{"theme":"system"}"#).unwrap();
+        assert_eq!(settings.theme_palette, ThemePalette::Default);
+    }
+
+    #[test]
+    fn theme_palette_round_trips() {
+        for (name, palette) in [
+            ("default", ThemePalette::Default),
+            ("warm", ThemePalette::Warm),
+            ("sage", ThemePalette::Sage),
+            ("slate", ThemePalette::Slate),
+        ] {
+            let settings: AppSettings = serde_json::from_value(serde_json::json!({"themePalette": name})).unwrap();
+            assert_eq!(settings.theme_palette, palette);
+            assert_eq!(serde_json::to_value(settings).unwrap()["themePalette"], name);
+        }
+    }
     use serde_json::json;
 
     #[test]

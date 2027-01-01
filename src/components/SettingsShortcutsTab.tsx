@@ -127,7 +127,7 @@ function KeyCombo({ segments }: { segments: KeySegment[] }) {
         seg.kind === 'key' ? (
           <kbd
             key={idx}
-            className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-[5px] border border-border/80 bg-surface px-1.5 font-mono text-[11px] font-medium leading-none text-foreground/85 shadow-[0_1px_0_rgba(0,0,0,0.04)] dark:border-white/[0.1] dark:bg-zinc-800 dark:text-zinc-200 dark:shadow-[0_1px_0_rgba(0,0,0,0.28)]"
+            className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-[5px] border border-border bg-surface-elevated px-1.5 font-mono text-[11px] font-medium leading-none text-foreground/85 shadow-[0_1px_0_rgba(0,0,0,0.04)] dark:shadow-[0_1px_0_rgba(0,0,0,0.28)]"
           >
             {seg.label}
           </kbd>
@@ -154,7 +154,7 @@ export function SettingsShortcutsTab() {
             {group.title}
           </h3>
 
-          <div className="rounded-xl bg-zinc-100/75 px-4 py-1.5 dark:bg-zinc-900/70">
+          <div className="rounded-xl bg-muted/70 px-4 py-1.5">
             {group.items.map((item) => (
               <div
                 key={item.id}

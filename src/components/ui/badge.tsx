@@ -9,9 +9,9 @@ const badgeVariants = cva(
       variant: {
         default: 'bg-primary text-primary-foreground',
         secondary:
-          'bg-[#F4F4F5] text-[#71717A] dark:bg-zinc-800/80 dark:text-zinc-400',
+          'bg-muted text-[#71717A]',
         outline:
-          'border-black/[0.06] bg-transparent text-[#71717A] dark:border-white/[0.08] dark:text-zinc-400',
+          'border-border/70 bg-transparent text-[#71717A]',
         cobalt:
           'bg-blue-50/90 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300',
         info: 'bg-blue-50/90 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300',
@@ -24,7 +24,7 @@ const badgeVariants = cva(
         destructive:
           'bg-red-50/90 text-red-600 dark:bg-red-500/15 dark:text-red-300',
         neutral:
-          'bg-[#F4F4F5] text-[#71717A] dark:bg-zinc-800/80 dark:text-zinc-400',
+          'bg-muted text-[#71717A]',
       },
     },
     defaultVariants: {

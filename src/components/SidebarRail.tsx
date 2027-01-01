@@ -202,7 +202,7 @@ export function SidebarRail({
                 type="button"
                 onClick={onToggleCollapse}
                 aria-label="收起导航栏"
-                className="rounded-[7px] p-1.5 text-zinc-400 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:text-zinc-500 dark:hover:bg-white/[0.06] dark:hover:text-foreground"
+                className="rounded-[7px] p-1.5 text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
               >
                 <PanelLeftClose className="h-4 w-4" />
               </button>
@@ -221,7 +221,7 @@ export function SidebarRail({
                 type="button"
                 onClick={onToggleCollapse}
                 aria-label="展开导航栏"
-                className="flex h-8 w-full items-center justify-center rounded-[8px] text-zinc-400 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:text-zinc-500 dark:hover:bg-white/[0.06] dark:hover:text-foreground"
+                className="flex h-8 w-full items-center justify-center rounded-[8px] text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
               >
                 <PanelLeftOpen className="h-4 w-4" />
               </button>
@@ -247,7 +247,7 @@ export function SidebarRail({
               </Button>
             </TooltipTrigger>
             <TooltipContent side="right">
-              新建邮件 <span className="ml-1 text-zinc-400">Ctrl+N</span>
+              新建邮件 <span className="ml-1 text-muted-foreground">Ctrl+N</span>
             </TooltipContent>
           </Tooltip>
         ) : (
@@ -282,8 +282,8 @@ export function SidebarRail({
                 'relative flex h-[34px] w-full items-center rounded-[8px] text-[13px] transition-colors',
                 collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
                 active
-                  ? 'bg-[#EFF6FF] font-medium text-[#18181B] dark:bg-blue-500/[0.14] dark:text-[#FAFAFA]'
-                  : 'text-zinc-600 hover:bg-black/[0.04] hover:text-[#18181B] dark:text-zinc-400 dark:hover:bg-white/[0.05] dark:hover:text-[#FAFAFA]'
+                  ? 'bg-cobalt/[0.08] font-medium text-foreground dark:bg-cobalt/[0.15]'
+                  : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
               )}
             >
               <Icon
@@ -291,7 +291,7 @@ export function SidebarRail({
                   'h-4 w-4 shrink-0',
                   active
                     ? 'text-cobalt'
-                    : 'text-zinc-500 dark:text-zinc-400'
+                    : 'text-muted-foreground'
                 )}
               />
               {!collapsed && (
@@ -301,10 +301,10 @@ export function SidebarRail({
                     className={cn(
                       'ml-auto shrink-0 tabular-nums',
                       item.badgeTone === 'cobalt'
-                        ? 'rounded-full bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium leading-none text-cobalt dark:bg-blue-500/15 dark:text-blue-300'
+                        ? 'rounded-full bg-cobalt/[0.10] px-1.5 py-0.5 text-[11px] font-medium leading-none text-cobalt dark:bg-cobalt/[0.18] dark:text-blue-300'
                         : item.badgeTone === 'danger'
-                          ? 'rounded-full bg-red-50 px-1.5 py-0.5 text-[11px] font-medium leading-none text-red-600 dark:bg-red-500/15 dark:text-red-300'
-                          : 'text-[12px] text-zinc-400 dark:text-zinc-500'
+                          ? 'rounded-full bg-danger/[0.10] px-1.5 py-0.5 text-[11px] font-medium leading-none text-danger dark:bg-danger/[0.18] dark:text-red-300'
+                          : 'text-[12px] text-muted-foreground/75'
                     )}
                   >
                     {item.count}
@@ -319,7 +319,7 @@ export function SidebarRail({
 
           return (
             <React.Fragment key={item.id}>
-              {item.id === 'senders' && <div role="separator" className="!my-2 border-t border-black/[0.06] dark:border-white/[0.07]" />}
+              {item.id === 'senders' && <div role="separator" className="!my-2 border-t border-border/80" />}
             <Tooltip delayDuration={collapsed ? 200 : 500}>
               <TooltipTrigger asChild>{btn}</TooltipTrigger>
               <TooltipContent side="right" className="flex items-center gap-1.5">
@@ -327,7 +327,7 @@ export function SidebarRail({
                   {item.label}
                   {collapsed ? ` (${item.count})` : ''}
                 </span>
-                <span className="text-zinc-400">{item.shortcut}</span>
+                <span className="text-muted-foreground">{item.shortcut}</span>
               </TooltipContent>
             </Tooltip>
             </React.Fragment>
@@ -403,8 +403,8 @@ export function SidebarRail({
                   'relative flex h-[34px] w-full items-center rounded-[8px] text-[13px] transition-colors',
                   collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
                   settingsOpen
-                    ? 'bg-[#EFF6FF] font-medium text-[#18181B] dark:bg-blue-500/[0.14] dark:text-[#FAFAFA]'
-                    : 'text-zinc-600 hover:bg-black/[0.04] hover:text-[#18181B] dark:text-zinc-400 dark:hover:bg-white/[0.05] dark:hover:text-[#FAFAFA]'
+                    ? 'bg-cobalt/[0.08] font-medium text-foreground dark:bg-cobalt/[0.15]'
+                    : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
                 )}
               >
                 <Settings2
@@ -412,7 +412,7 @@ export function SidebarRail({
                     'h-4 w-4 shrink-0',
                     settingsOpen
                       ? 'text-cobalt'
-                      : 'text-zinc-500 dark:text-zinc-400'
+                      : 'text-muted-foreground'
                   )}
                 />
                 {!collapsed && <span className="truncate">设置</span>}
@@ -420,7 +420,7 @@ export function SidebarRail({
             </TooltipTrigger>
             <TooltipContent side="right" className="flex items-center gap-1.5">
               <span>设置</span>
-              <span className="text-zinc-400">(Ctrl+,)</span>
+              <span className="text-muted-foreground">(Ctrl+,)</span>
             </TooltipContent>
           </Tooltip>
         </div>

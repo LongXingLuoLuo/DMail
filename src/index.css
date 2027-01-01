@@ -11,6 +11,8 @@
     --panel: 0 0% 100%;              /* #FFFFFF - secondary panel inside white canvas */
     --surface: 0 0% 100%;            /* #FFFFFF - main floating workspace canvas */
     --surface-elevated: 0 0% 100%;   /* #FFFFFF - elevated interactive surface */
+    --editor-surface: var(--surface);
+    --reader-surface: var(--surface);
     --foreground: 240 5.9% 10%;      /* #18181B - primary text */
 
     --card: 0 0% 100%;
@@ -115,6 +117,183 @@
     --danger: 0 84% 62%;
     --danger-foreground: 0 88% 75%;
     --danger-subtle: 0 34% 12%;
+  }
+
+  /* Warm Paper Palette (Light & Dark) */
+  :root[data-palette="warm"] {
+    --background: 36 30% 91%;
+    --panel: 38 33% 94.5%;
+    --surface: 39 38% 96.5%;
+    --surface-elevated: 40 40% 97.3%;
+    --foreground: 28 18% 15%;
+
+    --card: 39 38% 96.5%;
+    --card-foreground: 28 18% 15%;
+
+    --popover: 40 40% 97.3%;
+    --popover-foreground: 28 18% 15%;
+
+    --primary: 28 18% 15%;
+    --primary-foreground: 39 38% 96.5%;
+
+    --secondary: 36 26% 89.5%;
+    --secondary-foreground: 28 18% 15%;
+
+    --muted: 36 25% 90.5%;
+    --muted-foreground: 30 10% 40%;
+
+    --accent: 36 26% 89.5%;
+    --accent-foreground: 28 18% 15%;
+
+    --border: 34 20% 84%;
+    --input: 34 20% 82%;
+  }
+
+  :root.dark[data-palette="warm"] {
+    --background: 28 10% 9%;
+    --panel: 28 9% 11%;
+    --surface: 28 9% 12.5%;
+    --surface-elevated: 28 8% 16.5%;
+    --foreground: 36 22% 89%;
+
+    --card: 28 9% 12.5%;
+    --card-foreground: 36 22% 89%;
+
+    --popover: 28 9% 14.5%;
+    --popover-foreground: 36 22% 89%;
+
+    --primary: 36 22% 89%;
+    --primary-foreground: 28 10% 10%;
+
+    --secondary: 28 8% 17.5%;
+    --secondary-foreground: 36 22% 89%;
+
+    --muted: 28 8% 16.5%;
+    --muted-foreground: 32 10% 62%;
+
+    --accent: 28 8% 18%;
+    --accent-foreground: 36 22% 89%;
+
+    --border: 28 8% 20.5%;
+    --input: 28 8% 23%;
+  }
+
+  /* Soft Sage Palette (Light & Dark) */
+  :root[data-palette="sage"] {
+    --background: 130 18% 90.5%;
+    --panel: 128 20% 94%;
+    --surface: 125 22% 96%;
+    --surface-elevated: 125 24% 97.1%;
+    --foreground: 145 18% 14%;
+
+    --card: 125 22% 96%;
+    --card-foreground: 145 18% 14%;
+
+    --popover: 125 24% 97.1%;
+    --popover-foreground: 145 18% 14%;
+
+    --primary: 145 18% 14%;
+    --primary-foreground: 125 22% 96%;
+
+    --secondary: 130 16% 89%;
+    --secondary-foreground: 145 18% 14%;
+
+    --muted: 130 15% 90%;
+    --muted-foreground: 142 10% 39%;
+
+    --accent: 130 16% 89%;
+    --accent-foreground: 145 18% 14%;
+
+    --border: 132 13% 83.5%;
+    --input: 132 13% 81.5%;
+  }
+
+  :root.dark[data-palette="sage"] {
+    --background: 150 11% 8.5%;
+    --panel: 150 10% 10.5%;
+    --surface: 150 10% 12%;
+    --surface-elevated: 150 9% 16%;
+    --foreground: 135 16% 89%;
+
+    --card: 150 10% 12%;
+    --card-foreground: 135 16% 89%;
+
+    --popover: 150 10% 14%;
+    --popover-foreground: 135 16% 89%;
+
+    --primary: 135 16% 89%;
+    --primary-foreground: 150 11% 9.5%;
+
+    --secondary: 150 9% 17%;
+    --secondary-foreground: 135 16% 89%;
+
+    --muted: 150 9% 16%;
+    --muted-foreground: 142 9% 61%;
+
+    --accent: 150 9% 17.5%;
+    --accent-foreground: 135 16% 89%;
+
+    --border: 150 9% 19.5%;
+    --input: 150 9% 22.5%;
+  }
+
+  /* Mist Slate Palette (Light & Dark) */
+  :root[data-palette="slate"] {
+    --background: 220 12% 91%;
+    --panel: 220 14% 94.2%;
+    --surface: 220 15% 96%;
+    --surface-elevated: 220 18% 97.2%;
+    --foreground: 222 18% 14%;
+
+    --card: 220 15% 96%;
+    --card-foreground: 222 18% 14%;
+
+    --popover: 220 18% 97.2%;
+    --popover-foreground: 222 18% 14%;
+
+    --primary: 222 18% 14%;
+    --primary-foreground: 220 15% 96%;
+
+    --secondary: 220 12% 89.5%;
+    --secondary-foreground: 222 18% 14%;
+
+    --muted: 220 12% 90.5%;
+    --muted-foreground: 220 10% 41%;
+
+    --accent: 220 12% 89.5%;
+    --accent-foreground: 222 18% 14%;
+
+    --border: 220 11% 84.5%;
+    --input: 220 11% 82.5%;
+  }
+
+  :root.dark[data-palette="slate"] {
+    --background: 222 12% 9.5%;
+    --panel: 222 11% 11.5%;
+    --surface: 222 11% 13%;
+    --surface-elevated: 222 10% 17%;
+    --foreground: 220 16% 89%;
+
+    --card: 222 11% 13%;
+    --card-foreground: 220 16% 89%;
+
+    --popover: 222 11% 15%;
+    --popover-foreground: 220 16% 89%;
+
+    --primary: 220 16% 89%;
+    --primary-foreground: 222 12% 10%;
+
+    --secondary: 222 10% 18%;
+    --secondary-foreground: 220 16% 89%;
+
+    --muted: 222 10% 17%;
+    --muted-foreground: 220 10% 62%;
+
+    --accent: 222 10% 18.5%;
+    --accent-foreground: 220 16% 89%;
+
+    --border: 222 10% 21%;
+    --input: 222 10% 23.5%;
   }
 }
 

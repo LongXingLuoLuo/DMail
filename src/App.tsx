@@ -106,6 +106,7 @@ import type {
   SettingsTab,
   TaskStatus,
   ThemeMode,
+  ThemePalette,
   WorkbenchFilter,
 } from '@/types/dmail'
 
@@ -119,6 +120,7 @@ function matchesDraftSearch(draft: MailDraft, query: string): boolean {
 }
 
 const THEME_CACHE_KEY = 'dmail-theme-cache'
+const PALETTE_CACHE_KEY = 'dmail-palette-cache'
 const SIDEBAR_COLLAPSED_KEY = 'dmail-sidebar-collapsed'
 const RECOVERED_DRAFTS_TOAST_ID = 'recovered-drafts'
 const NAV_VIEW_TITLES: Record<NavView, string> = {
@@ -157,10 +159,32 @@ function loadCachedTheme(): ThemeMode {
   return 'system'
 }
 
+function isValidThemePalette(value: unknown): value is ThemePalette {
+  return (
+    value === 'default' ||
+    value === 'warm' ||
+    value === 'sage' ||
+    value === 'slate'
+  )
+}
+
+function loadCachedPalette(): ThemePalette {
+  try {
+    const saved = window.localStorage.getItem(PALETTE_CACHE_KEY)
+    if (isValidThemePalette(saved)) {
+      return saved
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'default'
+}
+
 function createDefaultSettings(): AppSettings {
   return {
     quickTimePresets: normalizeQuickTimePresets(),
     theme: loadCachedTheme(),
+    themePalette: loadCachedPalette(),
     autoStartEnabled: false,
     closeToTray: true,
     alwaysMinimizeToTray: false,
@@ -206,54 +230,54 @@ function BootstrapSkeleton() {
           data-tauri-drag-region
           className="flex h-11 shrink-0 items-center gap-2.5 px-4"
         >
-          <div className="h-6 w-6 animate-pulse rounded-md bg-black/[0.06] dark:bg-white/[0.08]" />
-          <div className="h-4 w-16 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
+          <div className="h-6 w-6 animate-pulse rounded-md bg-muted" />
+          <div className="h-4 w-16 animate-pulse rounded bg-muted" />
         </div>
         <div className="flex min-h-0 flex-1 flex-col px-3 pb-3 pt-1">
-          <div className="h-9 w-full animate-pulse rounded-[8px] bg-black/[0.05] dark:bg-white/[0.07]" />
+          <div className="h-9 w-full animate-pulse rounded-[8px] bg-muted/90" />
           <div className="mt-5 space-y-1.5">
-            <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.06] dark:bg-white/[0.08]" />
-            <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.04] dark:bg-white/[0.05]" />
-            <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.04] dark:bg-white/[0.05]" />
+            <div className="h-8 w-full animate-pulse rounded-[8px] bg-muted" />
+            <div className="h-8 w-full animate-pulse rounded-[8px] bg-muted/70" />
+            <div className="h-8 w-full animate-pulse rounded-[8px] bg-muted/70" />
           </div>
           <div className="mt-auto space-y-2 pt-3">
-            <div className="h-3 w-24 animate-pulse rounded bg-black/[0.05] dark:bg-white/[0.07]" />
+            <div className="h-3 w-24 animate-pulse rounded bg-muted/80" />
           </div>
         </div>
       </aside>
 
-      {/* Right L-shell column: outer titlebar + floating white canvas */}
+      {/* Right L-shell column: outer titlebar + floating workspace canvas */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div
           data-tauri-drag-region
           className="flex h-11 shrink-0 items-center justify-between gap-4 pl-2 pr-0"
         >
-          <div className="h-4 w-20 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
+          <div className="h-4 w-20 animate-pulse rounded bg-muted" />
           <WindowControls className="h-full shrink-0" />
         </div>
 
         <div className="min-h-0 flex-1 pb-2 pr-2">
-          <div className="flex h-full w-full flex-col overflow-hidden rounded-[12px] border border-black/[0.06] bg-surface dark:border-white/[0.07]">
-            <div className="grid min-h-0 flex-1 grid-cols-[40%_60%] divide-x divide-black/[0.06] dark:divide-white/[0.07]">
+          <div className="flex h-full w-full flex-col overflow-hidden rounded-[12px] border border-border bg-surface">
+            <div className="grid min-h-0 flex-1 grid-cols-[40%_60%] divide-x divide-border">
               <div className="space-y-2.5 p-4">
-                <div className="h-8 w-full animate-pulse rounded-[8px] bg-black/[0.05] dark:bg-white/[0.06]" />
+                <div className="h-8 w-full animate-pulse rounded-[8px] bg-muted/80" />
                 {[0, 1, 2, 3].map((i) => (
                   <div
                     key={i}
                     className="space-y-2 rounded-[8px] px-3.5 py-3"
                   >
-                    <div className="h-3.5 w-3/4 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
-                    <div className="h-3 w-1/2 animate-pulse rounded bg-black/[0.04] dark:bg-white/[0.06]" />
+                    <div className="h-3.5 w-3/4 animate-pulse rounded bg-muted" />
+                    <div className="h-3 w-1/2 animate-pulse rounded bg-muted/70" />
                   </div>
                 ))}
               </div>
               <div className="space-y-5 p-6">
-                <div className="h-5 w-2/3 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
+                <div className="h-5 w-2/3 animate-pulse rounded bg-muted" />
                 <div className="space-y-2.5">
-                  <div className="h-3.5 w-1/2 animate-pulse rounded bg-black/[0.04] dark:bg-white/[0.06]" />
-                  <div className="h-3.5 w-2/5 animate-pulse rounded bg-black/[0.04] dark:bg-white/[0.06]" />
+                  <div className="h-3.5 w-1/2 animate-pulse rounded bg-muted/70" />
+                  <div className="h-3.5 w-2/5 animate-pulse rounded bg-muted/70" />
                 </div>
-                <div className="h-48 animate-pulse rounded-[10px] bg-black/[0.03] dark:bg-white/[0.04]" />
+                <div className="h-48 animate-pulse rounded-[10px] bg-muted/50" />
               </div>
             </div>
           </div>
@@ -455,6 +479,16 @@ function AppContent() {
     return () => media.removeEventListener('change', apply)
   }, [settings.theme])
 
+  // Theme palette application (default / warm / sage / slate)
+  React.useEffect(() => {
+    document.documentElement.dataset.palette = settings.themePalette
+    try {
+      window.localStorage.setItem(PALETTE_CACHE_KEY, settings.themePalette)
+    } catch {
+      // ignore storage errors
+    }
+  }, [settings.themePalette])
+
   // Load initial state from Tauri v2 backend
   const loadBootstrap = React.useCallback(async (options?: { silent?: boolean }) => {
     if (!isTauriRuntime()) {
@@ -479,6 +513,9 @@ function AppContent() {
       setEngineStatus(state.engineStatus)
       const hydratedSettings: AppSettings = {
         ...state.settings,
+        themePalette: isValidThemePalette(state.settings.themePalette)
+          ? state.settings.themePalette
+          : 'default',
         quickTimePresets: normalizeQuickTimePresets(state.settings.quickTimePresets),
         autoStartEnabled: state.settings.autoStartEnabled ?? false,
         alwaysMinimizeToTray: state.settings.alwaysMinimizeToTray ?? false,
@@ -1559,9 +1596,9 @@ function AppContent() {
         >
           <WindowControls className="h-full shrink-0" />
         </div>
-        <div className="w-full max-w-md rounded-[12px] border border-black/[0.06] bg-surface p-6 dark:border-white/[0.07]">
+        <div className="w-full max-w-md rounded-[12px] border border-border bg-surface p-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-[#F4F4F5] text-foreground dark:bg-white/[0.08]">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-muted text-foreground">
               <Mail className="h-4 w-4" />
             </div>
             <div>
@@ -1585,7 +1622,7 @@ function AppContent() {
             定时调度引擎、认证 SMTP 发信、Windows 凭据库与 IMAP 追踪均由原生 Rust 后端托管，无法在纯浏览器标签页中运行。
           </p>
 
-          <div className="mt-4 flex items-center gap-2 rounded-[8px] bg-[#F4F4F5] px-3 py-2 font-mono text-[11px] text-foreground select-text dark:bg-white/[0.06]">
+          <div className="mt-4 flex items-center gap-2 rounded-[8px] bg-muted px-3 py-2 font-mono text-[11px] text-foreground select-text">
             <Terminal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <span>npm run tauri dev</span>
           </div>
@@ -1616,7 +1653,7 @@ function AppContent() {
         >
           <WindowControls className="h-full shrink-0" />
         </div>
-        <div className="w-full max-w-md rounded-[12px] border border-black/[0.06] bg-surface p-6 dark:border-white/[0.07]">
+        <div className="w-full max-w-md rounded-[12px] border border-border bg-surface p-6">
           <div className="flex items-center gap-2.5 text-danger-foreground">
             <AlertTriangle className="h-5 w-5 shrink-0" />
             <h1 className="text-[16px] font-semibold">无法加载 DMail 后端数据</h1>
@@ -1682,7 +1719,7 @@ function AppContent() {
           </header>
 
           <main className="min-h-0 flex-1 pb-2 pr-2">
-            <div className="flex h-full w-full min-w-0 flex-col overflow-hidden rounded-[12px] border border-black/[0.06] bg-surface dark:border-white/[0.07]">
+            <div className="flex h-full w-full min-w-0 flex-col overflow-hidden rounded-[12px] border border-border bg-surface">
             {(activeView === 'queue' || activeView === 'sent' || activeView === 'issues') && (
               <MailWorkbench
                 mode={activeView}

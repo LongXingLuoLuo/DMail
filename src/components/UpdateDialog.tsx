@@ -191,14 +191,14 @@ export function UpdateDialog({
                   <Badge variant="secondary" className="tabular-nums">
                     {fromVersion}
                   </Badge>
-                  <ArrowRight className="h-3 w-3 shrink-0 text-zinc-400" />
+                  <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground/80" />
                   {toVersion && (
                     <Badge variant="neutral" className="border-0 tabular-nums">
                       {toVersion}
                     </Badge>
                   )}
                   {releaseDate && (
-                    <span className="ml-1 inline-flex items-center gap-1 tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500">
+                    <span className="ml-1 inline-flex items-center gap-1 tabular-nums text-[11px] text-muted-foreground/80">
                       <Calendar className="h-3 w-3" />
                       {releaseDate}
                     </span>
@@ -209,7 +209,7 @@ export function UpdateDialog({
           </div>
         </DialogHeader>
 
-        <Separator className="bg-black/[0.06] dark:bg-white/[0.07]" />
+        <Separator className="bg-border" />
 
         {/* Body */}
         <div className="space-y-3.5 px-5 py-4">
@@ -217,11 +217,11 @@ export function UpdateDialog({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-foreground">更新说明</span>
-              <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
+              <span className="text-[11px] text-muted-foreground/80">
                 GitHub Releases
               </span>
             </div>
-            <div className="rounded-[8px] bg-zinc-50/85 dark:bg-white/[0.03]">
+            <div className="rounded-[8px] bg-muted/60">
               <ScrollArea className="[&>[data-radix-scroll-area-viewport]]:max-h-[240px]">
                 <div className="px-3.5 py-3">{renderReleaseNotes(update?.body)}</div>
               </ScrollArea>
@@ -260,7 +260,7 @@ export function UpdateDialog({
 
           {/* Download / Install Progress */}
           {isBusy && (
-            <div className="space-y-2 rounded-[8px] bg-zinc-50/85 px-3.5 py-3 dark:bg-white/[0.03]">
+            <div className="space-y-2 rounded-[8px] bg-muted/60 px-3.5 py-3">
               <div className="flex items-center justify-between gap-3 text-xs">
                 <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-cobalt" />
@@ -311,7 +311,7 @@ export function UpdateDialog({
           )}
         </div>
 
-        <Separator className="bg-black/[0.06] dark:bg-white/[0.07]" />
+        <Separator className="bg-border" />
 
         {/* Footer */}
         <DialogFooter className="bg-surface px-5 py-3.5 sm:space-x-2">

@@ -310,7 +310,7 @@ export function SettingsUpdatesTab({
         <h2 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
           版本与更新
         </h2>
-        <div className="divide-y divide-border/40 overflow-hidden rounded-xl bg-zinc-100/75 dark:bg-zinc-900/70">
+        <div className="divide-y divide-border/40 overflow-hidden rounded-xl bg-muted/70">
           <div
             data-setting-id="updates-check"
             className="flex items-center justify-between gap-3 px-4 py-3"
@@ -346,7 +346,7 @@ export function SettingsUpdatesTab({
                 size="sm"
                 disabled={updateBusy || isTransferring}
                 onClick={onCheckUpdate}
-                className="h-8 shrink-0 bg-surface dark:bg-zinc-800/80"
+                className="h-8 shrink-0 bg-surface-elevated"
               >
                 {checkingUpdate ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -380,7 +380,7 @@ export function SettingsUpdatesTab({
             type="button"
             data-setting-id="updates-changelog"
             onClick={() => void handleOpenExternalUrl(GITHUB_RELEASES_URL)}
-            className="group flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-zinc-200/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-zinc-800/55"
+            className="group flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-accent/65 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <span className="min-w-0 flex-1 text-[13px] font-medium text-foreground">
               更新日志
@@ -427,7 +427,7 @@ export function SettingsUpdatesTab({
           </div>
 
           {/* Pending Release Notes */}
-          <div className="max-h-[220px] overflow-y-auto rounded-lg bg-surface/85 px-3.5 py-3 dark:bg-zinc-900/60">
+          <div className="max-h-[220px] overflow-y-auto rounded-lg bg-surface/85 px-3.5 py-3">
             <PendingReleaseNotesBody body={availableUpdateSummary.body} />
           </div>
 
@@ -474,7 +474,7 @@ export function SettingsUpdatesTab({
 
           {/* Downloading Progress */}
           {isDownloading && (
-            <div className="space-y-2 rounded-lg bg-surface/85 px-3.5 py-3 dark:bg-zinc-900/60">
+            <div className="space-y-2 rounded-lg bg-surface/85 px-3.5 py-3">
               <div className="flex items-center justify-between gap-3 text-xs">
                 <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-cobalt" />
@@ -511,7 +511,7 @@ export function SettingsUpdatesTab({
 
           {/* Installing / Ready-to-Install Progress */}
           {isInstalling && (
-            <div className="space-y-2 rounded-lg bg-surface/85 px-3.5 py-3 dark:bg-zinc-900/60">
+            <div className="space-y-2 rounded-lg bg-surface/85 px-3.5 py-3">
               <div className="flex items-center justify-between gap-3 text-xs">
                 <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-cobalt" />
@@ -596,12 +596,12 @@ export function SettingsUpdatesTab({
         <h2 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
           关于与支持
         </h2>
-        <div className="divide-y divide-border/40 overflow-hidden rounded-xl bg-zinc-100/75 dark:bg-zinc-900/70">
+        <div className="divide-y divide-border/40 overflow-hidden rounded-xl bg-muted/70">
           <button
             type="button"
             data-setting-id="updates-github"
             onClick={() => void handleOpenExternalUrl(GITHUB_REPO_URL)}
-            className="group flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-zinc-200/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-zinc-800/55"
+            className="group flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-accent/65 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <span className="min-w-0 flex-1 text-[13px] font-medium text-foreground">
               GitHub 仓库
@@ -618,7 +618,7 @@ export function SettingsUpdatesTab({
             onClick={() =>
               void handleOpenExternalUrl(buildBugReportUrl(appVersion))
             }
-            className="group flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-zinc-200/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-zinc-800/55"
+            className="group flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-accent/65 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <span className="min-w-0 flex-1 text-[13px] font-medium text-foreground">
               报告问题
@@ -635,7 +635,7 @@ export function SettingsUpdatesTab({
             onClick={() =>
               void handleOpenExternalUrl(GITHUB_FEATURE_REQUEST_URL)
             }
-            className="group flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-zinc-200/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-zinc-800/55"
+            className="group flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-accent/65 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <span className="min-w-0 flex-1 text-[13px] font-medium text-foreground">
               功能建议
@@ -667,7 +667,7 @@ export function SettingsUpdatesTab({
                   !isDesktopRuntime ? '仅桌面端运行环境可用' : undefined
                 }
                 onClick={() => void handleCopyDiagnosticLog()}
-                className="h-8 shrink-0 bg-surface dark:bg-zinc-800/80"
+                className="h-8 shrink-0 bg-surface-elevated"
               >
                 {copyingLog ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />

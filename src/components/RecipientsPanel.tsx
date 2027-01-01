@@ -114,7 +114,7 @@ export function RecipientsPanel({
         <div className="mx-auto max-w-4xl space-y-4 px-6 pb-10 pt-5">
           <div className="flex items-center justify-between gap-3">
             <div className="relative min-w-0 max-w-sm flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/80" />
               <Input
                 type="text"
                 aria-label="搜索常用收件人"
@@ -128,7 +128,7 @@ export function RecipientsPanel({
                   type="button"
                   onClick={() => setQuery('')}
                   aria-label="清空搜索"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-400 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground/80 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -148,21 +148,21 @@ export function RecipientsPanel({
           <Card className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
             {recipients.length === 0 ? (
               <div className="px-6 py-12 text-center">
-                <UserCheck className="mx-auto h-6 w-6 text-zinc-300 dark:text-zinc-600" />
+                <UserCheck className="mx-auto h-6 w-6 text-muted-foreground/50" />
                 <p className="mt-2.5 text-xs font-medium text-foreground">
                   暂无常用收件人
                 </p>
-                <p className="mt-1 text-[11px] text-zinc-400 dark:text-zinc-500">
+                <p className="mt-1 text-[11px] text-muted-foreground/80">
                   可在写信时临时输入任意邮箱并一键「+ 存为常用」，或在此手动添加
                 </p>
               </div>
             ) : filteredRecipients.length === 0 ? (
               <div className="px-6 py-10 text-center">
-                <Search className="mx-auto h-5 w-5 text-zinc-300 dark:text-zinc-600" />
+                <Search className="mx-auto h-5 w-5 text-muted-foreground/50" />
                 <p className="mt-2 text-xs font-medium text-foreground">
                   没有匹配的常用收件人
                 </p>
-                <p className="mt-1 text-[11px] text-zinc-400 dark:text-zinc-500">
+                <p className="mt-1 text-[11px] text-muted-foreground/80">
                   试试更换关键词，或清空搜索查看全部常用收件人
                 </p>
               </div>
@@ -174,7 +174,7 @@ export function RecipientsPanel({
                     className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
                   >
                     <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#F4F4F5] text-xs font-semibold text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-300">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-muted text-xs font-semibold text-muted-foreground">
                         {privacyMode ? (
                           <User className="h-4 w-4" aria-hidden="true" />
                         ) : (
@@ -192,12 +192,12 @@ export function RecipientsPanel({
                             {rec.imapEnabled ? 'IMAP 已启用' : '仅发信'}
                           </Badge>
                         </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                           <span className="select-text">
                             {maskEmail(rec.email, privacyMode)}
                           </span>
                           {rec.imapEnabled && rec.imapHost && (
-                            <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                            <span className="text-[11px] text-muted-foreground/80">
                               · {rec.imapHost}:{rec.imapPort ?? 993} (
                               {formatImapSecurityLabel(rec.imapSecurity)})
                             </span>
@@ -233,7 +233,7 @@ export function RecipientsPanel({
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="text-zinc-500 hover:bg-red-50 hover:text-red-600 dark:text-zinc-400 dark:hover:bg-red-500/15 dark:hover:text-red-400"
+                        className="text-muted-foreground hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15 dark:hover:text-red-400"
                         onClick={() => {
                           setDeleteRecipientError(null)
                           setDeleteRecipientTarget(rec)

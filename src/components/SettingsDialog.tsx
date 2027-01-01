@@ -75,6 +75,7 @@ import type {
   QuickTimeRelativeUnit,
   SettingsTab,
   ThemeMode,
+  ThemePalette,
 } from '@/types/dmail'
 import {
   Clock,
@@ -198,6 +199,80 @@ const NAV_GROUPS: NavGroupConfig[] = [
   },
 ]
 
+interface PaletteOptionConfig {
+  id: ThemePalette
+  label: string
+  light: { rail: string; canvas: string; border: string; text: string }
+  dark: { rail: string; canvas: string; border: string; text: string }
+}
+
+const PALETTE_OPTIONS: PaletteOptionConfig[] = [
+  {
+    id: 'default',
+    label: '默认',
+    light: {
+      rail: 'hsl(240 6% 97%)',
+      canvas: 'hsl(0 0% 100%)',
+      border: 'hsl(240 4% 88%)',
+      text: 'hsl(240 5.9% 10%)',
+    },
+    dark: {
+      rail: 'hsl(240 6% 11%)',
+      canvas: 'hsl(240 5% 17%)',
+      border: 'hsl(240 5% 27%)',
+      text: 'hsl(0 0% 96%)',
+    },
+  },
+  {
+    id: 'warm',
+    label: '暖纸',
+    light: {
+      rail: 'hsl(36 30% 91%)',
+      canvas: 'hsl(39 38% 96.5%)',
+      border: 'hsl(34 20% 82%)',
+      text: 'hsl(28 18% 15%)',
+    },
+    dark: {
+      rail: 'hsl(28 24% 15%)',
+      canvas: 'hsl(30 22% 22%)',
+      border: 'hsl(30 18% 32%)',
+      text: 'hsl(36 30% 90%)',
+    },
+  },
+  {
+    id: 'sage',
+    label: '柔绿',
+    light: {
+      rail: 'hsl(130 18% 90.5%)',
+      canvas: 'hsl(125 22% 96%)',
+      border: 'hsl(132 13% 81.5%)',
+      text: 'hsl(145 18% 14%)',
+    },
+    dark: {
+      rail: 'hsl(150 24% 14%)',
+      canvas: 'hsl(148 22% 21%)',
+      border: 'hsl(148 18% 31%)',
+      text: 'hsl(135 24% 90%)',
+    },
+  },
+  {
+    id: 'slate',
+    label: '柔灰',
+    light: {
+      rail: 'hsl(220 12% 91%)',
+      canvas: 'hsl(220 15% 96%)',
+      border: 'hsl(220 11% 82.5%)',
+      text: 'hsl(222 18% 14%)',
+    },
+    dark: {
+      rail: 'hsl(220 22% 16%)',
+      canvas: 'hsl(220 20% 24%)',
+      border: 'hsl(220 18% 34%)',
+      text: 'hsl(220 24% 91%)',
+    },
+  },
+]
+
 const ALL_NAV_ITEMS: NavItemConfig[] = NAV_GROUPS.flatMap((group) => group.items)
 
 export function SettingsDialog({
@@ -225,6 +300,32 @@ export function SettingsDialog({
 }: SettingsDialogProps) {
   const { privacyMode, setPrivacyMode } = usePrivacy()
   const tauriRuntime = isTauriRuntime()
+
+  const [isDarkPreview, setIsDarkPreview] = React.useState(() => {
+    if (settings.theme === 'dark') return true
+    if (settings.theme === 'light') return false
+    return (
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches
+    )
+  })
+  const paletteButtonRefs = React.useRef<Array<HTMLButtonElement | null>>([])
+
+  React.useEffect(() => {
+    if (settings.theme === 'dark') {
+      setIsDarkPreview(true)
+      return
+    }
+    if (settings.theme === 'light') {
+      setIsDarkPreview(false)
+      return
+    }
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    const sync = () => setIsDarkPreview(media.matches)
+    sync()
+    media.addEventListener('change', sync)
+    return () => media.removeEventListener('change', sync)
+  }, [settings.theme])
 
   // Missed grace threshold input state (1-300 seconds)
   const [graceSecondsInput, setGraceSecondsInput] = React.useState(
@@ -590,7 +691,7 @@ export function SettingsDialog({
             role="option"
             aria-selected={false}
             onClick={() => handleSelectSearchResult(item)}
-            className="flex w-full flex-col items-start rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-zinc-200/55 dark:hover:bg-zinc-800/70"
+            className="flex w-full flex-col items-start rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-accent/70"
           >
             <span className="line-clamp-1 text-[13px] font-medium text-foreground">
               {item.title}
@@ -671,8 +772,8 @@ export function SettingsDialog({
                       className={cn(
                         'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs transition-colors',
                         isActive
-                          ? 'bg-zinc-200/75 font-medium text-foreground dark:bg-zinc-800/90'
-                          : 'text-muted-foreground hover:bg-zinc-200/45 hover:text-foreground dark:hover:bg-zinc-800/50'
+                          ? 'bg-accent font-medium text-foreground'
+                          : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
                       )}
                     >
                       <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -725,8 +826,8 @@ export function SettingsDialog({
                               className={cn(
                                 'flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors',
                                 isActive
-                                  ? 'bg-zinc-200/75 font-medium text-foreground dark:bg-zinc-800/90'
-                                  : 'text-muted-foreground hover:bg-zinc-200/45 hover:text-foreground dark:hover:bg-zinc-800/50'
+                                  ? 'bg-accent font-medium text-foreground'
+                                  : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
                               )}
                             >
                               <Icon className="h-3.5 w-3.5 shrink-0 opacity-85" />
@@ -776,7 +877,7 @@ export function SettingsDialog({
                       <h3 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
                         外观
                       </h3>
-                      <div className="rounded-xl bg-zinc-100/75 px-4 py-1 dark:bg-zinc-900/70">
+                      <div className="rounded-xl bg-muted/70 px-4 py-1">
                         <div
                           data-setting-id="appearance-theme"
                           className={cn(
@@ -813,6 +914,108 @@ export function SettingsDialog({
                             </TabsList>
                           </Tabs>
                         </div>
+
+                        <Separator className="my-1 bg-border/60" />
+
+                        <div
+                          data-setting-id="appearance-palette"
+                          className={cn(
+                            'space-y-2.5 py-2.5',
+                            settingHighlightClass('appearance-palette')
+                          )}
+                        >
+                          <div className="text-[13px] font-medium text-foreground">
+                            背景配色
+                          </div>
+
+                          <div
+                            role="radiogroup"
+                            aria-label="背景配色选择"
+                            className="grid grid-cols-4 gap-2"
+                          >
+                            {PALETTE_OPTIONS.map((option, index) => {
+                              const selected = settings.themePalette === option.id
+                              const swatch = isDarkPreview ? option.dark : option.light
+                              return (
+                                <button
+                                  key={option.id}
+                                  ref={(el) => {
+                                    paletteButtonRefs.current[index] = el
+                                  }}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={selected}
+                                  tabIndex={selected ? 0 : -1}
+                                  onClick={() => {
+                                    if (selected) return
+                                    void onUpdateSettings({ themePalette: option.id })
+                                  }}
+                                  onKeyDown={(e) => {
+                                    let nextIndex: number | null = null
+                                    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                                      nextIndex = (index + 1) % PALETTE_OPTIONS.length
+                                    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                                      nextIndex =
+                                        (index - 1 + PALETTE_OPTIONS.length) %
+                                        PALETTE_OPTIONS.length
+                                    }
+                                    if (nextIndex === null) return
+                                    e.preventDefault()
+                                    const nextOption = PALETTE_OPTIONS[nextIndex]
+                                    paletteButtonRefs.current[nextIndex]?.focus()
+                                    if (nextOption.id !== settings.themePalette) {
+                                      void onUpdateSettings({ themePalette: nextOption.id })
+                                    }
+                                  }}
+                                  className={cn(
+                                    'group flex flex-col items-center gap-1.5 rounded-lg border p-1.5 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-surface',
+                                    selected
+                                      ? 'border-cobalt bg-surface text-foreground ring-1 ring-cobalt/40'
+                                      : 'border-border/80 bg-surface/60 text-muted-foreground hover:border-border hover:bg-surface hover:text-foreground'
+                                  )}
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="flex h-8 w-full overflow-hidden rounded-[5px] border"
+                                    style={{
+                                      backgroundColor: swatch.rail,
+                                      borderColor: swatch.border,
+                                    }}
+                                  >
+                                    <span
+                                      className="h-full w-[30%] shrink-0 border-r"
+                                      style={{
+                                        backgroundColor: swatch.rail,
+                                        borderColor: swatch.border,
+                                      }}
+                                    />
+                                    <span
+                                      className="flex flex-1 flex-col justify-center gap-1 px-1.5"
+                                      style={{ backgroundColor: swatch.canvas }}
+                                    >
+                                      <span
+                                        className="h-[2.5px] w-3/4 rounded-full opacity-75"
+                                        style={{ backgroundColor: swatch.text }}
+                                      />
+                                      <span
+                                        className="h-[2.5px] w-1/2 rounded-full opacity-30"
+                                        style={{ backgroundColor: swatch.text }}
+                                      />
+                                    </span>
+                                  </span>
+                                  <span
+                                    className={cn(
+                                      'text-[11px] leading-none',
+                                      selected ? 'font-medium text-foreground' : 'font-normal'
+                                    )}
+                                  >
+                                    {option.label}
+                                  </span>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
                       </div>
                     </div>
 
@@ -820,7 +1023,7 @@ export function SettingsDialog({
                       <h3 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
                         隐私
                       </h3>
-                      <div className="rounded-xl bg-zinc-100/75 px-4 py-1 dark:bg-zinc-900/70">
+                      <div className="rounded-xl bg-muted/70 px-4 py-1">
                         <div
                           data-setting-id="appearance-privacy"
                           className={cn(
@@ -852,7 +1055,7 @@ export function SettingsDialog({
                       <h3 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
                         运行
                       </h3>
-                      <div className="rounded-xl bg-zinc-100/75 px-4 py-1 dark:bg-zinc-900/70">
+                      <div className="rounded-xl bg-muted/70 px-4 py-1">
                         <div
                           data-setting-id="runtime-autostart"
                           className={cn(
@@ -957,7 +1160,7 @@ export function SettingsDialog({
                       <h3 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
                         通知
                       </h3>
-                      <div className="rounded-xl bg-zinc-100/75 px-4 py-1 dark:bg-zinc-900/70">
+                      <div className="rounded-xl bg-muted/70 px-4 py-1">
                         <div
                           data-setting-id="runtime-notifications"
                           className={cn(
@@ -988,7 +1191,7 @@ export function SettingsDialog({
                       <h3 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
                         触发宽限
                       </h3>
-                      <div className="rounded-xl bg-zinc-100/75 px-4 py-1 dark:bg-zinc-900/70">
+                      <div className="rounded-xl bg-muted/70 px-4 py-1">
                         <div
                           data-setting-id="scheduling-grace-seconds"
                           className={cn(
@@ -1033,7 +1236,7 @@ export function SettingsDialog({
                       <h3 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
                         连接预热
                       </h3>
-                      <div className="rounded-xl bg-zinc-100/75 px-4 py-1 dark:bg-zinc-900/70">
+                      <div className="rounded-xl bg-muted/70 px-4 py-1">
                         <div
                           data-setting-id="scheduling-smtp-preconnect"
                           className={cn(
@@ -1134,7 +1337,7 @@ export function SettingsDialog({
                           恢复默认
                         </button>
                       </div>
-                      <div className="divide-y divide-border/60 rounded-xl bg-zinc-100/75 px-4 py-1 dark:bg-zinc-900/70">
+                      <div className="divide-y divide-border/60 rounded-xl bg-muted/70 px-4 py-1">
                         <div className="py-1">
                           <div
                             data-setting-id="scheduling-quick-presets"
@@ -1421,7 +1624,7 @@ export function SettingsDialog({
                     <h3 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
                       图片压缩
                     </h3>
-                    <div className="rounded-xl bg-zinc-100/75 px-4 py-1 dark:bg-zinc-900/70">
+                    <div className="rounded-xl bg-muted/70 px-4 py-1">
                       <div
                         data-setting-id="attachments-compress-toggle"
                         className={cn(
@@ -1547,7 +1750,7 @@ export function SettingsDialog({
                     <h3 className="mb-2 mt-6 px-1 text-xs font-medium text-muted-foreground">
                       本地存储与清理
                     </h3>
-                    <div className="rounded-xl bg-zinc-100/75 px-4 py-1 dark:bg-zinc-900/70">
+                    <div className="rounded-xl bg-muted/70 px-4 py-1">
                       {/* Storage Overview */}
                       <div
                         data-setting-id="attachments-local-storage"
@@ -1627,7 +1830,7 @@ export function SettingsDialog({
                             {
                               key: 'other',
                               bytes: otherBytes,
-                              barClass: 'bg-zinc-400 dark:bg-zinc-500',
+                              barClass: 'bg-muted-foreground/60',
                             },
                           ].filter((seg) => seg.bytes > 0)
 
@@ -1740,7 +1943,7 @@ export function SettingsDialog({
                                 </span>
                                 {otherBytes > 0 && (
                                   <span className="inline-flex items-center gap-1.5">
-                                    <span className="h-2 w-2 shrink-0 rounded-full bg-zinc-400 dark:bg-zinc-500" />
+                                    <span className="h-2 w-2 shrink-0 rounded-full bg-muted-foreground/60" />
                                     <span>其他 {formatFileSize(otherBytes)}</span>
                                   </span>
                                 )}

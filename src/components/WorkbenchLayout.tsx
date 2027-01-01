@@ -226,7 +226,7 @@ export function WorkbenchSplitLayout({
             'h-full w-px transition-colors',
             isResizingList
               ? 'bg-cobalt'
-              : 'bg-black/[0.06] group-hover:bg-cobalt/50 group-focus-visible:bg-cobalt/70 dark:bg-white/[0.07]'
+              : 'bg-border group-hover:bg-cobalt/50 group-focus-visible:bg-cobalt/70'
           )}
         />
       </div>
@@ -257,14 +257,14 @@ export function WorkbenchSearchInput({
 }: WorkbenchSearchInputProps) {
   return (
     <div className={cn('relative min-w-0 flex-1', className)}>
-      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
+      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/80" />
       <Input
         ref={inputRef}
         aria-label={ariaLabel}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="h-8 rounded-[8px] border-transparent bg-[#F4F4F5]/80 pl-8 pr-7 text-xs placeholder:text-zinc-400 focus-visible:border-black/[0.1] focus-visible:bg-surface dark:bg-white/[0.05] dark:placeholder:text-zinc-500 dark:focus-visible:border-white/[0.12] dark:focus-visible:bg-surface"
+        className="h-8 rounded-[8px] border-transparent bg-muted/80 pl-8 pr-7 text-xs placeholder:text-muted-foreground/75 focus-visible:border-input focus-visible:bg-surface"
       />
       {value && (
         <button
@@ -274,7 +274,7 @@ export function WorkbenchSearchInput({
             onClear?.()
           }}
           aria-label="清空搜索"
-          className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-400 hover:text-foreground"
+          className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground/80 hover:text-foreground"
         >
           <X className="h-3.5 w-3.5" />
         </button>
@@ -300,7 +300,7 @@ export function WorkbenchEmptyState({
     <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
       {icon}
       <p className="mt-3 text-xs font-medium text-foreground">{title}</p>
-      <p className="mt-1 text-[11px] text-zinc-400 dark:text-zinc-500">
+      <p className="mt-1 text-[11px] text-muted-foreground/80">
         {description}
       </p>
       {action && <div className="mt-4">{action}</div>}
@@ -314,7 +314,7 @@ export function WorkbenchDetailPlaceholder({
   children: React.ReactNode
 }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center bg-surface text-xs text-zinc-400 dark:text-zinc-500">
+    <div className="flex h-full flex-col items-center justify-center bg-surface text-xs text-muted-foreground/80">
       {children}
     </div>
   )

@@ -1345,7 +1345,7 @@ export function ComposeDialog({
           )}
 
           {/* Header */}
-          <div className="flex h-12 shrink-0 items-center justify-between border-b border-black/[0.06] px-5 dark:border-white/[0.07]">
+          <div className="flex h-12 shrink-0 items-center justify-between border-b border-border/70 px-5">
             <div className="flex min-w-0 items-center">
               <DialogTitle className="text-[16px] font-semibold tracking-tight">
                 {isEditing
@@ -1466,11 +1466,11 @@ export function ComposeDialog({
                                     &lt;{maskEmail(selectedSender.email, privacyMode)}&gt;
                                   </span>
                                 )}
-                                <span className="ml-1.5 text-[11px] text-zinc-400 dark:text-zinc-500">
+                                <span className="ml-1.5 text-[11px] text-muted-foreground/80">
                                   · {formatSmtpEndpoint(selectedSender.smtpHost, selectedSender.smtpPort, selectedSender.smtpSecurity) || '未配置 SMTP 服务器'}
                                 </span>
                                 {selectedSender.isDefault && (
-                                  <span className="ml-1.5 text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
+                                  <span className="ml-1.5 text-[11px] font-medium text-muted-foreground/80">
                                     [默认]
                                   </span>
                                 )}
@@ -1491,11 +1491,11 @@ export function ComposeDialog({
                                   &lt;{maskEmail(s.email, privacyMode)}&gt;
                                 </span>
                               )}
-                              <span className="ml-1.5 text-[11px] text-zinc-400 dark:text-zinc-500">
+                              <span className="ml-1.5 text-[11px] text-muted-foreground/80">
                                 · {formatSmtpEndpoint(s.smtpHost, s.smtpPort, s.smtpSecurity) || '未配置 SMTP 服务器'}
                               </span>
                               {s.isDefault && (
-                                <span className="ml-1.5 text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
+                                <span className="ml-1.5 text-[11px] font-medium text-muted-foreground/80">
                                   [默认]
                                 </span>
                               )}
@@ -1619,7 +1619,7 @@ export function ComposeDialog({
                 />
               </div>
 
-              <Separator className="bg-black/[0.06] dark:bg-white/[0.07]" />
+              <Separator className="bg-border" />
 
               {/* Body Editor */}
               <div
@@ -1694,7 +1694,7 @@ export function ComposeDialog({
                         const tooltipContent = isCompressedSmaller ? (
                           <div className="space-y-0.5">
                             <div>{`${actionVerb} ${displayName}`}</div>
-                            <div className="text-muted-foreground dark:text-zinc-300">
+                            <div className="text-muted-foreground">
                               {`已压缩：${formatFileSize(view.originalSizeBytes)} → ${formatFileSize(view.sizeBytes)}（节省 ${savedPercent}%）`}
                             </div>
                           </div>
@@ -1705,7 +1705,7 @@ export function ComposeDialog({
                         return (
                           <div
                             key={item.key}
-                            className="group flex w-full min-w-0 items-center gap-1 rounded-[8px] bg-[#F4F4F5]/90 pr-1.5 text-left transition-colors hover:bg-[#EAECEF] dark:bg-white/[0.06] dark:hover:bg-white/[0.1]"
+                            className="group flex w-full min-w-0 items-center gap-1 rounded-[8px] bg-muted/90 pr-1.5 text-left transition-colors hover:bg-accent"
                           >
                             <Tooltip>
                               <TooltipTrigger asChild>
@@ -1737,7 +1737,7 @@ export function ComposeDialog({
                                       fileName={displayName}
                                       className="text-xs font-medium leading-snug text-foreground"
                                     />
-                                    <span className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
+                                    <span className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-muted-foreground">
                                       <span>{formatFileSize(view.sizeBytes)}</span>
                                       {isCompressedSmaller && (
                                         <AttachmentCompressionBadge percent={savedPercent} />
@@ -1745,9 +1745,9 @@ export function ComposeDialog({
                                     </span>
                                   </span>
                                   {previewable ? (
-                                    <Eye className="h-3 w-3 shrink-0 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" />
+                                    <Eye className="h-3 w-3 shrink-0 text-muted-foreground/80 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" />
                                   ) : (
-                                    <ExternalLink className="h-3 w-3 shrink-0 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" />
+                                    <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground/80 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" />
                                   )}
                                 </button>
                               </TooltipTrigger>
@@ -1758,7 +1758,7 @@ export function ComposeDialog({
                               disabled={submitting}
                               onClick={() => handleRemoveAttachment(item.key)}
                               aria-label={`移除附件 ${displayName}`}
-                              className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 dark:hover:bg-white/[0.1]"
+                              className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                             >
                               <X className="h-3 w-3" />
                             </button>
@@ -1811,7 +1811,7 @@ export function ComposeDialog({
                         'tabular-nums text-[11px]',
                         attachmentBlockingError
                           ? 'font-medium text-danger-foreground'
-                          : 'text-zinc-500 dark:text-zinc-400'
+                          : 'text-muted-foreground'
                       )}
                     >
                       共 {formatFileSize(totalAttachmentBytes)} / 25 MB
@@ -1821,7 +1821,7 @@ export function ComposeDialog({
 
                 <div className="flex shrink-0 items-center gap-2.5">
                   <span
-                    className="tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500"
+                    className="tabular-nums text-[11px] text-muted-foreground/80"
                     title="正文字符数（不含换行）"
                   >
                     {bodyCharCount} 字
@@ -1837,7 +1837,7 @@ export function ComposeDialog({
                           'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50',
                           compressImages
                             ? 'border-cobalt/25 bg-info-subtle text-cobalt hover:bg-info-subtle/80 dark:border-cobalt/35 dark:bg-cobalt/15 dark:text-blue-300 dark:hover:bg-cobalt/20'
-                            : 'border-black/[0.08] bg-transparent text-zinc-500 hover:bg-zinc-100/80 hover:text-foreground dark:border-white/[0.1] dark:text-zinc-400 dark:hover:bg-white/[0.06]'
+                            : 'border-border/70 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
                         )}
                       >
                         {compressImages ? (
@@ -1875,7 +1875,7 @@ export function ComposeDialog({
               <div className="bg-surface px-5 py-1">
                 <div
                   className={cn(
-                    'rounded-[10px] border border-black/[0.05] bg-zinc-50/80 px-3 py-2 dark:border-white/[0.06] dark:bg-white/[0.03]',
+                    'rounded-[10px] border border-border/70 bg-muted/60 px-3 py-2',
                     fullscreen && 'mx-auto w-full max-w-3xl'
                   )}
                 >
@@ -1884,7 +1884,7 @@ export function ComposeDialog({
                     <div className="flex flex-wrap items-center gap-2">
                       <div
                         className={cn(
-                          'inline-flex h-8 items-center rounded-[7px] border border-black/[0.08] bg-surface transition-colors focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/35 dark:border-white/[0.09]',
+                          'inline-flex h-8 items-center rounded-[7px] border border-border/70 bg-surface transition-colors focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/35',
                           timeValidationError &&
                             'border-danger/60 focus-within:border-danger focus-within:ring-danger/30'
                         )}
@@ -1898,7 +1898,7 @@ export function ComposeDialog({
                               type="button"
                               aria-label="预约日期"
                               aria-invalid={Boolean(timeValidationError)}
-                              className="inline-flex h-full items-center gap-1.5 rounded-l-[6px] px-2.5 tabular-nums text-xs text-foreground transition-colors hover:bg-black/[0.03] focus-visible:bg-black/[0.03] focus-visible:outline-none dark:hover:bg-white/[0.04]"
+                              className="inline-flex h-full items-center gap-1.5 rounded-l-[6px] px-2.5 tabular-nums text-xs text-foreground transition-colors hover:bg-accent focus-visible:bg-border focus-visible:outline-none"
                             >
                               <CalendarIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                               <span
@@ -2036,7 +2036,7 @@ export function ComposeDialog({
                     <div className="flex shrink-0 items-center gap-2">
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <span className="cursor-default tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500">
+                          <span className="cursor-default tabular-nums text-[11px] text-muted-foreground/80">
                             {shortTimezone}
                           </span>
                         </TooltipTrigger>
@@ -2062,7 +2062,7 @@ export function ComposeDialog({
                           </TooltipContent>
                         </Tooltip>
                       ) : parsedScheduledAt ? (
-                        <span className="inline-flex h-6 items-center rounded-[5px] bg-[#F4F4F5] px-2 tabular-nums text-[11px] font-medium leading-none text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-300">
+                        <span className="inline-flex h-6 items-center rounded-[5px] bg-muted px-2 tabular-nums text-[11px] font-medium leading-none text-muted-foreground">
                           距触发 {formatCountdown(parsedScheduledAt - liveNowMs)}
                         </span>
                       ) : null}
@@ -2087,10 +2087,10 @@ export function ComposeDialog({
               )}
             >
               {isEditing ? (
-                <span className="inline-flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+                <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                   <span>编辑原预约</span>
                   <span aria-hidden="true">·</span>
-                  <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                  <span className="text-[11px] text-muted-foreground/80">
                     Ctrl+Enter
                   </span>
                   <span>保存</span>
@@ -2121,7 +2121,7 @@ export function ComposeDialog({
                       </TabsTrigger>
                     </TabsList>
                   </Tabs>
-                  <span className="hidden text-[11px] text-zinc-400 dark:text-zinc-500 sm:inline-block">
+                  <span className="hidden text-[11px] text-muted-foreground/80 sm:inline-block">
                     Ctrl+Enter
                   </span>
                 </div>

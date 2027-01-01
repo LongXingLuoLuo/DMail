@@ -69,7 +69,7 @@ import { cn } from '@/lib/utils'
 import type { MailDraft, SenderRecord } from '@/types/dmail'
 
 const INSPECTOR_DANGER_BTN_CLASS =
-  'h-7 w-7 rounded-[7px] text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:text-zinc-500 dark:hover:bg-red-500/15 dark:hover:text-red-400'
+  'h-7 w-7 rounded-[7px] text-muted-foreground/80 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15 dark:hover:text-red-400'
 
 interface DraftsWorkbenchProps {
   drafts: MailDraft[]
@@ -190,7 +190,7 @@ export function DraftsWorkbench({
                 <WorkbenchEmptyState
                   icon={
                     <FilePenLine
-                      className="h-7 w-7 text-zinc-300 dark:text-zinc-600"
+                      className="h-7 w-7 text-muted-foreground/50"
                       aria-hidden="true"
                     />
                   }
@@ -276,8 +276,8 @@ export function DraftsWorkbench({
                               selected
                                 ? 'bg-[#EFF6FF]/85 ring-1 ring-inset ring-blue-500/[0.12] dark:bg-blue-500/[0.12] dark:ring-blue-400/[0.16]'
                                 : contextMenuActive
-                                  ? 'bg-[#F4F4F5]/75 ring-1 ring-inset ring-[hsl(var(--cobalt)/0.45)] dark:bg-white/[0.06]'
-                                  : 'hover:bg-[#F4F4F5]/60 dark:hover:bg-white/[0.04]'
+                                  ? 'bg-muted/75 ring-1 ring-inset ring-[hsl(var(--cobalt)/0.45)]'
+                                  : 'hover:bg-accent'
                             )}
                           >
                             <div className="min-w-0 flex-1">
@@ -289,7 +289,7 @@ export function DraftsWorkbench({
                                       ? 'bg-cobalt'
                                       : expired
                                         ? 'bg-amber-500'
-                                        : 'bg-zinc-400 dark:bg-zinc-500'
+                                        : 'bg-muted-foreground/70'
                                   )}
                                 />
                                 <span
@@ -304,16 +304,16 @@ export function DraftsWorkbench({
                               </div>
                               <div className="mt-1.5 flex items-center justify-between gap-2 pl-3.5 text-[12px]">
                                 <span
-                                  className="flex min-w-0 flex-1 items-center gap-1.5 text-zinc-500 dark:text-zinc-400"
+                                  className="flex min-w-0 flex-1 items-center gap-1.5 text-muted-foreground"
                                   title={displayRecipient(draft)}
                                 >
-                                  <Send className="h-3 w-3 shrink-0 text-zinc-400 dark:text-zinc-500" />
+                                  <Send className="h-3 w-3 shrink-0 text-muted-foreground/80" />
                                   <span className="min-w-0 truncate">
                                     {displayRecipient(draft)}
                                   </span>
                                 </span>
-                                <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-[#A1A1AA] dark:text-zinc-500">
-                                  <Clock className="h-3 w-3 shrink-0 text-zinc-400 dark:text-zinc-500" />
+                                <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-[#A1A1AA]">
+                                  <Clock className="h-3 w-3 shrink-0 text-muted-foreground/80" />
                                   <time
                                     dateTime={new Date(draft.updatedAt).toISOString()}
                                     className={cn(
@@ -325,7 +325,7 @@ export function DraftsWorkbench({
                                   </time>
                                   <span className="flex w-3.5 shrink-0 items-center justify-center">
                                     {draft.attachments.length > 0 && (
-                                      <Paperclip className="h-3 w-3 text-zinc-400 dark:text-zinc-500" />
+                                      <Paperclip className="h-3 w-3 text-muted-foreground/80" />
                                     )}
                                   </span>
                                 </span>
@@ -398,7 +398,7 @@ export function DraftsWorkbench({
                         <section className="min-w-0 flex-1 space-y-1">
                           {/* Row 1: Sender */}
                           <div className="group flex min-w-0 items-center gap-1.5">
-                            <span className="w-[2em] shrink-0 text-[12px] text-zinc-400 dark:text-zinc-500">
+                            <span className="w-[2em] shrink-0 text-[12px] text-muted-foreground/80">
                               发件
                             </span>
                             <div className="flex min-w-0 items-center gap-1.5 text-[13px]">
@@ -413,7 +413,7 @@ export function DraftsWorkbench({
                                     <span
                                       className={cn(
                                         matchedSender?.displayName
-                                          ? 'text-zinc-500 dark:text-zinc-400'
+                                          ? 'text-muted-foreground'
                                           : 'font-medium text-foreground'
                                       )}
                                     >
@@ -436,19 +436,19 @@ export function DraftsWorkbench({
                                   </Tooltip>
                                 </>
                               ) : (
-                                <span className="text-zinc-400 dark:text-zinc-500">未选择发件人</span>
+                                <span className="text-muted-foreground/80">未选择发件人</span>
                               )}
                             </div>
                           </div>
 
                           {/* Row 2: Recipient */}
                           <div className="group flex min-w-0 items-center gap-1.5 text-[13px]">
-                            <span className="w-[2em] shrink-0 text-[12px] text-zinc-400 dark:text-zinc-500">
+                            <span className="w-[2em] shrink-0 text-[12px] text-muted-foreground/80">
                               收件
                             </span>
                             {selectedDraft.recipientEmail.trim() ? (
                               <>
-                                <span className="min-w-0 select-text break-all text-zinc-600 dark:text-zinc-300">
+                                <span className="min-w-0 select-text break-all text-muted-foreground">
                                   {maskEmail(selectedDraft.recipientEmail, privacyMode)}
                                 </span>
                                 <Tooltip>
@@ -467,7 +467,7 @@ export function DraftsWorkbench({
                                 </Tooltip>
                               </>
                             ) : (
-                              <span className="text-zinc-400 dark:text-zinc-500">未填写收件人</span>
+                              <span className="text-muted-foreground/80">未填写收件人</span>
                             )}
                           </div>
                         </section>
@@ -501,19 +501,19 @@ export function DraftsWorkbench({
                     </div>
 
                     {/* Lightweight Schedule & Save Metadata Strip */}
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-[10px] border border-black/[0.05] bg-[#F8FAFC] px-4 py-2.5 text-[12px] dark:border-white/[0.06] dark:bg-white/[0.03]">
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-[10px] border border-border/70 bg-muted/60 px-4 py-2.5 text-[12px]">
                       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-foreground">
                           {selectedDraft.mode === 'scheduled' ? (
                             <Clock aria-hidden="true" className="h-3.5 w-3.5 text-cobalt" />
                           ) : (
-                            <Send aria-hidden="true" className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
+                            <Send aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground/80" />
                           )}
                           <span>{selectedDraft.mode === 'scheduled' ? '定时发送' : '立即发送'}</span>
                         </span>
                         {selectedDraft.mode === 'scheduled' && (
                           <>
-                            <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
+                            <span aria-hidden="true" className="text-muted-foreground/50">
                               ·
                             </span>
                             <span
@@ -522,8 +522,8 @@ export function DraftsWorkbench({
                                 isScheduleExpired
                                   ? 'font-medium text-warning-foreground'
                                   : time == null
-                                    ? 'text-zinc-400 dark:text-zinc-500'
-                                    : 'text-zinc-600 dark:text-zinc-300'
+                                    ? 'text-muted-foreground/80'
+                                    : 'text-muted-foreground'
                               )}
                             >
                               {time == null
@@ -540,7 +540,7 @@ export function DraftsWorkbench({
                           </>
                         )}
                       </div>
-                      <span className="shrink-0 tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500">
+                      <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground/80">
                         保存于 {formatDateTimeSec(selectedDraft.updatedAt)}
                       </span>
                     </div>
@@ -556,13 +556,13 @@ export function DraftsWorkbench({
                         {selectedDraft.body ? (
                           maskBody(selectedDraft.body, privacyMode)
                         ) : (
-                          <span className="text-zinc-400 dark:text-zinc-500">（无正文内容）</span>
+                          <span className="text-muted-foreground/80">（无正文内容）</span>
                         )}
                       </div>
                       {selectedDraft.body && (
                         <div className="mt-3 flex items-center justify-end gap-3">
                           <span
-                            className="select-none tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500"
+                            className="select-none tabular-nums text-[11px] text-muted-foreground/80"
                             title="正文字符数（不含换行）"
                           >
                             {countBodyChars(selectedDraft.body)} 字
@@ -572,7 +572,7 @@ export function DraftsWorkbench({
                               <Button
                                 variant="ghost"
                                 size="icon-sm"
-                                className="h-6 w-6 text-zinc-400 hover:text-foreground dark:text-zinc-500"
+                                className="h-6 w-6 text-muted-foreground/70 hover:text-foreground"
                                 aria-label="复制邮件正文"
                                 onClick={() => void copyText(selectedDraft.body, '邮件正文', 'body')}
                               >
@@ -589,10 +589,10 @@ export function DraftsWorkbench({
                     {selectedDraft.attachments.length > 0 && (
                       <section className="mt-8 min-w-0">
                         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <span className="inline-flex items-center gap-1.5 font-medium text-zinc-600 dark:text-zinc-300">
-                            <Paperclip className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
+                          <span className="inline-flex items-center gap-1.5 font-medium text-muted-foreground">
+                            <Paperclip className="h-3.5 w-3.5 text-muted-foreground/80" />
                             <span>附件</span>
-                            <span className="tabular-nums text-[11px] font-normal text-zinc-400 dark:text-zinc-500">
+                            <span className="tabular-nums text-[11px] font-normal text-muted-foreground/80">
                               · {selectedDraft.attachments.length} 个 · 总计 {formatFileSize(totalAttachmentBytes)}
                             </span>
                           </span>
@@ -636,7 +636,7 @@ export function DraftsWorkbench({
                               const tooltipContent = isCompressedSmaller ? (
                                 <div className="space-y-0.5">
                                   <div>{`${actionVerb} ${displayFileName}`}</div>
-                                  <div className="text-muted-foreground dark:text-zinc-300">
+                                  <div className="text-muted-foreground">
                                     {`已压缩：${formatFileSize(attachment.originalSizeBytes)} → ${formatFileSize(attachment.sizeBytes)}（节省 ${savedPercent}%）`}
                                   </div>
                                 </div>
@@ -661,7 +661,7 @@ export function DraftsWorkbench({
                                         }
                                         onOpenAttachment(selectedDraft.id, attachment.id)
                                       }}
-                                      className="group flex w-full min-w-0 items-center gap-2.5 rounded-[8px] bg-[#F4F4F5]/85 px-2.5 py-1.5 text-left transition-colors hover:bg-[#EAECEF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
+                                      className="group flex w-full min-w-0 items-center gap-2.5 rounded-[8px] bg-muted/85 px-2.5 py-1.5 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
                                     >
                                       <AttachmentIcon
                                         fileName={attachment.fileName}
@@ -678,7 +678,7 @@ export function DraftsWorkbench({
                                           fileName={displayFileName}
                                           className="text-xs font-medium leading-snug text-foreground"
                                         />
-                                        <span className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
+                                        <span className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-muted-foreground">
                                           <span>{formatFileSize(attachment.sizeBytes)}</span>
                                           {isCompressedSmaller && (
                                             <AttachmentCompressionBadge percent={savedPercent} />
@@ -686,9 +686,9 @@ export function DraftsWorkbench({
                                         </span>
                                       </span>
                                       {previewable ? (
-                                        <Eye className="h-3 w-3 shrink-0 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                                        <Eye className="h-3 w-3 shrink-0 text-muted-foreground/80 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
                                       ) : (
-                                        <ExternalLink className="h-3 w-3 shrink-0 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                                        <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground/80 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
                                       )}
                                     </button>
                                   </TooltipTrigger>

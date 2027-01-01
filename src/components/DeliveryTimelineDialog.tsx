@@ -95,11 +95,11 @@ const STATUS_PILL_CLASS: Record<MailTask['status'], string> = {
   uncertain:
     'bg-amber-50/90 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300',
   cancelled:
-    'bg-zinc-100 text-zinc-600 dark:bg-white/[0.08] dark:text-zinc-300',
+    'bg-muted text-muted-foreground',
 }
 
 const SUBTLE_TAG_CLASS =
-  'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] bg-zinc-100/90 px-1.5 py-0.5 text-[10px] font-medium leading-none text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-300'
+  'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] bg-muted/90 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground'
 
 function RibbonDivider() {
   return (
@@ -527,7 +527,7 @@ export function DeliveryTimelineDialog({
           {/* Fixed Precision Header */}
           <DialogHeader
             className={cn(
-              'shrink-0 space-y-2.5 border-b border-border bg-panel/60 px-6 pt-4 dark:bg-white/[0.02]',
+              'shrink-0 space-y-2.5 border-b border-border bg-panel/60 px-6 pt-4',
               showTabs ? 'pb-3' : 'pb-3.5'
             )}
           >
@@ -750,7 +750,7 @@ export function DeliveryTimelineDialog({
                     )}
                   </>
                 ) : (
-                  <span className="rounded-md bg-black/[0.04] px-2 py-1 text-[11px] text-muted-foreground dark:bg-white/[0.06]">
+                  <span className="rounded-md bg-border px-2 py-1 text-[11px] text-muted-foreground">
                     {task.mode === 'scheduled' ? '定时预约' : '立即发送'}
                   </span>
                 )}
@@ -780,7 +780,7 @@ export function DeliveryTimelineDialog({
               )}
 
               {/* Technical Metadata Card (Message-ID on top, Task ID + Delivery Route below) */}
-              <div className="rounded-xl border border-black/[0.05] bg-zinc-50/80 px-3.5 py-2.5 dark:border-white/[0.06] dark:bg-white/[0.03]">
+              <div className="rounded-xl border border-border/70 bg-muted/60 px-3.5 py-2.5">
                 <div className="space-y-1.5">
                   {/* Row 1: Message-ID (full width) */}
                   <div className="group flex min-w-0 items-center gap-1.5">
@@ -807,7 +807,7 @@ export function DeliveryTimelineDialog({
                         }
                         title="复制 Message-ID"
                         className={cn(
-                          'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-all hover:bg-black/[0.06] hover:text-foreground focus-visible:opacity-100 dark:hover:bg-white/[0.08]',
+                          'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-all hover:bg-accent hover:text-foreground focus-visible:opacity-100',
                           copiedKey === 'messageId'
                             ? 'opacity-100'
                             : 'opacity-0 group-hover:opacity-100'
@@ -844,7 +844,7 @@ export function DeliveryTimelineDialog({
                         }
                         title="复制完整任务 ID"
                         className={cn(
-                          'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-all hover:bg-black/[0.06] hover:text-foreground focus-visible:opacity-100 dark:hover:bg-white/[0.08]',
+                          'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-all hover:bg-accent hover:text-foreground focus-visible:opacity-100',
                           copiedKey === 'taskId'
                             ? 'opacity-100'
                             : 'opacity-0 group-hover:opacity-100'
@@ -883,7 +883,7 @@ export function DeliveryTimelineDialog({
                           }
                           title="复制投递路由"
                           className={cn(
-                            'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-all hover:bg-black/[0.06] hover:text-foreground focus-visible:opacity-100 dark:hover:bg-white/[0.08]',
+                            'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-all hover:bg-accent hover:text-foreground focus-visible:opacity-100',
                             copiedKey === 'route'
                               ? 'opacity-100'
                               : 'opacity-0 group-hover:opacity-100'
@@ -1024,7 +1024,7 @@ export function DeliveryTimelineDialog({
                                 ? 'bg-red-50 text-red-600 ring-1 ring-red-500/20 dark:bg-red-500/15 dark:text-red-300 dark:ring-red-400/20'
                                 : node.state === 'uncertain'
                                   ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-500/20 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/20'
-                                  : 'bg-zinc-100 text-zinc-400 ring-1 ring-border dark:bg-white/[0.05] dark:text-zinc-500'
+                                  : 'bg-muted text-muted-foreground/80 ring-1 ring-border'
                           )}
                         >
                           {node.num}
@@ -1103,7 +1103,7 @@ export function DeliveryTimelineDialog({
             className="mt-0 flex min-h-0 flex-1 flex-col overflow-hidden px-6 py-4 data-[state=inactive]:hidden"
           >
             {task.smtpTranscript.length > 0 ? (
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-black/[0.06] bg-zinc-50/75 dark:border-white/[0.07] dark:bg-white/[0.025]">
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-muted/60">
                 <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-black/[0.045] select-text dark:divide-white/[0.05]">
                   {task.smtpTranscript.map((entry, idx) => {
                     const stageLabel = formatSmtpStageLabel(entry.stage)
@@ -1194,7 +1194,7 @@ export function DeliveryTimelineDialog({
                 </div>
               </div>
             ) : (
-              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-black/[0.06] bg-zinc-50/75 px-6 text-center dark:border-white/[0.07] dark:bg-white/[0.025]">
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-border/70 bg-muted/60 px-6 text-center">
                 <Terminal className="h-5 w-5 text-muted-foreground/50" />
                 <p className="max-w-[400px] text-xs leading-relaxed text-muted-foreground">
                   {emptyTranscriptNote}

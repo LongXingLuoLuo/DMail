@@ -21,6 +21,14 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
     keywords: ['主题', '外观', '深色', '浅色', '暗黑', '亮色', '跟随系统', '配色', 'theme', 'dark', 'light', 'system'],
   },
   {
+    id: 'appearance-palette',
+    tab: 'appearance',
+    tabLabel: '外观与隐私',
+    title: '背景配色',
+    description: '切换默认、暖纸、柔绿或柔灰低眩光护眼背景色板',
+    keywords: ['配色', '护眼', '背景色', '暖纸', '柔绿', '柔灰', '羊皮纸', '色板', 'palette', 'eye-care'],
+  },
+  {
     id: 'appearance-privacy',
     tab: 'appearance',
     tabLabel: '外观与隐私',

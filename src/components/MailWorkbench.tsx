@@ -166,7 +166,7 @@ const STATUS_SOFT_PILL_CLASS: Record<MailTask['status'], string> = {
   uncertain:
     'bg-amber-50/90 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300',
   cancelled:
-    'bg-[#F4F4F5] text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-300',
+    'bg-muted text-muted-foreground',
 }
 
 type DriftTone = 'excellent' | 'moderate' | 'high'
@@ -210,10 +210,10 @@ function resolveTaskDriftMetric(task: MailTask): {
 }
 
 const INSPECTOR_ACTION_BTN_CLASS =
-  'h-7 rounded-[7px] px-2 text-xs text-zinc-500 hover:bg-black/[0.05] hover:text-foreground dark:text-zinc-400 dark:hover:bg-white/[0.08] dark:hover:text-white'
+  'h-7 rounded-[7px] px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground dark:hover:text-foreground'
 
 const INSPECTOR_DANGER_BTN_CLASS =
-  'h-7 rounded-[7px] text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:text-zinc-500 dark:hover:bg-red-500/15 dark:hover:text-red-400'
+  'h-7 rounded-[7px] text-muted-foreground/80 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15 dark:hover:text-red-400'
 
 const CONTEXT_MENU_DANGER_ITEM_CLASS =
   'gap-2 text-red-600 focus:bg-red-50 focus:text-red-600 dark:text-red-400 dark:focus:bg-red-500/15 dark:focus:text-red-300'
@@ -619,7 +619,7 @@ export function MailWorkbench({
                         onGoEnableImap(task)
                       }}
                       aria-label="未启用追踪，点击启用 IMAP 追踪"
-                      className="-mx-1 inline-flex items-center rounded px-1 py-0.5 text-[12px] text-zinc-400 underline decoration-zinc-300 decoration-dashed underline-offset-[3px] transition-colors hover:bg-cobalt/10 hover:text-cobalt hover:decoration-cobalt/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:text-zinc-500 dark:decoration-zinc-600 dark:hover:text-cobalt dark:hover:decoration-cobalt/60"
+                      className="-mx-1 inline-flex items-center rounded px-1 py-0.5 text-[12px] text-muted-foreground/80 underline decoration-border decoration-dashed underline-offset-[3px] transition-colors hover:bg-cobalt/10 hover:text-cobalt hover:decoration-cobalt/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:hover:text-cobalt dark:hover:decoration-cobalt/60"
                     >
                       {unverifiedArrivalText}
                     </button>
@@ -627,7 +627,7 @@ export function MailWorkbench({
                   <TooltipContent>点击启用 IMAP 追踪</TooltipContent>
                 </Tooltip>
               ) : (
-                <span className="text-[12px] text-zinc-400 dark:text-zinc-500">
+                <span className="text-[12px] text-muted-foreground/80">
                   {unverifiedArrivalText}
                 </span>
               )}
@@ -646,7 +646,7 @@ export function MailWorkbench({
                   'whitespace-nowrap text-[12px]',
                   currentlyEnabled
                     ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-zinc-400 dark:text-zinc-500'
+                    : 'text-muted-foreground/80'
                 )}
               >
                 {currentlyEnabled ? 'IMAP 已就绪' : '未启用 IMAP'}
@@ -668,7 +668,7 @@ export function MailWorkbench({
                   ? 'text-red-600 dark:text-red-400'
                   : isWarning
                     ? 'text-amber-600 dark:text-amber-400'
-                    : 'text-zinc-500 dark:text-zinc-400'
+                    : 'text-muted-foreground'
               )}
             >
               {abnormalSummary}
@@ -694,7 +694,7 @@ export function MailWorkbench({
                   openTimeline(task.id, isFailed ? 'smtp' : 'overview')
                 }
               }}
-              className="group/timing mt-4 flex w-full cursor-pointer items-center gap-5 rounded-xl border border-black/[0.06] bg-zinc-50/80 px-4 py-2.5 text-left transition-all duration-200 ease-out hover:-translate-y-[1px] hover:border-black/[0.11] hover:bg-zinc-100/80 hover:shadow-[0_2px_10px_rgba(0,0,0,0.045)] active:translate-y-0 active:scale-[0.996] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:border-white/[0.07] dark:bg-white/[0.03] dark:hover:border-white/[0.14] dark:hover:bg-white/[0.06] dark:hover:shadow-[0_2px_12px_rgba(0,0,0,0.28)]"
+              className="group/timing mt-4 flex w-full cursor-pointer items-center gap-5 rounded-xl border border-border/70 bg-muted/60 px-4 py-2.5 text-left transition-all duration-200 ease-out hover:-translate-y-[1px] hover:border-border/70 hover:bg-accent hover:shadow-[0_2px_10px_rgba(0,0,0,0.045)] active:translate-y-0 active:scale-[0.996] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:hover:shadow-[0_2px_12px_rgba(0,0,0,0.28)]"
             >
               <div className="min-w-0 space-y-1">
                 <div className="flex min-w-0 items-center gap-2 leading-tight">
@@ -735,7 +735,7 @@ export function MailWorkbench({
               <section className="min-w-0 flex-1 space-y-1">
                 {/* Row 1: Sender */}
                 <div className="group flex min-w-0 items-center gap-1.5">
-                  <span className="w-[2em] shrink-0 text-[12px] text-zinc-400 dark:text-zinc-500">
+                  <span className="w-[2em] shrink-0 text-[12px] text-muted-foreground/80">
                     发件
                   </span>
                   <div className="flex min-w-0 items-center gap-1.5 text-[13px]">
@@ -748,7 +748,7 @@ export function MailWorkbench({
                       <span
                         className={cn(
                           task.senderDisplayName
-                            ? 'text-zinc-500 dark:text-zinc-400'
+                            ? 'text-muted-foreground'
                             : 'font-medium text-foreground'
                         )}
                       >
@@ -774,16 +774,16 @@ export function MailWorkbench({
 
                 {/* Row 2: Recipient */}
                 <div className="group flex min-w-0 items-center gap-1.5 text-[13px]">
-                  <span className="w-[2em] shrink-0 text-[12px] text-zinc-400 dark:text-zinc-500">
+                  <span className="w-[2em] shrink-0 text-[12px] text-muted-foreground/80">
                     收件
                   </span>
                   <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 select-text">
                     {recipientName && (
-                      <span className="break-words font-medium text-zinc-700 dark:text-zinc-200">
+                      <span className="break-words font-medium text-foreground/90">
                         {maskName(recipientName, privacyMode)}
                       </span>
                     )}
-                    <span className="break-all text-zinc-600 dark:text-zinc-300">
+                    <span className="break-all text-muted-foreground">
                       {maskEmail(task.recipientEmail, privacyMode)}
                     </span>
                   </div>
@@ -908,20 +908,20 @@ export function MailWorkbench({
             <section className="mt-6">
               <div
                 className={cn(
-                  'select-text whitespace-pre-wrap break-words text-[14px] leading-[1.75] text-zinc-800 dark:text-zinc-200',
+                  'select-text whitespace-pre-wrap break-words text-[14px] leading-[1.75] text-foreground/90',
                   taskAttachments.length > 0 ? 'min-h-[88px]' : 'min-h-[160px]'
                 )}
               >
                 {task.body ? (
                   maskBody(task.body, privacyMode)
                 ) : (
-                  <span className="text-zinc-400 dark:text-zinc-500">（无正文内容）</span>
+                  <span className="text-muted-foreground/80">（无正文内容）</span>
                 )}
               </div>
               {task.body && (
                 <div className="mt-3 flex items-center justify-end gap-3">
                   <span
-                    className="select-none tabular-nums text-[11px] text-zinc-400 dark:text-zinc-500"
+                    className="select-none tabular-nums text-[11px] text-muted-foreground/80"
                     title="正文字符数（不含换行）"
                   >
                     {countBodyChars(task.body)} 字
@@ -931,7 +931,7 @@ export function MailWorkbench({
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        className="h-6 w-6 text-zinc-400 hover:text-foreground dark:text-zinc-500"
+                        className="h-6 w-6 text-muted-foreground/70 hover:text-foreground"
                         onClick={() => copyText(task.body, '邮件正文', 'body')}
                         aria-label="复制邮件正文"
                       >
@@ -948,10 +948,10 @@ export function MailWorkbench({
             {taskAttachments.length > 0 && (
               <section className="mt-8 min-w-0">
                 <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-zinc-600 dark:text-zinc-300">
-                    <Paperclip className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
+                  <span className="inline-flex items-center gap-1.5 font-medium text-muted-foreground">
+                    <Paperclip className="h-3.5 w-3.5 text-muted-foreground/80" />
                     <span>附件</span>
-                    <span className="tabular-nums text-[11px] font-normal text-zinc-400 dark:text-zinc-500">
+                    <span className="tabular-nums text-[11px] font-normal text-muted-foreground/80">
                       · {taskAttachments.length} 个 · 总计 {formatFileSize(totalAttachmentBytes)}
                     </span>
                   </span>
@@ -998,7 +998,7 @@ export function MailWorkbench({
                       ) : isCompressedSmaller ? (
                         <div className="space-y-0.5">
                           <div>{`${actionVerb} ${displayFileName}`}</div>
-                          <div className="text-muted-foreground dark:text-zinc-300">
+                          <div className="text-muted-foreground">
                             {`已压缩：${formatFileSize(att.originalSizeBytes)} → ${formatFileSize(att.sizeBytes)}（节省 ${savedPercent}%）`}
                           </div>
                         </div>
@@ -1014,7 +1014,7 @@ export function MailWorkbench({
                                 role="note"
                                 aria-disabled="true"
                                 title={purgedHint}
-                                className="flex w-full min-w-0 cursor-default select-none items-center gap-2.5 rounded-[8px] bg-[#F4F4F5]/55 px-2.5 py-1.5 text-left dark:bg-white/[0.03]"
+                                className="flex w-full min-w-0 cursor-default select-none items-center gap-2.5 rounded-[8px] bg-muted/55 px-2.5 py-1.5 text-left"
                               >
                                 <AttachmentIcon
                                   fileName={att.fileName}
@@ -1026,11 +1026,11 @@ export function MailWorkbench({
                                 <span className="min-w-0 flex-1">
                                   <AttachmentFileName
                                     fileName={displayFileName}
-                                    className="text-xs font-medium leading-snug text-zinc-500 dark:text-zinc-400"
+                                    className="text-xs font-medium leading-snug text-muted-foreground"
                                   />
-                                  <span className="mt-0.5 flex flex-wrap items-center gap-1.5 tabular-nums text-[11px] leading-none text-zinc-400 dark:text-zinc-500">
+                                  <span className="mt-0.5 flex flex-wrap items-center gap-1.5 tabular-nums text-[11px] leading-none text-muted-foreground/80">
                                     <span>{formatFileSize(att.sizeBytes)}</span>
-                                    <span className="inline-flex shrink-0 items-center rounded bg-zinc-200/80 px-1.5 py-0.5 text-[10px] font-medium leading-none text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
+                                    <span className="inline-flex shrink-0 items-center rounded bg-border/80 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">
                                       本地副本已清理
                                     </span>
                                   </span>
@@ -1059,7 +1059,7 @@ export function MailWorkbench({
                                 }
                                 onOpenAttachment(task, att)
                               }}
-                              className="group flex w-full min-w-0 items-center gap-2.5 rounded-[8px] bg-[#F4F4F5]/85 px-2.5 py-1.5 text-left transition-colors hover:bg-[#EAECEF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
+                              className="group flex w-full min-w-0 items-center gap-2.5 rounded-[8px] bg-muted/85 px-2.5 py-1.5 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
                             >
                               <AttachmentIcon
                                 fileName={att.fileName}
@@ -1076,7 +1076,7 @@ export function MailWorkbench({
                                   fileName={displayFileName}
                                   className="text-xs font-medium leading-snug text-foreground"
                                 />
-                                <span className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
+                                <span className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] leading-none text-muted-foreground">
                                   <span>{formatFileSize(att.sizeBytes)}</span>
                                   {isCompressedSmaller && (
                                     <AttachmentCompressionBadge percent={savedPercent} />
@@ -1084,9 +1084,9 @@ export function MailWorkbench({
                                 </span>
                               </span>
                               {previewable ? (
-                                <Eye className="h-3 w-3 shrink-0 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                                <Eye className="h-3 w-3 shrink-0 text-muted-foreground/80 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
                               ) : (
-                                <ExternalLink className="h-3 w-3 shrink-0 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                                <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground/80 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
                               )}
                             </button>
                           </TooltipTrigger>
@@ -1129,23 +1129,23 @@ export function MailWorkbench({
                         className={cn(
                           'h-8 shrink-0 gap-1 rounded-[8px] px-2.5 text-xs',
                           hasActiveFilter
-                            ? 'bg-[#F4F4F5] text-foreground dark:bg-white/[0.08]'
-                            : 'text-zinc-500 hover:bg-[#F4F4F5] hover:text-foreground dark:text-zinc-400 dark:hover:bg-white/[0.06]'
+                            ? 'bg-muted text-foreground'
+                            : 'text-muted-foreground hover:bg-accent hover:text-foreground'
                         )}
                       >
                         <SlidersHorizontal className="h-3.5 w-3.5" />
                         <span>筛选</span>
                         {hasActiveFilter && (
-                          <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full border-0 bg-[#F4F4F5] px-1 tabular-nums text-[11px] font-medium leading-none text-[#71717A] dark:bg-zinc-800/80 dark:text-zinc-400">
+                          <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full border-0 bg-muted px-1 tabular-nums text-[11px] font-medium leading-none text-[#71717A]">
                             1
                           </span>
                         )}
                       </Button>
                     </PopoverTrigger>
-                    <PopoverContent align="end" sideOffset={6} className="w-60 space-y-3 border-black/[0.08] p-3 dark:border-white/[0.09]">
+                    <PopoverContent align="end" sideOffset={6} className="w-60 space-y-3 border-border/70 p-3">
                       {mode === 'issues' && (
                         <div className="space-y-1.5">
-                          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                          <div className="text-[11px] font-medium text-muted-foreground">
                             状态细分
                           </div>
                           <div className="flex flex-wrap gap-1.5">
@@ -1167,7 +1167,7 @@ export function MailWorkbench({
                                     'inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors',
                                     active
                                       ? 'bg-primary text-primary-foreground'
-                                      : 'bg-[#F4F4F5] text-zinc-600 hover:bg-[#EAECEF] hover:text-foreground dark:bg-white/[0.06] dark:text-zinc-400 dark:hover:bg-white/[0.1] dark:hover:text-foreground'
+                                      : 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground dark:hover:text-foreground'
                                   )}
                                 >
                                   <span>{opt.label}</span>
@@ -1177,8 +1177,8 @@ export function MailWorkbench({
                                       active
                                         ? 'text-primary-foreground/75'
                                         : count > 0
-                                          ? 'text-zinc-400 dark:text-zinc-500'
-                                          : 'text-zinc-400/60 dark:text-zinc-600'
+                                          ? 'text-muted-foreground/80'
+                                          : 'text-muted-foreground/60'
                                     )}
                                   >
                                     {count}
@@ -1192,7 +1192,7 @@ export function MailWorkbench({
 
                       {mode === 'sent' && (
                         <div className="space-y-1.5">
-                          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                          <div className="text-[11px] font-medium text-muted-foreground">
                             IMAP 核验
                           </div>
                           <div className="flex flex-wrap gap-1.5">
@@ -1213,7 +1213,7 @@ export function MailWorkbench({
                                     'rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors',
                                     active
                                       ? 'bg-primary text-primary-foreground'
-                                      : 'bg-[#F4F4F5] text-zinc-600 hover:bg-[#EAECEF] hover:text-foreground dark:bg-white/[0.06] dark:text-zinc-400 dark:hover:bg-white/[0.1] dark:hover:text-foreground'
+                                      : 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground dark:hover:text-foreground'
                                   )}
                                 >
                                   {opt.label}
@@ -1225,11 +1225,11 @@ export function MailWorkbench({
                       )}
 
                       {hasActiveFilter && (
-                        <div className="border-t border-black/[0.06] pt-2 dark:border-white/[0.07]">
+                        <div className="border-t border-border/70 pt-2">
                           <Button
                             variant="ghost"
                             size="xs"
-                            className="w-full justify-center text-zinc-500 hover:text-foreground"
+                            className="w-full justify-center text-muted-foreground hover:text-foreground"
                             onClick={handleResetFilter}
                           >
                             重置筛选
@@ -1245,7 +1245,7 @@ export function MailWorkbench({
               <ScrollArea className="min-h-0 flex-1">
                 {tasks.length === 0 ? (
                   <WorkbenchEmptyState
-                    icon={<Inbox className="h-7 w-7 text-zinc-300 dark:text-zinc-600" />}
+                    icon={<Inbox className="h-7 w-7 text-muted-foreground/50" />}
                     title={modeMeta.emptyTitle}
                     description={modeMeta.emptyDesc}
                     action={
@@ -1355,10 +1355,10 @@ export function MailWorkbench({
                               className={cn(
                                 'flex items-center justify-between gap-3 cursor-pointer rounded-[8px] px-[14px] py-[12px] text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring/50',
                                 isSelected
-                                  ? 'bg-[#EFF6FF]/85 ring-1 ring-inset ring-blue-500/[0.12] dark:bg-blue-500/[0.12] dark:ring-blue-400/[0.16]'
+                                  ? 'bg-cobalt/[0.08] ring-1 ring-inset ring-blue-500/[0.12] dark:bg-cobalt/[0.15] dark:ring-blue-400/[0.16]'
                                   : isContextMenuOpen
-                                    ? 'bg-[#F4F4F5]/75 ring-1 ring-inset ring-[hsl(var(--cobalt)/0.45)] dark:bg-white/[0.06]'
-                                    : 'hover:bg-[#F4F4F5]/60 dark:hover:bg-white/[0.04]'
+                                    ? 'bg-muted/75 ring-1 ring-inset ring-[hsl(var(--cobalt)/0.45)]'
+                                    : 'hover:bg-accent'
                               )}
                             >
                               <div className="min-w-0 flex-1">
@@ -1378,24 +1378,24 @@ export function MailWorkbench({
                                 </div>
                                 <div className="mt-1.5 flex items-center justify-between gap-2 pl-3.5 text-[12px]">
                                   <span className="flex min-w-0 flex-1 items-center gap-1.5" title={[displayRecipientName, displayRecipientEmail].filter(Boolean).join(' ')}>
-                                    <Send className="h-3 w-3 shrink-0 text-zinc-400 dark:text-zinc-500" />
+                                    <Send className="h-3 w-3 shrink-0 text-muted-foreground/80" />
                                     {displayRecipientName && (
-                                      <span className="shrink-0 font-medium text-zinc-600 dark:text-zinc-300">
+                                      <span className="shrink-0 font-medium text-muted-foreground">
                                         {displayRecipientName}
                                       </span>
                                     )}
-                                    <span className="min-w-0 truncate text-zinc-400 dark:text-zinc-500">
+                                    <span className="min-w-0 truncate text-muted-foreground/80">
                                       {displayRecipientEmail}
                                     </span>
                                   </span>
-                                  <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-[#A1A1AA] dark:text-zinc-500">
-                                    <Clock className="h-3 w-3 shrink-0 text-zinc-400 dark:text-zinc-500" />
+                                  <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-[#A1A1AA]">
+                                    <Clock className="h-3 w-3 shrink-0 text-muted-foreground/80" />
                                     <span
                                       className={cn(
                                         'shrink-0 text-left whitespace-nowrap',
                                         showListYear ? 'w-[136px]' : 'w-[100px]',
                                         rowTimeDisplay.isPlaceholder
-                                          ? 'text-zinc-400/80 dark:text-zinc-500'
+                                          ? 'text-muted-foreground/80'
                                           : 'font-mono tabular-nums'
                                       )}
                                     >
@@ -1403,7 +1403,7 @@ export function MailWorkbench({
                                     </span>
                                     <span className="flex w-3.5 shrink-0 items-center justify-center">
                                       {(task.attachments?.length ?? 0) > 0 && (
-                                        <Paperclip className="h-3 w-3 text-zinc-400 dark:text-zinc-500" />
+                                        <Paperclip className="h-3 w-3 text-muted-foreground/80" />
                                       )}
                                     </span>
                                   </span>
